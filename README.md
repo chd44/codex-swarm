@@ -1,0 +1,74 @@
+# codex-swarm
+
+[简体中文](README.zh-CN.md)
+
+Start a team from a Codex or Antigravity chat, then follow its work in a local browser panel. Give each member a task, watch a named message reach its recipient, and review a worker’s Git diff before it enters your checkout.
+
+![Animated replay of an actual check-in code handoff between three workers in the Swarm panel](docs/media/swarm-replay.gif)
+
+*Exported with the panel’s GIF button from a local integration run. The check-in code was generated for the demo.*
+
+## Quick start
+
+Use macOS, Linux or WSL with Node.js 18+, Python 3.10+ and a signed-in Codex CLI on your PATH. The CLI must support `codex app-server`. Git is required for isolated worktrees. Run these from the repository root after cloning. No package installation is required.
+
+**Read-only tour.** Two members inspect the checkout and a third collects their findings.
+
+```sh
+python3 scripts/swarm.py --workspace . --goal 'Assign one member to explain the launcher, another to inspect the tests, and a third to summarize both.'
+```
+
+**Review a file change.** Run inside this Git checkout with a commit at HEAD. Open the builder’s details, select **查看改动 / Diff**, read the patch, and confirm **合回已审阅的改动** to apply it.
+
+```sh
+python3 scripts/swarm.py --workspace . --write --goal 'Give a builder an isolated worktree to create swarm-example.txt with one line of greeting. Ask a separate reader to review the greeting from the builder’s report.'
+```
+
+![Actual review dialog showing a one-file Git patch and its apply button](docs/media/worktree-diff.png)
+
+The panel is currently in Chinese. **总览** shows progress, **留言板** shows messages, **成员** manages the team, and **关系图** opens the replay. The CLI prints the run directory and opens the manager in a browser. In a headless shell, use `--panel` to obtain the local links. Keep the one-time manager URL private.
+
+## Ways to run
+
+| Surface | Install or launch | Start a team |
+| --- | --- | --- |
+| Codex skill | `python3 install.py codex` | Enter `$codex-swarm` and a goal. Use the right panel when the host supports it. |
+| Google Antigravity skill | `python3 install.py antigravity` | Enter `/codex-swarm` and a goal. The name leaves the native `/swarm` command available. |
+| Standalone CLI | `python3 scripts/swarm.py --help` | Use either quick-start command above. |
+
+The installer links the skill to this checkout, so keep the checkout in place. It preserves existing installations. For project scope, pass `--skills-dir .agents/skills` in the desired workspace and invoke the installer by its path. All three entry points use your local Codex CLI. Host discovery details are in the [Codex skill guide](https://developers.openai.com/codex/skills/) and [Antigravity skill guide](https://antigravity.google/docs/skills/).
+
+## What each feature gives you
+
+| When you need to… | Use… | What happens |
+| --- | --- | --- |
+| Run locally | Python launcher and Node built-ins | Zero npm or pip runtime dependencies. Model requests use your signed-in Codex account. |
+| Split dependent work | A directed acyclic task graph and named `@member` mail | Ready workers start in available slots. Direct addresses in a final reply queue a real follow-up turn. A downstream member receives handled replies from relevant message chains. |
+| Review parallel edits | Separate Git worktrees | Each writer can start at HEAD in its own checkout. Review tracked changes and non-ignored new files, then apply the exact reviewed revision. |
+| Explain how a result arrived | Timeline, handoff graph and GIF export | Step through assignments, deliveries and replies, or export an animation for a review. |
+
+### Operating a run
+
+- Add members by short ID or dispatch a batch by goal or count. The planner supports up to 20 workers. Tasks and reply turns share three execution slots.
+- The planner receives the locally available model list. `--default-model ID` overrides `CODEX_SWARM_DEFAULT_MODEL`. An unavailable preference falls back to the reported default, then the first available model. A completed member can switch models for future replies.
+- If a verifier needs the writer’s **files**, pause dispatch before it starts, review and apply the changes, then resume. A dependency automatically passes the upstream report. Explicitly discard a worktree only when its remaining files can be deleted.
+- `python3 scripts/swarm.py --status RUN_DIRECTORY` reads saved state. `--resume RUN_DIRECTORY` reopens the run. Closing the service retains state and worktrees. A stall warning appears after 180 seconds without activity by default; `--stall-seconds` changes the threshold for a new run.
+
+## Local data and permissions
+
+The service binds to `127.0.0.1` on an ephemeral port. It validates the Host header and any supplied Origin. The manager uses a one-time opening ticket; the separate watch link grants read access to the run, including prompts and results. Treat both as private. The agent project sandbox defaults to read-only; `--write` enables project edits. The launcher stores its own run data under `work/codex-swarm/` in the selected workspace in either mode.
+
+The built-in apply action checks a SHA-256 review revision, file conflicts and `git apply --check`. It applies to the working copy and leaves commits and pushes to the user. Review task instructions before authorizing a writable agent that can run shell commands.
+
+## Development
+
+```sh
+node --test
+python3 scripts/swarm.py --help
+```
+
+Unit tests use disposable Git repositories and simulated Codex events. The CI matrix runs on macOS and Ubuntu with Node 18 and 22 and Python 3.10. The repository is distributed under the [MIT License](LICENSE). See [asset provenance](docs/ASSETS.md) for the pixel art and recorded media.
+
+## Roadmap
+
+Potential next steps include context branching with `thread/fork`, an opt-in broadcast board and `@all`, optional recovery for stalled work, and grouped timelines with screenshots. Issues and pull requests with a concrete use case or a reproducible test are welcome.

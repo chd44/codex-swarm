@@ -1,0 +1,261 @@
+{
+  "title": "社区花园 · 20 分钟观蜂活动",
+  "timeline": [
+    {
+      "at": 1700000000000,
+      "kind": "activity",
+      "message": "准备活动",
+      "from": null,
+      "agent": {
+        "id": "@plan",
+        "title": "协调与分工",
+        "role": "queen",
+        "model": "demo",
+        "status": "starting",
+        "dependencies": []
+      }
+    },
+    {
+      "at": 1700000003000,
+      "kind": "start",
+      "message": "开始规划",
+      "from": null,
+      "agent": {
+        "id": "@plan",
+        "title": "协调与分工",
+        "role": "queen",
+        "model": "demo",
+        "status": "running",
+        "dependencies": []
+      }
+    },
+    {
+      "at": 1700000006000,
+      "kind": "done",
+      "message": "确定三项分工",
+      "from": null,
+      "agent": {
+        "id": "@plan",
+        "title": "协调与分工",
+        "role": "queen",
+        "model": "demo",
+        "status": "done",
+        "dependencies": []
+      }
+    },
+    {
+      "at": 1700000009000,
+      "kind": "assign",
+      "message": "记录两种访花行为。",
+      "from": "@plan",
+      "agent": {
+        "id": "scout",
+        "title": "侦察蜂选行为",
+        "role": "scout",
+        "model": "demo",
+        "status": "queued",
+        "dependencies": []
+      }
+    },
+    {
+      "at": 1700000012000,
+      "kind": "assign",
+      "message": "拟定总长二十分钟的活动流程。",
+      "from": "@plan",
+      "agent": {
+        "id": "record",
+        "title": "记录蜂排流程",
+        "role": "scribe",
+        "model": "demo",
+        "status": "queued",
+        "dependencies": []
+      }
+    },
+    {
+      "at": 1700000015000,
+      "kind": "assign",
+      "message": "核对时间并交付三行活动卡。",
+      "from": "@plan",
+      "agent": {
+        "id": "check",
+        "title": "校验蜂交活动卡",
+        "role": "verifier",
+        "model": "demo",
+        "status": "queued",
+        "dependencies": [
+          "scout",
+          "record"
+        ]
+      }
+    },
+    {
+      "at": 1700000018000,
+      "kind": "activity",
+      "message": "准备观察清单",
+      "from": null,
+      "agent": {
+        "id": "scout",
+        "title": "侦察蜂选行为",
+        "role": "scout",
+        "model": "demo",
+        "status": "starting",
+        "dependencies": []
+      }
+    },
+    {
+      "at": 1700000021000,
+      "kind": "activity",
+      "message": "准备活动流程",
+      "from": null,
+      "agent": {
+        "id": "record",
+        "title": "记录蜂排流程",
+        "role": "scribe",
+        "model": "demo",
+        "status": "starting",
+        "dependencies": []
+      }
+    },
+    {
+      "at": 1700000024000,
+      "kind": "start",
+      "message": "开始观察",
+      "from": null,
+      "agent": {
+        "id": "scout",
+        "title": "侦察蜂选行为",
+        "role": "scout",
+        "model": "demo",
+        "status": "running",
+        "dependencies": []
+      }
+    },
+    {
+      "at": 1700000027000,
+      "kind": "start",
+      "message": "开始安排时间",
+      "from": null,
+      "agent": {
+        "id": "record",
+        "title": "记录蜂排流程",
+        "role": "scribe",
+        "model": "demo",
+        "status": "running",
+        "dependencies": []
+      }
+    },
+    {
+      "at": 1700000030000,
+      "kind": "done",
+      "message": "观察与记录各安排十分钟。",
+      "from": null,
+      "agent": {
+        "id": "record",
+        "title": "记录蜂排流程",
+        "role": "scribe",
+        "model": "demo",
+        "status": "done",
+        "dependencies": []
+      }
+    },
+    {
+      "at": 1700000033000,
+      "kind": "done",
+      "message": "观察花上停留和花间转移。",
+      "from": null,
+      "agent": {
+        "id": "scout",
+        "title": "侦察蜂选行为",
+        "role": "scout",
+        "model": "demo",
+        "status": "done",
+        "dependencies": []
+      }
+    },
+    {
+      "at": 1700000036000,
+      "kind": "activity",
+      "message": "准备核对",
+      "from": null,
+      "agent": {
+        "id": "check",
+        "title": "校验蜂交活动卡",
+        "role": "verifier",
+        "model": "demo",
+        "status": "starting",
+        "dependencies": [
+          "scout",
+          "record"
+        ]
+      }
+    },
+    {
+      "at": 1700000039000,
+      "kind": "start",
+      "message": "核算总时长",
+      "from": null,
+      "agent": {
+        "id": "check",
+        "title": "校验蜂交活动卡",
+        "role": "verifier",
+        "model": "demo",
+        "status": "running",
+        "dependencies": [
+          "scout",
+          "record"
+        ]
+      }
+    },
+    {
+      "at": 1700000042000,
+      "kind": "handoff",
+      "message": "收到观察清单",
+      "from": "scout",
+      "agent": {
+        "id": "check",
+        "title": "校验蜂交活动卡",
+        "role": "verifier",
+        "model": "demo",
+        "status": "running",
+        "dependencies": [
+          "scout",
+          "record"
+        ]
+      }
+    },
+    {
+      "at": 1700000045000,
+      "kind": "handoff",
+      "message": "收到活动流程",
+      "from": "record",
+      "agent": {
+        "id": "check",
+        "title": "校验蜂交活动卡",
+        "role": "verifier",
+        "model": "demo",
+        "status": "running",
+        "dependencies": [
+          "scout",
+          "record"
+        ]
+      }
+    },
+    {
+      "at": 1700000048000,
+      "kind": "done",
+      "message": "活动卡：观察十分钟，记录十分钟。",
+      "from": null,
+      "agent": {
+        "id": "check",
+        "title": "校验蜂交活动卡",
+        "role": "verifier",
+        "model": "demo",
+        "status": "done",
+        "dependencies": [
+          "scout",
+          "record"
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Swarm · 蜂群观察站</title><link rel="stylesheet" href="/panel.css"><script defer src="/mentions.js"></script><script defer src="/hive.js"></script><script defer src="/panel.js"></script></head><body>
+<main>
+<header><div class="headingBlock"><span id="flag"></span><h1 id="heading">Swarm</h1></div><div class="connection"><i id="light"></i><span id="connection">连接中</span></div></header>
+<nav class="tabset" aria-label="Swarm 视图"><button id="overviewTab">总览</button><button id="boardTab">留言板 <small id="postCount"></small></button><button id="listTab">成员 <small id="memberCount"></small></button><button id="mapTab">关系图</button></nav>
+<div class="context"><span id="folder"></span><span id="permission"></span><div class="controls"><button id="pause" hidden></button><button id="add" hidden>＋ 成员任务</button><button id="batch" hidden>批量派发</button><button id="close">关闭服务</button></div></div>
+<section id="overview"></section>
+<section id="browse" hidden><div class="tools"><input id="query" type="search" aria-label="搜索"><select id="who" aria-label="按相关成员筛选"></select><button id="latest">↓ 最新</button></div><div id="records"></div></section>
+<section id="graph" hidden><div class="transport"><button id="first" aria-label="第一条">|‹</button><button id="prev" aria-label="上一条">‹</button><button id="play">▶</button><button id="next" aria-label="下一条">›</button><input id="scrub" type="range" aria-label="回放进度" min="0" max="0"><button id="live">实时</button></div>
+<div class="graphTools"><div class="seg"><button id="hiveMode">蜂巢</button><button id="flowMode">交接</button><button id="mentionMode">@提及</button></div><select id="speed" aria-label="播放速度"><option>1×</option><option>2×</option><option>0.5×</option></select><button id="export">↓ 导出 GIF</button></div>
+<div id="view"><div id="stage"><canvas id="lines"></canvas><div id="nodes"></div><span id="pollen" hidden>✉</span></div></div>
+<p id="legend" class="info"></p><div class="flight"><div class="event-head"><b id="eventLabel"></b><span id="stamp"></span></div><p id="caption"></p></div></section>
+<div id="summary" hidden></div><div id="error" role="alert" hidden></div>
+<section id="detail" class="detail" hidden><div class="detail-head"><h2 id="detailTitle"></h2><button id="dismiss">收起</button></div><div id="detailBody"></div></section>
+<section id="compose" class="composer"><label for="goal">派给蜂群一个任务</label><textarea id="goal" rows="2" placeholder="输入目标，也可以回聊天输入 /codex-swarm 加上任务…"></textarea><div class="compose-bottom"><span id="composeHint"></span><button id="begin" class="primary">派出蜂群 ↗</button></div></section>
+</main><dialog id="dialog"><form id="dialogForm"><h2 id="dialogTitle"></h2><div id="fields"></div><p class="err" id="dialogError"></p><div class="dialog-actions"><button type="button" id="cancel">取消</button><button class="primary" type="submit" id="submit">确定</button></div></form></dialog><div id="toast" role="status" hidden></div></body></html>

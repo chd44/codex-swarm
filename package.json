@@ -1,0 +1,9 @@
+{
+  "name": "codex-swarm",
+  "version": "1.0.0",
+  "description": "A local pixel-art panel for coordinating Codex agents, reviewing Git worktrees, and replaying handoffs.",
+  "license": "MIT",
+  "engines": { "node": ">=18" },
+  "scripts": { "test": "node --test" },
+  "keywords": ["codex", "ai-agents", "multi-agent", "git-worktree", "pixel-art", "swarm"]
+}
