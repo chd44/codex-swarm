@@ -30,3 +30,24 @@ test('launcher captures CLI before environment default for each new run',ctx=>{
     assert.equal(JSON.parse(readFileSync(path.join(root,run,'state.json'),'utf8')).defaultModel,expected);
   }
 });
+
+test('chat discovery reads only settings for the invoking thread and tolerates unavailable metadata',ctx=>{
+  const dir=mkdtempSync(path.join(tmpdir(),'swarm-chat-'));
+  ctx.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const script=`
+import os, pathlib, runpy, sqlite3, sys
+profile=runpy.run_path(sys.argv[1])['chat_profile']
+assert profile()=={}
+db=sqlite3.connect(pathlib.Path(os.environ['CODEX_HOME'])/'state_5.sqlite')
+db.execute('create table threads(id text, model text, reasoning_effort text)')
+db.executemany('insert into threads values(?,?,?)',[('current','chosen','high'),('other','unrelated','low')])
+db.commit()
+assert profile()=={'model':'chosen','effort':'high'}
+os.environ['CODEX_THREAD_ID']='missing'
+assert profile()=={}
+del os.environ['CODEX_THREAD_ID']
+assert profile()=={}
+`;
+  const r=spawnSync('python3',['-c',script,launcher],{encoding:'utf8',env:{...process.env,CODEX_HOME:dir,CODEX_THREAD_ID:'current'}});
+  assert.equal(r.status,0,r.stderr);
+});

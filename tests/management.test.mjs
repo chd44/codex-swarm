@@ -234,3 +234,44 @@ test('batch rejects late collisions, invalid dependencies, oversize counts and f
   h.checkpoint=()=>{};
   await act('add_batch',undefined,{prefix:'ok',count:19});assert.equal(s.tasks.length,20);
 });
+
+const roleModels=[
+  {id:'basic',default:true,efforts:['low','medium'],defaultEffort:'medium'},
+  {id:'planner',efforts:['medium','high'],defaultEffort:'medium'}
+];
+test('the queen inherits both chat settings and launches workers at their assigned effort',async()=>{
+  const {h,s,calls,finish}=fixture({models:roleModels,chatProfile:{model:'planner',effort:'high'},goal:''});
+  await h.begin('divide');
+  assert.equal(calls[0].params.model,'planner');
+  assert.equal(calls[1].params.effort,'high');
+  assert.match(calls[1].params.input[0].text,/"efforts":\["low","medium"\]/);
+  const task={id:'test',title:'test',instruction:'test',dependencies:[],model:'basic',effort:'low'};
+  finish(s.planner.thread,JSON.stringify({title:'plan',tasks:[task]}));
+  await h.launch(s.tasks[0]);
+  assert.equal(calls.at(-2).params.model,'basic');
+  assert.equal(calls.at(-1).params.effort,'low');
+  s.tasks[0].status='done';
+  h.mailroom.route(s.planner,'@test check');
+  await h.mailroom.deliver(s.messages[0]);
+  assert.equal(calls.at(-1).params.effort,'low');
+});
+test('missing or unavailable chat model uses Swarm default, missing effort keeps chat model',async()=>{
+  const {h}=fixture({models:roleModels});
+  for(const info of [undefined,{}, {model:'gone',effort:'high'}]){
+    assert.deepEqual(h.queenSettings(info),{model:'basic',modelSource:'default',effort:'medium',effortSource:'default'});
+  }
+  for(const effort of [undefined,'unknown']){
+    assert.deepEqual(h.queenSettings({model:'planner',effort}),{model:'planner',modelSource:'chat',effort:'medium',effortSource:'default'});
+  }
+});
+test('manual worker effort is validated against the selected model before changing state',async()=>{
+  const {act,add,s}=fixture({models:roleModels});
+  await assert.rejects(add('w',{model:'basic',effort:'high'}),/不支持推理强度/);
+  assert.equal(s.tasks.length,0);
+  const t=await add('w',{model:'basic',effort:'low'});
+  await act('edit','w',{instruction:'updated',model:'planner',effort:'high'});
+  assert.deepEqual([t.model,t.effort],['planner','high']);
+  t.status='done';
+  await act('retry','w',{model:'basic'});
+  assert.deepEqual([t.model,t.effort],['basic','medium']);
+});

@@ -59,7 +59,8 @@ export class Codex extends EventEmitter {
       models.push(...page.data.filter(m=>!m.hidden));
       cursor=page.nextCursor;
     } while(cursor);
-    return models.map(m=>({id:m.model || m.id,label:m.displayName,default:m.isDefault}));
+    return models.map(m=>({id:m.model || m.id,label:m.displayName,default:m.isDefault,
+      efforts:(m.supportedReasoningEfforts||[]).map(e=>e.reasoningEffort),defaultEffort:m.defaultReasoningEffort}));
   }
 }
 
@@ -68,9 +69,9 @@ const maxTasks = 20;
 const active = t => ['starting','running','stopping'].includes(t.status);
 const planSchema={type:'object',additionalProperties:false,properties:{title:{type:'string'},tasks:{type:'array',items:{
   type:'object',additionalProperties:false,properties:{
-    id:{type:'string'},title:{type:'string'},assignment:{type:'string',enum:['worker','verifier']},role:{type:'string',enum:['scout','builder','verifier','scribe','worker']},instruction:{type:'string'},model:{type:'string'},
+    id:{type:'string'},title:{type:'string'},assignment:{type:'string',enum:['worker','verifier']},role:{type:'string',enum:['scout','builder','verifier','scribe','worker']},instruction:{type:'string'},model:{type:'string'},effort:{type:['string','null']},
     workspace:{type:['string','null'],enum:['inherit','worktree',null]},dependencies:{type:'array',items:{type:'string'}}
-  },required:['id','title','assignment','role','instruction','model','dependencies','workspace']
+  },required:['id','title','assignment','role','instruction','model','effort','dependencies','workspace']
 }}},required:['title','tasks']};
 
 function validateMember(id,workspace){
@@ -123,7 +124,7 @@ export class Swarm {
   all(){return [this.s.planner,...this.s.tasks].filter(Boolean);}
   changed(){this.s.version++; this.save();}
   record(t,kind,message,from=null,extra={}){
-    const agent={id:t.id,title:t.title,assignment:t.assignment||(t.role==='verifier'?'verifier':'worker'),role:t.id==='@plan'?'queen':(t.role||'worker'),model:t.effectiveModel||t.model,status:t.status,dependencies:[...t.dependencies]};
+    const agent={id:t.id,title:t.title,assignment:t.assignment||(t.role==='verifier'?'verifier':'worker'),role:t.id==='@plan'?'queen':(t.role||'worker'),model:t.effectiveModel||t.model,effort:t.effort,status:t.status,dependencies:[...t.dependencies]};
     this.s.timeline.push({at:Date.now(),kind,message,from,agent,...extra});
   }
   log(t,msg,kind='activity',from=null){
@@ -132,20 +133,37 @@ export class Swarm {
   }
   defaultModel(){return this.s.models.find(m=>m.id===this.s.defaultModel)?.id || this.s.models.find(m=>m.default)?.id || this.s.models[0]?.id;}
   model(value){if(!value)return this.defaultModel();if(!this.s.models.some(m=>m.id===value))throw Error('该模型不在当前可用列表');return value;}
+  effort(model,value){
+    const entry=this.s.models.find(m=>m.id===model);
+    return entry?.efforts?.includes(value)?value:entry?.defaultEffort||null;
+  }
+  queenSettings(profile=this.s.chatProfile){
+    const inherited=this.s.models.some(m=>m.id===profile?.model);
+    const model=inherited?profile.model:this.defaultModel();
+    return {model,effort:this.effort(model,inherited?profile.effort:null),
+      modelSource:inherited?'chat':'default',
+      effortSource:inherited && this.s.models.find(m=>m.id===model)?.efforts?.includes(profile.effort)?'chat':'default'};
+  }
+  memberSettings(model,effort){
+    const id=this.model(model);
+    if(effort && !this.s.models.find(m=>m.id===id)?.efforts?.includes(effort))throw Error('该模型不支持推理强度 '+effort);
+    return {model:id,effort:this.effort(id,effort)};
+  }
   task(fields){return {...fields,thread:null,turn:null,status:'queued',events:[],result:'',error:'',effectiveModel:null};}
-  async begin(goal) {
+  async begin(goal,profile=this.s.chatProfile) {
     if(this.s.goal)throw Error('本面板已有任务');
     if(!goal?.trim())throw Error('请输入任务');
     if(!this.s.models.length)throw Error('Codex 模型列表尚未就绪');
+    this.s.queenSettings=this.queenSettings(profile);
     this.s.goal=goal.trim();
-    this.s.planner=this.task({id:'@plan',title:'协调与分工',role:'queen',instruction:goal,dependencies:[],model:this.defaultModel()});
+    this.s.planner=this.task({id:'@plan',title:'协调与分工',role:'queen',instruction:goal,dependencies:[],...this.s.queenSettings});
     await this.launch(this.s.planner);
   }
   prompt(t) {
     if(t===this.s.planner)return [
-      '你是 Codex Swarm 调度员。根据用户目标返回合乎 schema 的 JSON 计划，使用用户的语言。顶层 title 给整场任务起一个简洁具体的名称。选择必要数量的独立任务，可并行的任务不加依赖。任务 id 使用仅由英文小写字母、数字、连字符构成的简短可点名名称，保留 coordinator。复杂任务最后安排一个依赖各分支的汇总交付节点，简单任务可只有一个节点。每项要求要能独立执行，写入工作按不同文件分开。根据任务需求从可用模型中选择，未指定时优先采用本次运行的默认模型。标题写成简短具体的职责（不超过12个汉字）。assignment 表示是否承担独立验收：负责复查其他成员成果时用 verifier，其余用 worker。role 只选适合工作的像素形象：scout 调研或勘察，builder 构建或实现，verifier 验证或审校，scribe 写作或汇总，worker 其他。需要验证时分配明确验收职责。只能选择下列可用 ID。此轮只制定计划。',
+      '你是 Codex Swarm 调度员。根据用户目标返回合乎 schema 的 JSON 计划，使用用户的语言。顶层 title 给整场任务起一个简洁具体的名称。选择必要数量的独立任务，可并行的任务不加依赖。任务 id 使用仅由英文小写字母、数字、连字符构成的简短可点名名称，保留 coordinator。复杂任务最后安排一个依赖各分支的汇总交付节点，简单任务可只有一个节点。每项要求要能独立执行，写入工作按不同文件分开。根据每项任务难度选择模型和推理强度，尊重用户点名的配置。普通任务优先基础模型和较低推理，复杂分析或验收按需提高。仅选择该型号支持的 effort；没有列出档位时填 null。标题写成简短具体的职责（不超过12个汉字）。assignment 表示是否承担独立验收：负责复查其他成员成果时用 verifier，其余用 worker。role 只选适合工作的像素形象：scout 调研或勘察，builder 构建或实现，verifier 验证或审校，scribe 写作或汇总，worker 其他。需要验证时分配明确验收职责。只能选择下列可用 ID。此轮只制定计划。',
       'workspace 在调研、验收及共享工作目录时选择 inherit。可并行的文件实现任务可选择 worktree，从 Git HEAD 开始，改动由用户审阅合回。',
-      '默认模型 '+this.defaultModel(),'当前模式 '+this.s.mode,'可用模型 '+this.s.models.map(m=>m.id).join(', '),'用户目标 '+this.s.goal
+      '默认模型 '+this.defaultModel(),'当前模式 '+this.s.mode,'可用模型 '+JSON.stringify(this.s.models.map(m=>({model:m.id,label:m.label,efforts:m.efforts||[],defaultEffort:m.defaultEffort}))),'用户目标 '+this.s.goal
     ].join('\n');
     return [this.mailroom.roster(t),'总目标\n'+this.s.goal,'本项职责\n'+t.instruction,...t.dependencies.map(id=>{
       const d=this.s.tasks.find(n=>n.id===id);return '上游任务 '+d.title+' 的结果\n'+d.result;
@@ -161,7 +179,8 @@ export class Swarm {
         sandbox:planner?'read-only':this.s.mode,approvalPolicy:'never',ephemeral:true,
         developerInstructions:'只执行分配给你的任务。由面板安排并行工作，不再派生子代理。请用最后一条消息交付完整结果给下游任务。'});
       t.thread=r.thread.id;t.mailThread=null;this.mailroom.threads.add(t.thread);t.effectiveModel=r.model;
-      const start=await this.api.call('turn/start',{threadId:t.thread,input:textInput(this.prompt(t)),...(planner?{outputSchema:planSchema}:{})});
+      t.effort=this.effort(r.model||t.model,t.effort);
+      const start=await this.api.call('turn/start',{threadId:t.thread,...(t.effort?{effort:t.effort}:{}),input:textInput(this.prompt(t)),...(planner?{outputSchema:planSchema}:{})});
       if(t.status==='starting'){ t.turn=start.turn.id;t.status='running';this.changed(); }
     } catch(e){t.stalled=false;t.status='failed';t.error=e.message;this.log(t,e.message);this.changed();queueMicrotask(()=>this.tick());}
   }
@@ -199,7 +218,7 @@ export class Swarm {
         try {
           const plan=JSON.parse(t.result);const tasks=plan.tasks;validatePlan(tasks);
           for(const x of tasks)validateMember(x.id,x.workspace);
-          this.s.tasks=tasks.map(x=>this.task({...x,model:this.model(x.model)}));this.s.title=plan.title||this.s.goal.split('\n')[0];
+          this.s.tasks=tasks.map(x=>this.task({...x,...this.memberSettings(x.model,x.effort)}));this.s.title=plan.title||this.s.goal.split('\n')[0];
           this.log(t,'分工完成','done');
           for(const x of this.s.tasks)this.log(x,x.instruction,'assign',t.id);
         } catch(e){t.status='failed';t.error='拆分结果无效：'+e.message;this.log(t,t.error,'failed');}
@@ -210,7 +229,7 @@ export class Swarm {
     this.changed();
   }
   async action(a){
-    if(a.op==='begin')return this.begin(a.goal);
+    if(a.op==='begin')return this.begin(a.goal,a.chatProfile);
     if(a.op==='pause'){this.s.paused=!!a.value;this.changed();this.tick();return;}
     if(a.op==='add' || a.op==='add_batch'){
       if(this.s.planner?.status!=='done')throw Error('请等任务拆分完成');
@@ -241,7 +260,7 @@ export class Swarm {
         validateMember(spec.id,a.workspace);
         if(used.has(spec.id))throw Error('成员编号已使用：'+spec.id);
         return this.task({...spec,workspace:a.workspace??'inherit',assignment:a.assignment||'worker',
-          role:a.role||'worker',dependencies:a.dependencies||[],model:this.model(a.model)});
+          role:a.role||'worker',dependencies:a.dependencies||[],...this.memberSettings(a.model,a.effort)});
       });
       const previous=this.s.tasks, next=[...previous,...additions];
       validatePlan(next);
@@ -283,13 +302,14 @@ export class Swarm {
     }
     if(a.op==='edit' && t.status==='queued'){
       if(!a.instruction?.trim())throw Error('任务要求不能为空');
-      const model=this.model(a.model);
+      const model=this.model(a.model||t.model);
+      const settings=this.memberSettings(model,a.effort===undefined?this.effort(model,t.effort):a.effort);
       const deps=a.dependencies??t.dependencies;
       validatePlan(this.s.tasks.map(x=>x===t?{...x,dependencies:deps}:x));
       const workspace=a.workspace??t.workspace??'inherit';
       if(!['inherit','worktree'].includes(workspace))throw Error('未知工作区类型');
       if(t.worktree && workspace!==t.workspace)throw Error('请先处理已有工作树');
-      Object.assign(t,{workspace,instruction:a.instruction,model,assignment:a.assignment||t.assignment||(t.role==='verifier'?'verifier':'worker'),role:a.role||t.role,dependencies:deps});this.log(t,t.instruction,'edit');this.changed();this.tick();return;
+      Object.assign(t,{workspace,instruction:a.instruction,...settings,assignment:a.assignment||t.assignment||(t.role==='verifier'?'verifier':'worker'),role:a.role||t.role,dependencies:deps});this.log(t,t.instruction,'edit');this.changed();this.tick();return;
     }
     if(a.op==='steer' && t.status==='running' && a.text?.trim()){
       await this.api.call('turn/steer',{threadId:t.thread,expectedTurnId:t.turn,input:textInput(a.text.trim())});
@@ -309,10 +329,14 @@ export class Swarm {
       if(this.s.tasks.some(x=>x!==t&&downstream.has(x.id)&&active(x)))throw Error('请先停止正在使用旧结果的下游任务');
       if([...this.mailroom.jobs.values()].some(j=>downstream.has(j.t.id)||downstream.has(j.m.from)))throw Error('请等相关成员处理完当前留言');
       const model=this.model(a.model||t.model);
+      const settings=this.memberSettings(model,a.effort===undefined?this.effort(model,t.effort):a.effort);
       const isolated=this.s.tasks.filter(x=>downstream.has(x.id)&&x.worktree);
       for(const x of isolated)requireClean(this.s,x);
       for(const x of isolated)this.resetWorkspace(x,false);
-      t.model=model;
+      if(t===this.s.planner && (model!==t.model || settings.effort!==t.effort)){
+        this.s.queenSettings={...settings,modelSource:'manual',effortSource:'manual'};
+        Object.assign(t,this.s.queenSettings);
+      }else Object.assign(t,settings);
       for(const m of this.s.messages){
         const staleSender=downstream.has(m.from) && ['queued','handled'].includes(m.status);
         const staleReply=downstream.has(m.to) && m.status==='handled';

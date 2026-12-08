@@ -38,7 +38,16 @@ function render(){
   $('light').classList.toggle('on',state.connection==='ready');
   const manage=!state.viewOnly && cursor===null;
   $('compose').hidden=!!state.goal||state.viewOnly;$('begin').disabled=state.connection!=='ready'||busy;
-  $('composeHint').textContent='由蜂后拆分职责并选择模型';
+  const queen=state.queenSettings;
+  $('queenSettings').hidden=!queen;
+  if(queen){
+    const source={chat:'沿用当前聊天模型',default:'使用 Swarm 默认模型',manual:'手动选择模型'}[queen.modelSource];
+    const effortSource=queen.effortSource==='default'?'（模型默认）':'';
+    const actual=state.planner?.effectiveModel;
+    $('queenSettings').textContent='蜂后 · '+source+' · '+queen.model+' · 推理 '+(queen.effort||'默认')+effortSource+
+      (actual && actual!==queen.model?' · 实际模型 '+actual:'');
+  }
+  $('composeHint').textContent='工蜂的模型和推理强度由蜂后按任务分配';
   $('close').hidden=!!state.viewOnly;
   $('pause').hidden=!state.goal||!manage;$('pause').textContent=state.paused?'继续调度':'暂停调度';
   $('add').hidden=!manage||state.planner?.status!=='done';
@@ -55,7 +64,7 @@ function detail(){
     return;
   }
   const b=$('detailBody'),wasOpen=b.querySelector('details')?.open||false;
-  b.replaceChildren(element('div','info',[statuses[effective(t)],t.effectiveModel||t.model,t.dependencies.length?'依赖 '+t.dependencies.map(id=>state.tasks.find(x=>x.id===id)?.title).join('、'):''].filter(Boolean).join(' · ')),element('span','sectionLabel','任务要求'),element('p','instruction',t.instruction));
+  b.replaceChildren(element('div','info',[statuses[effective(t)],t.effectiveModel||t.model,'推理 '+(t.effort||'默认'),t.dependencies.length?'依赖 '+t.dependencies.map(id=>state.tasks.find(x=>x.id===id)?.title).join('、'):''].filter(Boolean).join(' · ')),element('span','sectionLabel','任务要求'),element('p','instruction',t.instruction));
   if(t.error)b.append(element('p','err',t.error));
   if(t.result && (t!==state.planner || t.status==='failed')){
     b.append(element('span','sectionLabel',t.status==='done'?'执行结果':'实时输出'),element('div','result',t.result));
@@ -94,8 +103,8 @@ function detail(){
   if(['running','queued'].includes(t.status))a.append(button('停止此项',()=>action({op:'stop',id:t.id})));
   if(['done','stopped','failed'].includes(t.status) && !(t===state.planner&&state.tasks.length))
     a.append(button('选择模型并重跑',()=>dialog('重新运行任务',()=>{
-      modelSelect(t.model);if(t.status==='done')$('fields').append(element('p','info','依赖此结果的后续任务也会重新排队。'));
-    },data=>action({op:'retry',id:t.id,model:data.model}))));
+      modelSelect(t.model,t.effort);if(t.status==='done')$('fields').append(element('p','info','依赖此结果的后续任务也会重新排队。'));
+    },data=>action({op:'retry',id:t.id,model:data.model,effort:data.effort}))));
   if(t.result&&t!==state.planner)a.append(button('复制结果',async()=>{await navigator.clipboard.writeText(t.result);toast('已复制');}));
   if(!state.viewOnly)b.append(a);
   const log=element('details');log.open=wasOpen;log.append(element('summary','', '活动记录 · '+t.events.length));
@@ -107,10 +116,19 @@ function field(tag,name,label,val,required){
   if(tag==='textarea')el.rows=4;
   const l=element('label','',label);l.htmlFor=el.id;$('fields').append(l,el);return el;
 }
-function modelSelect(chosen){
+function modelSelect(chosen,chosenEffort){
   const select=field('select','model','执行模型','',true);
   for(const m of state.models)select.add(new Option(m.id,m.id));
   select.value=chosen||state.models.find(m=>m.id===state.defaultModel)?.id||state.models.find(m=>m.default)?.id||state.models[0]?.id;
+  if(arguments.length<2)return; // The mail dialog changes only the reply model.
+  const levels=field('select','effort','推理强度','');
+  const populate=()=>{
+    const model=state.models.find(m=>m.id===select.value);
+    levels.replaceChildren(new Option('模型默认',''));
+    for(const value of model?.efforts||[])levels.add(new Option(value,value));
+    if(select.value===chosen && model?.efforts?.includes(chosenEffort))levels.value=chosenEffort;
+  };
+  select.onchange=populate;populate();
 }
 function dialog(title,build,submit){
   $('submit').textContent='确定';$('dialogTitle').textContent=title;$('fields').replaceChildren();$('dialogError').textContent='';modalAction=submit;build();$('dialog').showModal();
@@ -125,7 +143,7 @@ function openTask(t,batch=false){
     const workspace=field('select','workspace','工作区','',true);
     workspace.add(new Option('共享当前目录','inherit'));workspace.add(new Option('独立 Git 工作树（可写仓库）','worktree'));
     workspace.value=t?.workspace||'inherit';workspace.disabled=state.mode!=='workspace-write';
-    field('textarea','instruction',batch?'按数量分片时的共同要求（留空沿用总目标）':'交给代理的具体要求',t?.instruction,!batch);modelSelect(t?.model);
+    field('textarea','instruction',batch?'按数量分片时的共同要求（留空沿用总目标）':'交给代理的具体要求',t?.instruction,!batch);modelSelect(t?.model,t?.effort);
     const assignment=field('select','assignment','工作分工','',true);assignment.add(new Option('执行任务','worker'));assignment.add(new Option('独立验证其他成员成果','verifier'));assignment.value=t?.assignment||(t?.role==='verifier'?'verifier':'worker');
     const role=field('select','role','像素形象','',true);for(const [key,meta] of Object.entries(ROLES))if(key!=='queen')role.add(new Option(meta[0]+' · '+meta[1],key));role.value=t?.role||'worker';
     const others=state.tasks.filter(x=>x.id!==t?.id);

@@ -88,7 +88,7 @@ function rosterRow(t,rows){
   const latest=rows.filter(p=>p.sender===t.id).at(-1);
   const body=element('span','personBody'),head=element('span','rowTitle');
   head.append(element('b','',handle(t.id)),element('span','muted',t.id==='@plan'?'协调者':(t.assignment||(t.role==='verifier'?'verifier':'worker'))==='verifier'?'工作成员 · 验证员':'工作成员'));
-  body.append(head,element('span','excerpt',t.title+' · '+(latest?.e.message||taskBrief(t,rows))),element('small','muted',(t.effectiveModel||t.model||'')+'　任务'+(statuses[t.status]||t.status)+(latest?'　#'+latest.no:'')));
+  body.append(head,element('span','excerpt',t.title+' · '+(latest?.e.message||taskBrief(t,rows))),element('small','muted',[t.effectiveModel||t.model,t.effort].filter(Boolean).join(' · ')+'　任务'+(statuses[t.status]||t.status)+(latest?'　#'+latest.no:'')));
   if(cursor===null&&!demoMode()){const inbox=(state.messages||[]).filter(m=>m.to===t.id&&['queued','delivering'].includes(m.status));if(inbox.length)body.append(element('small','muted','收件箱 '+inbox.length+' · '+mailStatus(inbox[0].id)));}
   b.append(avatar(t),body);
   if(cursor===null&&!demoMode()){

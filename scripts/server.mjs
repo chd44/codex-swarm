@@ -84,6 +84,7 @@ server.listen(0,'127.0.0.1',async()=>{
   try{
     state.models=await api.initialize();
     if(!state.models.length)throw Error('Codex 没有返回可用模型');
+    if(!state.goal)state.queenSettings=swarm.queenSettings();
     state.connection='ready';swarm.changed();
     if(state.initialGoal && !state.goal){
       const goal=state.initialGoal;delete state.initialGoal;await swarm.begin(goal);

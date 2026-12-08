@@ -4,6 +4,8 @@ import argparse
 import json
 import os
 import shutil
+import sqlite3
+from contextlib import closing
 import subprocess
 import sys
 import time
@@ -22,6 +24,28 @@ def request(session, route, body=None):
         'Authorization': 'Bearer ' + session['token'], 'Content-Type': 'application/json'})
     with urllib.request.urlopen(query, timeout=100 if body else 3) as response:
         return json.load(response)
+
+
+def chat_profile():
+    """Read only the invoking chat's indexed settings. Older Codex stores may lack them."""
+    thread = os.getenv('CODEX_THREAD_ID')
+    if not thread:
+        return {}
+    home = Path(os.getenv('CODEX_HOME') or Path.home() / '.codex').expanduser()
+    try:
+        stores = [p for p in home.glob('state_*.sqlite') if p.stem[6:].isdigit()]
+        if not stores:
+            return {}
+        store = max(stores, key=lambda p: int(p.stem[6:]))
+        with closing(sqlite3.connect(store.resolve().as_uri() + '?mode=ro', uri=True, timeout=.3)) as db:
+            columns = {r[1] for r in db.execute('pragma table_info(threads)')}
+            effort = 'reasoning_effort' if 'reasoning_effort' in columns else 'NULL'
+            row = db.execute(f'SELECT model, {effort} FROM threads WHERE id=?', (thread,)).fetchone()
+            if row and isinstance(row[0], str) and row[0].strip():
+                return {'model': row[0], 'effort': row[1]}
+    except (OSError, sqlite3.Error):
+        pass
+    return {}
 
 
 def main():
@@ -48,7 +72,7 @@ def main():
         parser.error('--begin-file requires --resume')
     if args.status:
         s = read(args.status / 'state.json')
-        print(json.dumps({**{k: s[k] for k in ('goal','connection','paused','planner','tasks')}, 'stallSeconds':s.get('stallSeconds',180), 'messages':s.get('messages',[])}, ensure_ascii=False))
+        print(json.dumps({**{k: s[k] for k in ('goal','connection','paused','planner','tasks')}, 'queenSettings':s.get('queenSettings'), 'stallSeconds':s.get('stallSeconds',180), 'messages':s.get('messages',[])}, ensure_ascii=False))
         return
     try:
         import fcntl
@@ -63,6 +87,7 @@ def main():
         run.mkdir(mode=0o700, parents=True)
         goal = args.goal_file.read_text() if args.goal_file else args.goal
         state = dict(cwd=str(workspace), mode='workspace-write' if args.write else 'read-only',
+                     chatProfile=chat_profile(),
                      defaultModel=(args.default_model or os.getenv('CODEX_SWARM_DEFAULT_MODEL', '')).strip(),
                      stallSeconds=args.stall_seconds or 180, initialGoal=goal, goal='', tasks=[], planner=None, paused=False, version=1)
         file = run / 'state.json'
@@ -119,7 +144,10 @@ def main():
             if status!='正在连接':
                 sys.exit(status)
             time.sleep(.1)
-        request(session, '/action', {'op':'begin','goal':args.begin_file.read_text()})
+        action = {'op':'begin','goal':args.begin_file.read_text()}
+        if os.getenv('CODEX_THREAD_ID'):
+            action['chatProfile'] = chat_profile()
+        request(session, '/action', action)
     print('运行目录 ' + str(run), flush=True)
     if args.panel:
         links=request(session, '/ticket')

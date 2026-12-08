@@ -91,6 +91,7 @@ export class Mailroom {
     m.model=model;m.lastActivityAt=Date.now();m.stalled=false;
     this.jobs.set(t.id,job);m.status='delivering';this.host.changed();this.host.checkpoint();
     try{
+      let actualModel=model;
       let thread=t.mailThread||t.thread;
       // Ephemeral sessions belong to the live App Server. Across restarts restore saved context.
       // The planner's original turn used a structured plan schema; use a separate dialog for its mail.
@@ -101,7 +102,7 @@ export class Mailroom {
         const r=await this.host.api.call('thread/start',{cwd,model,
           sandbox:t===this.host.s.planner?'read-only':this.host.s.mode,approvalPolicy:'never',ephemeral:true,
           developerInstructions:'你是已有 Swarm 的成员，按原任务范围处理队友来信。'});
-        thread=r.thread.id;job.restoring=true;
+        thread=r.thread.id;actualModel=r.model||model;job.restoring=true;
       }
       if(this.jobs.get(t.id)!==job)return;
       job.thread=thread;m.thread=thread;
@@ -110,7 +111,8 @@ export class Mailroom {
       const msg=context+this.roster(t)+'\n收到来自 '+address({id:m.from})+' 的工作留言：\n'+m.body+
         '\n请在原授权范围内处理。如果对方问了问题，请另起一行用对方的 @名字 回复具体答案。仅知会、无需回信时直接结束。';
       job.startRequested=true;
-      const r=await this.host.api.call('turn/start',{threadId:thread,input:[{type:'text',text:msg}]});
+      const effort=this.host.effort(actualModel,t.effort);m.effort=effort;
+      const r=await this.host.api.call('turn/start',{threadId:thread,...(effort?{effort}:{}),input:[{type:'text',text:msg}]});
       if(this.jobs.get(t.id)===job){this.acceptThread(job);job.turn??=r.turn.id;if(job.m.stopRequested)void this.interrupt(job).catch(()=>{});}
     }catch(e){if(this.jobs.get(t.id)===job)this.finish(job,'failed',e.message);}
   }
