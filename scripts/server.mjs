@@ -11,7 +11,8 @@ const state=JSON.parse(fs.readFileSync(stateFile,'utf8'));
 state.runDir=dir;
 const assetDir=path.dirname(fileURLToPath(import.meta.url));
 const secret=randomBytes(32).toString('hex');
-let saveTimer, closed=false, ticket=null;
+let saveTimer, closed=false;
+const tickets=new Map();
 const viewKey=randomBytes(20).toString('hex');
 function atomic(name,data){
   const file=path.join(dir,name);
@@ -21,11 +22,13 @@ function atomic(name,data){
 function flush(){clearTimeout(saveTimer);saveTimer=null;atomic('state.json',state);}
 function save(){if(!saveTimer)saveTimer=setTimeout(flush,150);}
 state.connection='正在连接';state.models=[];
+const interrupted=[];
 for (const t of [state.planner,...state.tasks].filter(Boolean)) {
-  if(['starting','running','stopping'].includes(t.status)){t.status='stopped';t.stalled=false;t.error='上次会话已结束，可重新运行';}
+  if(['starting','running','stopping'].includes(t.status)){interrupted.push(t);t.status='stopped';t.stalled=false;t.error='上次会话已结束，可重新运行';}
 }
 const api=new Codex(state.cwd);
 const swarm=new Swarm(api,state,save,flush);
+for(const t of interrupted)swarm.log(t,t.error,'stopped');
 const stallTimer=setInterval(()=>swarm.checkStalls(),1000);stallTimer.unref();
 const server=http.createServer(async(req,res)=>{
   const send=(code,body,type='application/json')=>{
@@ -41,8 +44,9 @@ const server=http.createServer(async(req,res)=>{
   if(req.url==='/state' && req.method==='GET' && req.headers.authorization==='Bearer view-'+viewKey)
     return send(200,{...state,viewOnly:true});
   if(req.method==='GET' && req.url.startsWith('/open/')){
-    if(!ticket || req.url!=='/open/'+ticket.value || ticket.until<Date.now())return send(410,{error:'打开链接已过期，可从 Codex 聊天重新打开'});
-    ticket=null;
+    const key=req.url.slice('/open/'.length),until=tickets.get(key);
+    tickets.delete(key);
+    if(!until || until<=Date.now())return send(410,{error:'打开链接已过期，可从 Codex 聊天重新打开'});
     res.writeHead(302,{'Location':'/#'+secret,'Cache-Control':'no-store','Referrer-Policy':'no-referrer'});
     return res.end();
   }
@@ -56,15 +60,16 @@ const server=http.createServer(async(req,res)=>{
   }
   if(req.headers.authorization!=='Bearer '+secret)return send(401,{error:'请通过启动器重新打开此面板'});
   if(req.url==='/ticket' && req.method==='GET'){
-    ticket={value:randomBytes(24).toString('hex'),until:Date.now()+90000};
-    return send(200,{url:'http://'+host+'/open/'+ticket.value,watch:'http://'+host+'/watch/'+viewKey});
+    for(const [key,until] of tickets)if(until<=Date.now())tickets.delete(key);
+    const ticket=randomBytes(24).toString('hex');tickets.set(ticket,Date.now()+90000);
+    return send(200,{url:'http://'+host+'/open/'+ticket,watch:'http://'+host+'/watch/'+viewKey});
   }
   if(req.url==='/state' && req.method==='GET')return send(200,state);
   if(req.url!=='/action'||req.method!=='POST')return send(404,{error:'无此操作'});
   try{
-    let body='';
-    for await(const b of req){body+=b;if(Buffer.byteLength(body)>192000)throw Error('请求过长');}
-    const action=JSON.parse(body);
+    const chunks=[];let size=0;
+    for await(const b of req){size+=b.length;if(size>192000)throw Error('请求过长');chunks.push(b);}
+    const action=JSON.parse(Buffer.concat(chunks).toString('utf8'));
     if(action.op==='close'){
       send(200,{ok:true});setImmediate(shutdown);return;
     }
@@ -73,7 +78,11 @@ const server=http.createServer(async(req,res)=>{
 });
 function shutdown(){
   if(closed)return;closed=true;clearInterval(stallTimer);
-  state.paused=true;swarm.mailroom.disconnect('服务关闭，本次通信已停止');
+  const pending=swarm.all().some(t=>['queued','starting','running','stopping'].includes(t.status)) ||
+    state.messages.some(m=>['queued','delivering'].includes(m.status));
+  if(pending){state.pausedBeforeClose??=state.paused;state.paused=true;}
+  else swarm.thawIdle();
+  swarm.mailroom.disconnect('服务关闭，本次通信已停止');
   for(const t of swarm.all())if(['starting','running','stopping'].includes(t.status)){t.status='stopped';t.stalled=false;swarm.log(t,'面板关闭','stopped');}
   flush();fs.rmSync(path.join(dir,'session.json'),{force:true});
   api.process.kill();server.close();setTimeout(()=>process.exit(),250);
@@ -85,7 +94,7 @@ server.listen(0,'127.0.0.1',async()=>{
     state.models=await api.initialize();
     if(!state.models.length)throw Error('Codex 没有返回可用模型');
     if(!state.goal)state.queenSettings=swarm.queenSettings();
-    state.connection='ready';swarm.changed();
+    state.connection='ready';swarm.thawIdle();swarm.changed();
     if(state.initialGoal && !state.goal){
       const goal=state.initialGoal;delete state.initialGoal;await swarm.begin(goal);
     }

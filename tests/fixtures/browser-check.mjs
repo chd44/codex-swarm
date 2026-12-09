@@ -1,0 +1,173 @@
+// Interaction checks in headless Chrome against the preview server.
+//   node tests/fixtures/preview-server.mjs 4317 &
+//   node tests/fixtures/browser-check.mjs http://127.0.0.1:4317
+// Prints one line per check and exits non-zero if any fails. Pass --baseline to run
+// only the checks that also make sense against the pre-refactor panel.
+import { launch, sleep } from './cdp.mjs';
+
+const base = process.argv[2] || 'http://127.0.0.1:4317';
+const baselineOnly = process.argv.includes('--baseline');
+const browser = await launch();
+const { evaluate } = browser;
+const results = [];
+async function check(name, fn) {
+  try { const detail = await fn(); results.push([true, name, detail]); }
+  catch (e) { results.push([false, name, e.message]); }
+}
+const ok = (cond, msg) => { if (!cond) throw Error(msg); };
+const bump = `fetch('/action',{method:'POST',headers:{Authorization:'Bearer demo','Content-Type':'application/json'},body:'{"op":"bump"}'})`;
+const click = id => evaluate(`document.getElementById('${id}').click()`);
+const pickApi = `(document.querySelector('[data-member="api"] .memberOpen')||[...document.querySelectorAll('#records button')].find(b=>b.textContent.includes('@api')))?.click()`;
+
+// Rebuilding a list on every poll used to throw keyboard focus back to <body>.
+await check('overview keeps keyboard focus while new activity arrives', async () => {
+  await browser.open(base + '/#demo', 430);
+  const focused = await evaluate(`(()=>{const b=document.querySelector('#overview .memberOpen, #overview .thread');b.focus();return b.textContent.slice(0,20)})()`);
+  await evaluate(bump); await sleep(1500);
+  const now = await evaluate(`document.activeElement===document.body?'<body>':document.activeElement.textContent.slice(0,20)`);
+  ok(now === focused, 'focus moved from "' + focused + '" to "' + now + '"');
+  return 'still on "' + now + '"';
+});
+await check('member detail keeps focus and open logs across a refresh', async () => {
+  await browser.open(base + '/#demo', 430);
+  await click('listTab'); await sleep(300); await evaluate(pickApi); await sleep(400);
+  await evaluate(`(()=>{const d=[...document.querySelectorAll('#detailBody details')].at(-1);d.open=true;const b=[...document.querySelectorAll('#detailBody .actions button')].find(b=>b.textContent.includes('复制'))||document.querySelector('#detailBody button');b.focus();})()`);
+  const before = await evaluate(`document.activeElement.textContent`);
+  await evaluate(bump); await sleep(1500);
+  const after = await evaluate(`[document.activeElement===document.body?'<body>':document.activeElement.textContent,[...document.querySelectorAll('#detailBody details')].at(-1)?.open]`);
+  ok(after[0] === before, 'focus moved from "' + before + '" to "' + after[0] + '"');
+  ok(after[1] === true, 'activity log closed itself');
+  return 'focus on "' + before + '", log still open';
+});
+
+if (!baselineOnly) {
+  await check('sending to a running member shows progress, then clears the draft', async () => {
+    await browser.open(base + '/#demo', 370);
+    await click('listTab'); await sleep(300); await evaluate(pickApi); await sleep(400);
+    ok(!(await evaluate(`document.getElementById('memberChat').hidden`)), 'chat form hidden for a running member');
+    await evaluate(`(t=>{t.value='先跑一遍单测';t.dispatchEvent(new Event('input'))})(document.getElementById('memberMessage'))`);
+    await evaluate(`document.getElementById('sendMember').click()`); await sleep(200);
+    const during = await evaluate(`[document.getElementById('sendState').textContent,document.getElementById('sendMember').disabled,document.getElementById('sendMember').textContent]`);
+    ok(during[0].includes('正在送入') && during[1] && during[2] === '发送中…', 'no sending feedback: ' + during);
+    await sleep(1600);
+    const done = await evaluate(`[document.getElementById('sendState').textContent,document.getElementById('memberMessage').value]`);
+    ok(done[0] === '已送入当前轮次' && done[1] === '', 'after send: ' + done);
+    await click('boardTab'); await sleep(400);
+    const posted = await evaluate(`[...document.querySelectorAll('.post.fromUser .message')].some(p=>p.textContent==='先跑一遍单测')`);
+    ok(posted, 'message missing from the board');
+    return 'feedback "' + during[0] + '" → "' + done[0] + '", shown on board as yours';
+  });
+  await check('a failed send keeps the draft and says why next to the box', async () => {
+    await browser.open(base + '/#demo', 370);
+    await click('listTab'); await sleep(300); await evaluate(pickApi); await sleep(400);
+    await evaluate(`(t=>{t.value='这条会失败';t.dispatchEvent(new Event('input'))})(document.getElementById('memberMessage'))`);
+    await evaluate(`document.getElementById('memberChat').requestSubmit()`); await sleep(1800);
+    const state = await evaluate(`[document.getElementById('sendState').textContent,document.getElementById('memberMessage').value]`);
+    ok(state[0].startsWith('没有送达') && state[1] === '这条会失败', String(state));
+    return state[0];
+  });
+  await check('drafts stay with their member when switching', async () => {
+    await browser.open(base + '/#demo', 430);
+    await click('listTab'); await sleep(300); await evaluate(pickApi); await sleep(300);
+    await evaluate(`(t=>{t.value='给 api 的草稿';t.dispatchEvent(new Event('input'))})(document.getElementById('memberMessage'))`);
+    await evaluate(`document.querySelector('[data-member="ui"] .memberOpen').click()`); await sleep(300);
+    const other = await evaluate(`document.getElementById('memberMessage').value`);
+    await evaluate(pickApi); await sleep(300);
+    const back = await evaluate(`document.getElementById('memberMessage').value`);
+    ok(other === '' && back === '给 api 的草稿', other + ' / ' + back);
+    return 'restored';
+  });
+  await check('clicking a relationship edge filters the board to that pair', async () => {
+    await browser.open(base + '/#demo', 430);
+    await click('mapTab'); await sleep(500);
+    const title = await evaluate(`(()=>{const h=document.querySelector('.edgeHit');h.click();return h.title})()`); await sleep(400);
+    const shown = await evaluate(`[document.getElementById('browse').hidden,document.getElementById('clearEdge').hidden,document.getElementById('clearEdge').textContent,document.querySelectorAll('#records .post,#records .chainCard').length]`);
+    ok(!shown[0] && !shown[1] && shown[3] > 0, String(shown));
+    await click('clearEdge'); await sleep(300);
+    ok(await evaluate(`document.getElementById('clearEdge').hidden`), 'filter not cleared');
+    return title + ' → ' + shown[3] + ' 条';
+  });
+  await check('history frames show only that moment and offer no management', async () => {
+    await browser.open(base + '/#demo', 430);
+    await click('mapTab'); await sleep(300); await click('hiveMode'); await sleep(300);
+    await click('first'); await click('next'); await click('next'); await sleep(300);
+    const head = await evaluate(`[document.getElementById('liveState').textContent,document.getElementById('graph').classList.contains('history'),document.getElementById('queenSettings').hidden,document.getElementById('pause').hidden,document.getElementById('postCount').textContent]`);
+    ok(head[0] === '历史画面' && head[1] && head[2] && head[3], String(head));
+    await evaluate(`document.querySelector('.bee[data-id="api"]').click()`); await sleep(300);
+    const d = await evaluate(`[document.querySelector('.historyNote')?.textContent,document.querySelectorAll('#detailBody .actions').length,document.getElementById('memberChat').hidden,document.querySelector('#detailBody .pill').textContent]`);
+    ok(d[0] && d[1] === 0 && d[2] && d[3] === '等待调度', String(d));
+    await evaluate(`document.getElementById('view').focus();document.getElementById('view').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true}))`); await sleep(200);
+    const stamp = await evaluate(`document.getElementById('stamp').textContent`);
+    await click('live'); await sleep(300);
+    const live = await evaluate(`[document.getElementById('liveState').textContent,document.getElementById('graph').classList.contains('history')]`);
+    ok(live[0] === '实时' && !live[1], String(live));
+    return 'board count then ' + head[4] + ', api ' + d[3] + ', → key to "' + stamp + '"';
+  });
+  await check('dragging the scrubber opens that history step', async () => {
+    await browser.open(base + '/#demo', 370);
+    await click('mapTab'); await sleep(300);
+    await evaluate(`(s=>{s.value=3;s.dispatchEvent(new Event('input'))})(document.getElementById('scrub'))`); await sleep(300);
+    const r = await evaluate(`[document.getElementById('liveState').textContent,document.getElementById('stamp').textContent]`);
+    ok(r[0] === '历史画面' && r[1].startsWith('第 4 /'), String(r));
+    return r[1];
+  });
+  for (const [tab, target] of [['overviewTab', '#overview [data-member="ui"] .memberOpen'], ['listTab', '#records [data-member="ui"] .memberOpen'], ['mapTab', '.bee[data-id="ui"]']])
+    await check('closing the detail returns focus to the card that opened it (' + tab + ')', async () => {
+      await browser.open(base + '/#demo', 430);
+      await click(tab); await sleep(300);
+      if (tab === 'mapTab') { await click('hiveMode'); await sleep(300); }
+      await evaluate(`(b=>{b.focus();b.click()})(document.querySelector('${target}'))`); await sleep(300);
+      ok(await evaluate(`document.activeElement.id==='detailTitle'`), 'focus did not move to the detail');
+      await evaluate(`document.getElementById('detailTitle').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))`); await sleep(300);
+      const back = await evaluate(`[document.getElementById('detail').hidden,document.activeElement===document.querySelector('${target}'),document.activeElement.checkVisibility()]`);
+      ok(back[0] && back[1] && back[2], String(back));
+      return 'back on @ui';
+    });
+  await check('playback speed changes the step interval', async () => {
+    await browser.open(base + '/#demo', 430);
+    await click('mapTab'); await sleep(300);
+    const steps = {};
+    for (const speed of ['0.5×', '4×']) {
+      await evaluate(`(s=>{s.value='${speed}';s.dispatchEvent(new Event('change'))})(document.getElementById('speed'))`);
+      await click('first'); await click('play'); await sleep(1800); await click('play');
+      steps[speed] = await evaluate(`+document.getElementById('scrub').value`);
+    }
+    ok(steps['4×'] > steps['0.5×'] * 4, JSON.stringify(steps));
+    return JSON.stringify(steps) + ' steps in 1.8 s';
+  });
+  await check('view link shows state but no management controls', async () => {
+    await browser.open(base + '/#view-demo', 430);
+    const o = await evaluate(`[document.getElementById('pause').hidden,document.getElementById('close').hidden,document.querySelectorAll('#overview div.step .stepGo').length,document.querySelector('#overview .sectionHead')?.textContent]`);
+    ok(o[0] && o[1] && o[2] === 0, String(o));
+    await click('listTab'); await sleep(300);
+    ok(!(await evaluate(`[...document.querySelectorAll('#records button:not(.memberOpen)')].some(b=>b.textContent.includes('停止当前回信'))`)), 'stop button in view mode');
+    await evaluate(pickApi); await sleep(300);
+    const acts = await evaluate(`[document.getElementById('memberChat').hidden,[...document.querySelectorAll('#detailBody .actions button')].map(b=>b.textContent)]`);
+    ok(acts[0] && acts[1].every(t => t === '复制结果'), String(acts));
+    return o[3] + '; detail actions ' + JSON.stringify(acts[1]);
+  });
+  for (const mode of ['flowMode', 'hiveMode']) await check('GIF export produces a well-formed file (' + mode + ')', async () => {
+    await browser.open(base + '/#demo', 430);
+    await click('mapTab'); await sleep(300); await click(mode); await sleep(300);
+    await evaluate(`window.__gif=null;URL.createObjectURL=b=>{window.__gif=b;return 'blob:x'};HTMLAnchorElement.prototype.click=function(){}`);
+    await click('export');
+    for (let i = 0; i < 60 && !(await evaluate('!!window.__gif')); i++) await sleep(250);
+    const info = await evaluate(`window.__gif.arrayBuffer().then(buf=>{const b=new Uint8Array(buf);let frames=0;for(let i=0;i<b.length-2;i++)if(b[i]===0x21&&b[i+1]===0xF9&&b[i+2]===4)frames++;return {head:String.fromCharCode(...b.slice(0,6)),w:b[6]|b[7]<<8,h:b[8]|b[9]<<8,tail:b.at(-1),frames,size:b.length}})`);
+    ok(info.head === 'GIF89a' && info.tail === 0x3B && info.w === 480 && info.frames > 5, JSON.stringify(info));
+    return info.frames + ' frames, ' + info.w + '×' + info.h + ', ' + Math.round(info.size / 1024) + ' KB';
+  });
+}
+for (const width of [370, 430, 1100]) await check('no horizontal overflow at ' + width + 'px', async () => {
+  await browser.open(base + '/#demo', width);
+  const bad = [];
+  for (const tab of ['overviewTab', 'boardTab', 'listTab', 'mapTab']) {
+    await click(tab); await sleep(400);
+    const over = await evaluate(`document.documentElement.scrollWidth-innerWidth`);
+    if (over > 0) bad.push(tab + ' +' + over + 'px');
+  }
+  ok(!bad.length, bad.join(', '));
+  return 'all four views fit';
+});
+await browser.close();
+for (const [pass, name, detail] of results) console.log((pass ? 'PASS ' : 'FAIL ') + name + (detail ? '  — ' + detail : ''));
+process.exit(results.every(r => r[0]) ? 0 : 1);

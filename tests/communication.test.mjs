@@ -238,3 +238,107 @@ test('synchronous transport failure cannot double-book a freed slot',async()=>{
   assert.equal(f.state.tasks.filter(t=>t.status==='running').length,3);
   assert.equal(f.state.tasks.filter(t=>t.status==='queued').length,2);
 });
+
+test('live send accepts one explicit progress line once and submits to the running turn',async()=>{
+  const f=fixture([['a','running'],['b','running']]);
+  Object.assign(f.a,{turn:'a1',thread:'ta'});Object.assign(f.b,{turn:'b1',thread:'tb'});
+  const steers=[];f.api.call=async(method,params)=>{assert.equal(method,'turn/steer');steers.push(params);};
+  const progress='> 发送 @b 引用\n\n```\n发送 @b 示例\n```\n发送 @b 接收口令';
+  f.mail.progress(f.a,progress,'a1');f.mail.progress(f.a,progress,'a1');await nextTick();
+  assert.equal(steers.length,1);assert.equal(steers[0].expectedTurnId,'b1');
+  assert.equal(f.mail.mail.length,1);assert.equal(f.mail.mail[0].accepted,true);
+  assert.equal(f.mail.finalText(f.a,'发送 @b 接收口令','a1'),'');
+  f.finish('tb','收到');assert.equal(f.mail.mail[0].status,'handled');
+});
+test('a late live-send acknowledgement is bound to its original turn',async()=>{
+  const f=fixture([['a','running'],['b','running']]);
+  Object.assign(f.b,{turn:'b1',thread:'tb'});
+  let ack;f.api.call=()=>new Promise(resolve=>{ack=resolve;});
+  f.mail.progress(f.a,'发送 @b 交付','a1');
+  f.finish('tb','完成');ack();await nextTick();assert.equal(f.mail.mail[0].status,'handled');
+  f.b.status='running';f.b.turn='b2';await assert.rejects(f.swarm.action({op:'steer',id:'b',turn:'b1',text:'late'}),/已经结束/);
+});
+
+test('replay slots stay fixed when a hive grows beyond its first ring or a worker retires',()=>{
+  const context=vm.createContext({});
+  vm.runInContext(script('hive.js'),context);
+  const {memberLayout,rosterIds}=context;
+  const events=Array.from({length:20},(_,n)=>({kind:'assign',agent:{id:'worker-'+n}}));
+  for(const width of [390,820])for(const hive of [true,false]){
+    const early=memberLayout(rosterIds(events.slice(0,3),[]),width,hive);
+    const late=memberLayout(rosterIds([...events,{kind:'removed',agent:events[0].agent}],[]),width,hive);
+    for(const [id,point] of early.coords)assert.deepEqual(late.coords.get(id),point);
+    assert.equal(new Set([...late.coords.values()].map(p=>p.join(','))).size,21);
+  }
+});
+
+test('board groups interleaved hops by recorded chain, leaving unrelated and legacy posts separate',()=>{
+  const context=vm.createContext({});
+  vm.runInContext(script('hive.js'),context);
+  const rows=['ab','xy',undefined,'bd','ab','bd','old'].map((mailId,i)=>({i,e:{mailId}}));
+  const letters=new Map([['ab',{id:'ab',chain:'first'}],['bd',{id:'bd',chain:'first'}],['xy',{id:'xy',chain:'second'}],['old',{id:'old'}]]);
+  const groups=context.boardGroups(rows,letters);
+  assert.deepEqual(Array.from(groups,g=>[g.chain,Array.from(g.posts,p=>p.i)]),[['second',[1]],[null,[2]],['first',[0,3,4,5]],['old',[6]]]);
+});
+
+test('chat follow-up reaches the existing team and preserves the original delivery',async()=>{
+  const f=fixture([['@plan','done'],['review','done']]);
+  f.review.result='初次交付';
+  await f.swarm.action({op:'followup',id:'review',text:'复查边界'});await nextTick();
+  const m=f.mail.mail[0];
+  assert.equal(m.from,'@user');assert.equal(m.to,'review');assert.equal(m.status,'delivering');
+  const prompt=f.calls.filter(c=>c.method==='turn/start').at(-1).params.input[0].text;
+  for(const phrase of ['初次交付','复查边界'])assert.ok(prompt.includes(phrase));
+  f.finish(m.thread,'复查已完成');
+  assert.equal(m.reply,'复查已完成');assert.equal(f.review.result,'初次交付');
+  assert.deepEqual(f.state.tasks.map(t=>t.id),['review']);
+});
+
+test('scheduler identifies the actual pending mail recipient',async()=>{
+  const f=fixture([['a','done'],['b','done'],['c','queued',['a']]]);
+  f.mail.route(f.a,'@b 请核对');f.swarm.tick();await nextTick();
+  assert.deepEqual(f.c.waitingMail,['b']);
+  f.finish(f.mail.mail[0].thread,'已核对');await nextTick();
+  assert.equal(f.c.status,'running');assert.deepEqual(f.c.waitingMail,[]);
+});
+
+test('chat follow-up waits for structured planning and preserves manual pause',async()=>{
+  const f=fixture([['@plan','running']]);
+  f['@plan'].thread='planning';f['@plan'].turn='plan-turn';
+  await f.swarm.action({op:'followup',id:'@plan',text:'复核计划'});
+  assert.equal(f.mail.mail[0].status,'queued');assert.equal(f.calls.length,0);
+  f['@plan'].status='done';f.state.paused=true;f.state.pausedBeforeClose=true;
+  await f.swarm.action({op:'followup',id:'@plan',text:'补充细节'});
+  assert.ok(f.state.paused);assert.equal(f.calls.length,0);
+  await f.swarm.action({op:'pause',value:false});await nextTick();
+  assert.equal(f.mail.mail[0].status,'delivering');
+});
+
+test('member number is stable across removed teammates and replay',()=>{
+  const context=vm.createContext({});
+  vm.runInContext(script('hive.js'),context);
+  assert.equal(vm.runInContext(`(()=>{
+    const events=['a','b','a','c'].map(id=>({agent:{id}}));
+    const ids=rosterIds(events,[{id:'b'},{id:'c'}]);
+    return memberMark('b',ids).number==='02' && memberMark('c',ids).number==='03'
+      && memberMark('@plan',ids)===null && memberMark('b',ids).color!==memberMark('c',ids).color;
+  })()`,context),true);
+});
+
+test('coordinator sees current worker deliverables after reopening an automatically paused run',async()=>{
+  const f=fixture([['@plan','done'],['a','done']]);
+  f.state.paused=true;f.state.pausedBeforeClose=false;f.a.result='验收值为 47';
+  await f.swarm.action({op:'followup',id:'@plan',text:'验收值是多少？'});await nextTick();
+  assert.equal(f.state.paused,false);
+  assert.match(f.calls.at(-1).params.input[0].text,/@a：验收值为 47/);
+});
+
+test('user follow-up injected into an active worker returns the actual turn output',async()=>{
+  const f=fixture([['a','running']]);
+  f.a.thread='original-thread';f.a.turn='original-turn';
+  f.api.call=async(method,p)=>{assert.equal(method,'turn/steer');assert.equal(p.expectedTurnId,'original-turn');return {};};
+  const receipt=await f.swarm.action({op:'followup',id:'a',text:'请补充来源'});
+  await nextTick();f.finish('original-thread','已补充来源');
+  const m=f.mail.mail.find(m=>m.id===receipt.id);
+  assert.equal(m.reply,'已补充来源');assert.equal(m.status,'handled');
+});

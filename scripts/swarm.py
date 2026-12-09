@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Start, reopen or inspect a local Swarm run."""
 import argparse
+import hashlib
 import json
 import os
 import shutil
@@ -9,6 +10,7 @@ from contextlib import closing
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 from uuid import uuid4
@@ -22,8 +24,43 @@ def request(session, route, body=None):
     payload = json.dumps(body).encode() if body is not None else None
     query = urllib.request.Request(session['url'] + route, data=payload, headers={
         'Authorization': 'Bearer ' + session['token'], 'Content-Type': 'application/json'})
-    with urllib.request.urlopen(query, timeout=100 if body else 3) as response:
-        return json.load(response)
+    try:
+        with urllib.request.urlopen(query, timeout=100 if body else 3) as response:
+            return json.load(response)
+    except urllib.error.HTTPError as exc:
+        if route == '/action':
+            raise SystemExit(json.load(exc).get('error', str(exc))) from exc
+        raise
+
+
+def chat_link(workspace):
+    chat = os.getenv('CODEX_THREAD_ID')
+    if chat:
+        key = hashlib.sha256(chat.encode()).hexdigest()
+        return workspace / 'work' / 'codex-swarm' / ('.chat-' + key)
+
+
+def linked_run(link):
+    if not link or not link.is_file():
+        return None
+    name = link.read_text().strip()
+    if not name or name.startswith('.') or Path(name).name != name:
+        raise SystemExit('聊天绑定无效，请使用 --resume 指定运行目录')
+    run = link.parent / name
+    if run.is_symlink() or not (run / 'state.json').is_file():
+        raise SystemExit('已绑定的运行目录不可用，请检查原目录')
+    return run
+
+
+def bind_run(link, run):
+    if link:
+        temp = link.with_name(link.name + '.' + uuid4().hex + '.tmp')
+        try:
+            temp.touch(mode=0o600, exist_ok=False)
+            temp.write_text(run.name)
+            temp.replace(link)
+        finally:
+            temp.unlink(missing_ok=True)
 
 
 def chat_profile():
@@ -56,6 +93,10 @@ def main():
     group.add_argument('--goal-file', type=Path)
     group.add_argument('--resume', type=Path)
     group.add_argument('--status', type=Path)
+    group.add_argument('--chat-status', action='store_true', help='Inspect the current chat binding in this workspace')
+    group.add_argument('--resume-chat', action='store_true', help='Reopen the swarm bound to this chat and workspace')
+    parser.add_argument('--continue-file', type=Path, help='Send a follow-up to an existing swarm')
+    parser.add_argument('--to', help='Existing member for the follow-up (default: coordinator)')
     parser.add_argument('--begin-file', type=Path, help='Assign a goal to a resumed empty hive')
     parser.add_argument('--write', action='store_true', help='Allow workers to edit the selected workspace')
     parser.add_argument('--default-model', help='Preferred available model for a new run (env: CODEX_SWARM_DEFAULT_MODEL)')
@@ -64,6 +105,40 @@ def main():
     presentation.add_argument('--no-open', action='store_true')
     presentation.add_argument('--panel', action='store_true', help='Print one-time URL for the Codex side panel')
     args = parser.parse_args()
+    workspace = args.workspace.resolve(strict=True)
+    link = chat_link(workspace)
+    if args.write and (args.resume or args.resume_chat or args.status or args.chat_status):
+        parser.error('--write 仅用于新建蜂群；已有运行沿用原权限')
+    if args.to and not args.continue_file:
+        parser.error('--to requires --continue-file')
+    if args.begin_file and args.continue_file:
+        parser.error('choose either --begin-file or --continue-file')
+    if args.continue_file and not (args.resume or args.resume_chat):
+        parser.error('--continue-file requires --resume or --resume-chat')
+    if args.resume_chat or args.chat_status:
+        try:
+            run = linked_run(link)
+            if run and Path(read(run / 'state.json')['cwd']).resolve() != workspace:
+                raise SystemExit('绑定的工作区已移动，请确认原目录或新建蜂群')
+        except (SystemExit, OSError, ValueError, KeyError) as error:
+            if args.chat_status:
+                print(json.dumps({'run': None, 'error': str(error)}, ensure_ascii=False))
+                return
+            parser.error(str(error))
+        if args.chat_status:
+            summary = {'run': None}
+            if run:
+                state = read(run / 'state.json')
+                summary = dict(run=str(run), goal=state.get('goal') or state.get('initialGoal'),
+                               mode=state['mode'], paused=state.get('paused', False),
+                               autoPaused=state.get('paused', False) and state.get('pausedBeforeClose') is False,
+                               memberStatuses={t['id']:t.get('status') for t in state['tasks']},
+                               members=[t['id'] for t in state['tasks']])
+            print(json.dumps(summary, ensure_ascii=False))
+            return
+        if not run:
+            parser.error('此聊天在该工作区没有绑定蜂群；已知运行目录时请用 --resume')
+        args.resume = run
     if args.default_model is not None and (args.resume or args.status or not args.default_model.strip()):
         parser.error('--default-model requires a model ID when starting a new run')
     if args.stall_seconds is not None and (args.stall_seconds < 1 or args.resume or args.status):
@@ -72,16 +147,18 @@ def main():
         parser.error('--begin-file requires --resume')
     if args.status:
         s = read(args.status / 'state.json')
-        print(json.dumps({**{k: s[k] for k in ('goal','connection','paused','planner','tasks')}, 'queenSettings':s.get('queenSettings'), 'stallSeconds':s.get('stallSeconds',180), 'messages':s.get('messages',[])}, ensure_ascii=False))
+        print(json.dumps({**{k: s.get(k) for k in ('goal','paused','planner','tasks')}, 'connection':s.get('connection','正在连接'), 'queenSettings':s.get('queenSettings'), 'stallSeconds':s.get('stallSeconds',180), 'messages':s.get('messages',[])}, ensure_ascii=False))
         return
     try:
         import fcntl
     except ImportError:
         parser.error('Launching Swarm requires macOS, Linux or WSL (POSIX file locking)')
-    workspace = args.workspace.resolve(strict=True)
     if args.resume:
         run = args.resume.resolve(strict=True)
         workspace = Path(read(run / 'state.json')['cwd'])
+        if not workspace.is_dir() or (run.parent.name == 'codex-swarm' and run.parent.parent.name == 'work'
+                                     and run.parent != workspace.resolve() / 'work' / 'codex-swarm'):
+            parser.error('工作区或运行目录已移动，请核对原路径')
     else:
         run = workspace / 'work' / 'codex-swarm' / (time.strftime('%Y%m%d-%H%M%S') + '-' + uuid4().hex[:6])
         run.mkdir(mode=0o700, parents=True)
@@ -136,7 +213,9 @@ def main():
                 sys.exit('面板启动失败，见 ' + str(run / 'server.log'))
     if upgrade_unpaused:
         request(session, '/action', {'op':'pause','value':False})
-    if args.begin_file:
+    if not args.resume:
+        bind_run(link, run)
+    if args.begin_file or args.continue_file:
         for _ in range(300):
             status=request(session,'/state')['connection']
             if status=='ready':
@@ -144,10 +223,20 @@ def main():
             if status!='正在连接':
                 sys.exit(status)
             time.sleep(.1)
-        action = {'op':'begin','goal':args.begin_file.read_text()}
-        if os.getenv('CODEX_THREAD_ID'):
-            action['chatProfile'] = chat_profile()
-        request(session, '/action', action)
+        else:
+            sys.exit('等待蜂群连接超时，请稍后续接同一运行')
+        if args.begin_file:
+            action = {'op':'begin','goal':args.begin_file.read_text()}
+            profile = chat_profile()
+            if profile:
+                action['chatProfile'] = profile
+        else:
+            target = (args.to or 'coordinator').lstrip('@')
+            action = {'op':'followup', 'id':'@plan' if (target == 'coordinator' or args.to == '@plan') else target,
+                      'text':args.continue_file.read_text()}
+        receipt = request(session, '/action', action)
+        if args.continue_file:
+            print(json.dumps({'message':receipt['id'], 'status':receipt['status'], 'paused':receipt['paused']}))
     print('运行目录 ' + str(run), flush=True)
     if args.panel:
         links=request(session, '/ticket')

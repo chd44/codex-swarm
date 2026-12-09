@@ -51,3 +51,46 @@ assert profile()=={}
   const r=spawnSync('python3',['-c',script,launcher],{encoding:'utf8',env:{...process.env,CODEX_HOME:dir,CODEX_THREAD_ID:'current'}});
   assert.equal(r.status,0,r.stderr);
 });
+
+test('launcher isolates chat and workspace bindings and routes continuation to the selected run',ctx=>{
+  const dir=mkdtempSync(path.join(tmpdir(),'swarm-routing-'));
+  ctx.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const script=`
+import json, os, pathlib, runpy, sys
+from unittest.mock import patch
+module=runpy.run_path(sys.argv[1]); main=module['main']; workspace=pathlib.Path(sys.argv[2])
+def launch(*args):
+    with patch.object(sys,'argv',['swarm','--workspace',str(workspace),*args]):
+        main()
+def setup(name):
+    run=workspace/'work'/'codex-swarm'/name; run.mkdir(parents=True)
+    (run/'state.json').write_text(json.dumps(dict(cwd=str(workspace),mode='read-only',goal=name,tasks=[])))
+    (run/'session.json').write_text(json.dumps({'pid':1}))
+    module['bind_run'](module['chat_link'](workspace),run)
+    return run
+calls=[]
+def rpc(session,route,body=None):
+    if route=='/state':return dict(connection='ready',messages=[],paused=False)
+    calls.append(body);return dict(id='receipt',status='queued',paused=False)
+os.environ['CODEX_THREAD_ID']='alpha'
+first=setup('first')
+os.environ['CODEX_THREAD_ID']='beta'
+launch('--chat-status')
+second=setup('second')
+os.environ['CODEX_THREAD_ID']='alpha'
+launch('--chat-status')
+follow=workspace/'follow.txt';follow.write_text('test follow-up')
+with patch.dict(main.__globals__,request=rpc):
+    launch('--resume-chat','--continue-file',str(follow),'--to','@review','--no-open')
+    assert calls==[dict(op='followup',id='review',text='test follow-up')]
+third=setup('third');launch('--chat-status')
+os.environ['CODEX_THREAD_ID']='beta';launch('--chat-status')
+workspace=workspace/'another';workspace.mkdir();launch('--chat-status')
+del os.environ['CODEX_THREAD_ID'];launch('--chat-status')
+`;
+  const r=spawnSync('python3',['-c',script,launcher,dir],{encoding:'utf8'});
+  assert.equal(r.status,0,r.stderr);
+  const runs=r.stdout.split('\n').filter(line=>line.startsWith('{"run"')).map(line=>JSON.parse(line).goal||null);
+  assert.deepEqual(runs,[null,'first','third','second',null,null]);
+  assert.match(r.stdout,/运行目录 .*first/);
+});

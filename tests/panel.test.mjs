@@ -1,0 +1,149 @@
+// Front-end regressions: the pure derivation in hive.js and the contracts between
+// panel.html, the scripts and server.mjs. Browser-level checks live in
+// tests/fixtures/browser-check.mjs (needs Chrome, so it is not part of node --test).
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import vm from 'node:vm';
+import { demoState } from './fixtures/demo-state.mjs';
+
+const script = name => readFileSync(new URL('../scripts/' + name, import.meta.url), 'utf8');
+const plain = value => JSON.parse(JSON.stringify(value));
+function hive(globals = {}) {
+  const context = vm.createContext({ ...globals });
+  vm.runInContext(script('mentions.cjs'), context);
+  vm.runInContext(script('hive.js'), context);
+  return context;
+}
+const member = (id, status, extra = {}) => ({ id, status, title: id, dependencies: [], ...extra });
+
+test('waiting reasons tell a task, a reply, a pause and a broken upstream apart', () => {
+  const { waitInfo } = hive();
+  const members = [member('a', 'running'), member('b', 'done'), member('f', 'failed'),
+    member('onTask', 'queued', { dependencies: ['a'] }),
+    member('onMail', 'queued', { dependencies: ['b'], waitingMail: ['c'] }),
+    member('onBroken', 'queued', { dependencies: ['f', 'a'] }),
+    member('free', 'queued')];
+  const kind = (id, paused = false) => waitInfo(members.find(t => t.id === id), members, paused);
+  assert.equal(kind('onTask').kind, 'task');
+  assert.match(kind('onTask').text, /等 @a 的任务完成/);
+  assert.equal(kind('onMail').kind, 'mail');
+  assert.match(kind('onMail').text, /等 @c 回信/);
+  assert.equal(kind('free').kind, 'schedule');
+  // Pausing is named first, but the task a member will still wait for stays visible.
+  assert.deepEqual(plain(kind('onTask', true).reasons.map(r => r.kind)), ['paused', 'task']);
+  assert.equal(kind('free', true).kind, 'paused');
+  // The scheduler does not hold mail waits while paused, so they are not claimed then.
+  assert.deepEqual(plain(kind('onMail', true).reasons.map(r => r.kind)), ['paused']);
+  // A failed upstream is not "waiting for a task": it needs a rerun.
+  const broken = kind('onBroken');
+  assert.equal(broken.kind, 'blocked');
+  assert.deepEqual(plain(broken.reasons[0].ids), ['f']);
+  assert.equal(waitInfo(members[0], members, false), null);
+});
+
+test('a dependency chain behind a failed task is blocked, not queued', () => {
+  const { effectiveStatus } = hive();
+  const members = [member('f', 'stopped'), member('x', 'queued', { dependencies: ['f'] }), member('y', 'queued', { dependencies: ['x'] }), member('z', 'queued')];
+  assert.deepEqual(members.map(t => effectiveStatus(t, members)), ['stopped', 'blocked', 'blocked', 'queued']);
+});
+
+test('latest delivery counts a member\'s own results and replies only', () => {
+  const { posts, latestDelivery } = hive();
+  const rows = posts([
+    { kind: 'assign', from: '@plan', agent: { id: 'api' }, message: '任务' },
+    { kind: 'done', agent: { id: 'api' }, message: '第一版' },
+    { kind: 'mailReply', agent: { id: 'api' }, message: '回信', mailId: 'm' },
+    // Recorded against the recipient, but written by the system about someone else's letter.
+    { kind: 'mailFailed', from: 'docs', agent: { id: 'api' }, message: '收件失败', mailId: 'n' },
+  ]);
+  assert.equal(plain(latestDelivery('api', rows)).text, '回信');
+  assert.equal(latestDelivery('docs', rows), null);
+});
+
+test('messages typed into a running turn appear on the board as yours, without the log prefix', () => {
+  const { posts, postText, edges } = hive();
+  const e = { kind: 'userMessage', from: null, message: '你 → 接口 · 先跑单测', agent: { id: 'api', title: '接口' } };
+  const [row] = posts([e]);
+  assert.equal(row.sender, '@user');
+  assert.equal(row.to, 'api');
+  assert.equal(postText(e), '先跑单测');
+  assert.deepEqual(plain(edges([row], 'flow')), []);
+});
+
+test('next steps only offer what the link may do', () => {
+  const { nextSteps } = hive();
+  const workers = [member('a', 'done', { worktree: { pendingFiles: 2 } }), member('b', 'failed', { error: 'boom' }), member('c', 'queued')];
+  const manage = plain(nextSteps({ workers, paused: true, manage: true }));
+  assert.deepEqual(manage.map(s => [s.id, s.action]), [[null, 'resume'], ['a', 'review'], ['b', 'open']]);
+  assert.match(manage[0].text, /1 项任务在排队/);
+  assert.equal(manage[2].label, '查看并重跑');
+  const watch = plain(nextSteps({ workers, paused: true, manage: false }));
+  // A view link cannot resume, review a diff (401) or rerun; it can still look.
+  assert.deepEqual(watch.map(s => [s.id, s.action]), [['a', null], ['b', 'open']]);
+  assert.equal(watch[1].label, '查看');
+});
+
+test('next steps point at the final delivery once every letter has settled', () => {
+  const { nextSteps } = hive();
+  const workers = [member('a', 'done', { result: 'A' }), member('b', 'done', { result: 'B', dependencies: ['a'] })];
+  assert.deepEqual(plain(nextSteps({ workers, messages: [{ status: 'delivering' }], manage: true })), []);
+  assert.deepEqual(plain(nextSteps({ workers, messages: [], manage: true })).map(s => s.id), ['b']);
+});
+
+test('letters in flight are phrased from the recipient\'s side', () => {
+  const { mailActivity } = hive();
+  const members = [member('ui', 'running'), member('ops', 'stopped')];
+  const text = plain(mailActivity([
+    { id: 1, from: 'ui', to: 'api', status: 'delivering' },
+    { id: 2, from: '@user', to: '@plan', status: 'delivering', inline: true, accepted:true },
+    { id: 6, from:'@user',to:'ui',status:'delivering',inline:true },
+    { id: 3, from: 'scout', to: 'ui', status: 'queued' },
+    { id: 4, from: 'api', to: 'ops', status: 'queued' },
+    { id: 5, from: 'api', to: 'ui', status: 'handled' },
+  ], members)).map(m => [m.id, m.tone, m.text]);
+  assert.deepEqual(text, [
+    ['api', 'busy', '正在处理 @ui 的来信'],
+    ['@plan', 'busy', '你的消息已送入当前轮次'],
+    ['ui','busy','你的消息正在送达'],
+    ['ui', 'wait', '@scout 的来信待投递'],
+    ['ops', 'bad', '有 @api 的来信，需先重跑才能收到'],
+  ]);
+});
+
+test('a history frame is rebuilt from the timeline, not from live members', () => {
+  const state = demoState(Date.UTC(2026, 11, 9));
+  const context = hive({ state, tasks: () => [state.planner, ...state.tasks] });
+  const at = state.timeline.findIndex(e => e.kind === 'handoff');
+  vm.runInContext('cursor=' + at, context);
+  const then = plain(vm.runInContext('team()', context));
+  // At the first handoff the scout has delivered and nobody else has started.
+  assert.equal(then.find(t => t.id === 'scout').status, 'done');
+  assert.equal(then.find(t => t.id === 'api').status, 'queued');
+  assert.equal(then.find(t => t.id === 'docs').status, 'queued');
+  assert.ok(then.every(t => !('worktree' in t) && !('stalled' in t) && !('result' in t)));
+  // Numbers stay with their owners whichever frame is shown.
+  const live = plain(vm.runInContext('cursor=null;team().map(t=>[t.id,memberMark(t.id)?.number])', context));
+  const past = plain(vm.runInContext('cursor=' + at + ';team().map(t=>[t.id,memberMark(t.id)?.number])', context));
+  for (const [id, number] of past) assert.equal(number, Object.fromEntries(live)[id]);
+});
+
+test('every element the scripts look up exists in panel.html exactly once', () => {
+  const html = script('panel.html');
+  const ids = new Set();
+  for (const name of ['hive.js', 'panel.js']) for (const [, id] of script(name).matchAll(/\$\('([^']+)'\)/g)) ids.add(id);
+  for (const id of ids) assert.equal(html.split('id="' + id + '"').length - 1, 1, '#' + id);
+});
+
+test('the page only asks for files server.mjs serves', () => {
+  const served = new Set(['/panel.css', '/panel.js', '/hive.js', '/mentions.js', '/flight.json',
+    ...['queen', 'scout', 'builder', 'verifier', 'scribe', 'worker', 'meadow'].map(r => '/art/' + r + '.png')]);
+  const server = script('server.mjs');
+  for (const path of served) assert.ok(server.includes("'" + path + "'") || path.startsWith('/art/'), path);
+  const html = script('panel.html'), css = script('panel.css'), js = script('hive.js') + script('panel.js');
+  const wanted = [...html.matchAll(/(?:src|href)="(\/[^"]*)"/g), ...css.matchAll(/url\('?(\/[^')]+)'?\)/g), ...js.matchAll(/'(\/art\/[^']+)'/g)].map(m => m[1]);
+  for (const path of wanted) if (!path.endsWith("/'+role+'.png")) assert.ok(served.has(path), path);
+  // Scripts stay external (CSP script-src 'self') and in dependency order.
+  assert.deepEqual([...html.matchAll(/<script defer src="\/([^"]+)"><\/script>/g)].map(m => m[1]), ['mentions.js', 'hive.js', 'panel.js']);
+  assert.doesNotMatch(html, /<script>|\son[a-z]+="/);
+});

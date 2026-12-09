@@ -1,18 +1,15 @@
 'use strict';
+// panel.js — connection, actions, member detail, dialogs and event wiring.
+// Views and state derivation live in hive.js (loaded first).
 const $=id=>document.getElementById(id);
 const fragment=location.hash.slice(1);
 const saved=sessionStorage.getItem('swarm-key')||'';
 const token=fragment||saved;
 if(location.hash){sessionStorage.setItem('swarm-key',token);history.replaceState(null,'',location.pathname);}
-let state,selected,view='overview',closed=false,modalAction,busy=false,lastGraph='',toastTimer;
-const statuses={queued:'等待调度',starting:'启动中',running:'运行中',stopping:'正在停止',stopped:'已停止',failed:'失败',done:'完成',blocked:'等待上游处理'};
+let state,selected,view='overview',closed=false,modalAction,toastTimer;
 const tasks=()=>[state.planner,...state.tasks].filter(Boolean);
 const element=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text!==undefined)e.textContent=text;return e;};
-function effective(t,seen=new Set()){
-  if(t.status!=='queued'||seen.has(t.id))return t.status;
-  seen.add(t.id);
-  return t.dependencies.some(id=>{const d=state.tasks.find(n=>n.id===id);return d&&['failed','stopped','blocked'].includes(effective(d,new Set(seen)));})?'blocked':'queued';
-}
+const reducedMotion=()=>matchMedia('(prefers-reduced-motion: reduce)').matches;
 async function api(path,body){
   const r=await fetch(path,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});
   const data=await r.json();if(!r.ok)throw Error(data.error||r.statusText);return data;
@@ -21,25 +18,27 @@ function problem(msg){$('error').textContent=msg;$('error').hidden=!msg;}
 function toast(msg){$('toast').textContent=msg;$('toast').hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('toast').hidden=true,2200);}
 async function refresh(){
   const next=await api('/state');
-  if(!state||next.version!==state.version||next.connection!==state.connection){if(state&&!state.goal&&next.goal){stopReplay();cursor=null;selected=null;}state=next;render();}
+  if(!state||next.version!==state.version||next.connection!==state.connection){state=next;render();}
 }
 async function action(body){
   await api('/action',body);problem('');await refresh();
 }
-function button(label,handler,cls=''){const b=element('button',cls,label);b.onclick=()=>Promise.resolve().then(handler).catch(e=>problem(e.message));return b;}
+function button(label,handler,cls=''){const b=element('button',cls,label);b.type='button';b.onclick=()=>Promise.resolve().then(handler).catch(e=>problem(e.message));return b;}
 function stopMailButton(t,m){
   const b=button(m.stopRequested?'等待回信停止':'停止当前回信',()=>action({op:'stop_mail',id:t.id}));
   b.disabled=!!m.stopRequested;return b;
 }
 function render(){
-  $('folder').textContent='▱ '+(state.cwd.split('/').pop()||state.cwd);$('folder').title=state.cwd;
-  $('permission').textContent=state.viewOnly?'观看链接':state.mode==='read-only'?'只读工作区':'可编辑工作区';
+  $('folder').textContent=state.cwd.split('/').pop()||state.cwd;$('folder').title=state.cwd;
+  $('permission').textContent=state.viewOnly?'观看链接 · 只能查看':state.mode==='read-only'?'只读工作区':'可编辑工作区';
   $('connection').textContent=state.connection==='ready'?'Codex 在线':state.connection;
   $('light').classList.toggle('on',state.connection==='ready');
+  const empty=!state.goal;
   const manage=!state.viewOnly && cursor===null;
-  $('compose').hidden=!!state.goal||state.viewOnly;$('begin').disabled=state.connection!=='ready'||busy;
+  $('tabs').hidden=empty;
   const queen=state.queenSettings;
-  $('queenSettings').hidden=!queen;
+  // Settings are live configuration; a history frame does not know them.
+  $('queenSettings').hidden=!queen||cursor!==null;
   if(queen){
     const source={chat:'沿用当前聊天模型',default:'使用 Swarm 默认模型',manual:'手动选择模型'}[queen.modelSource];
     const effortSource=queen.effortSource==='default'?'（模型默认）':'';
@@ -47,70 +46,180 @@ function render(){
     $('queenSettings').textContent='蜂后 · '+source+' · '+queen.model+' · 推理 '+(queen.effort||'默认')+effortSource+
       (actual && actual!==queen.model?' · 实际模型 '+actual:'');
   }
-  $('composeHint').textContent='工蜂的模型和推理强度由蜂后按任务分配';
   $('close').hidden=!!state.viewOnly;
   $('pause').hidden=!state.goal||!manage;$('pause').textContent=state.paused?'继续调度':'暂停调度';
+  $('pause').classList.toggle('attention',!!state.paused);
   $('add').hidden=!manage||state.planner?.status!=='done';
   $('batch').hidden=$('add').hidden;
-  hiveRender();detail();
-}
-function detail(){
-  const t=team().find(x=>x.id===selected);$('detail').hidden=!t;if(!t)return;
-  $('detailTitle').textContent=ROLES[roleOf(t)][0]+' · '+t.title;
-  if(cursor!==null||demoMode()){
-    const past=entries().slice(0,frame()+1).filter(e=>e.agent.id===t.id);
-    const activity=past.slice(-5).reverse();
-    $('detailBody').replaceChildren(element('p','info',(statuses[t.status]||t.status)+' · '+(t.model||'')),...activity.map(e=>element('p','event',timeLabel(e.at)+'　'+e.message)));
+  if(empty){
+    $('heading').textContent=state.initialGoal?'正在准备蜂群任务':'等待聊天派发任务';
+    $('flag').textContent='Swarm';
+    for(const id of ['overview','browse','graph','detail'])$(id).hidden=true;
     return;
   }
-  const b=$('detailBody'),wasOpen=b.querySelector('details')?.open||false;
-  b.replaceChildren(element('div','info',[statuses[effective(t)],t.effectiveModel||t.model,'推理 '+(t.effort||'默认'),t.dependencies.length?'依赖 '+t.dependencies.map(id=>state.tasks.find(x=>x.id===id)?.title).join('、'):''].filter(Boolean).join(' · ')),element('span','sectionLabel','任务要求'),element('p','instruction',t.instruction));
-  if(t.error)b.append(element('p','err',t.error));
-  if(t.result && (t!==state.planner || t.status==='failed')){
-    b.append(element('span','sectionLabel',t.status==='done'?'执行结果':'实时输出'),element('div','result',t.result));
-  }
-  const mail=(state.messages||[]).filter(m=>m.from===t.id||m.to===t.id);
-  if(mail.length){
-    const log=element('details');log.append(element('summary','','成员通信 · '+mail.length));
-    for(const m of mail.slice().reverse()){
-      log.append(element('p','event',handle(m.from)+' → '+handle(m.to)+' · '+mailStatus(m.id)+'\n'+m.body+(m.reply?'\n对方处理：'+m.reply:'')+(m.error?'\n'+m.error:'')));
-    }
-    b.append(log);
-  }
-  const a=element('div','actions');
-  const delivery=mail.find(m=>m.to===t.id&&m.status==='delivering');
-  if(t.stalled || delivery?.stalled)b.append(element('p','err','可能停滞 · 最近活动 '+timeLabel(delivery?.stalled?delivery.lastActivityAt:t.lastActivityAt)));
-  if(delivery)a.append(stopMailButton(t,delivery));
-  if(t.worktree)b.append(element('p','info','独立工作树 · '+t.worktree.path));
-  if(t.mailModel)b.append(element('p','info','后续回信模型 · '+t.mailModel));
-  if(t.status==='done')a.append(button('回信模型',()=>dialog('修改后续回信模型',()=>modelSelect(t.mailModel||t.effectiveModel||t.model),
-    data=>action({op:'mail_model',id:t.id,model:data.model}))));
-  if(t.worktree)a.append(button('查看改动 / Diff',async()=>{
+  hiveRender();detail();
+}
+async function openReview(t){
+    const delivery=state.messages?.some(m=>m.to===t.id && m.status==='delivering');
     const review=await api('/action',{op:'worktree_diff',id:t.id});
     const canApply=review.files.length && !delivery && !['running','starting','stopping'].includes(t.status);
     dialog(canApply?'审阅并合回主工作区':'工作树改动',()=>{
-      $('fields').append(element('p','info',review.files.join('、')||'没有待合回改动'),element('pre','result',review.diff));
+      $('fields').append(element('p','info',review.files.join('、')||'没有待合回改动'),element('pre','result diff',review.diff));
       $('submit').textContent=canApply?'合回已审阅的改动':'关闭';
     },()=>canApply?action({op:'worktree_apply',id:t.id,revision:review.revision}):undefined);
-  }));
-  if(!delivery&&!['running','starting','stopping'].includes(t.status)){
-    if(t.worktree)a.append(button('丢弃工作树',()=>dialog('丢弃工作树',()=>$('fields').append(element('p','','删除 '+t.worktree.path+' 及其中所有未合回的改动。')),()=>action({op:'worktree_discard',id:t.id}))));
-    if(t!==state.planner)a.append(button('移除成员',()=>dialog('移除 '+handle(t.id),()=>$('fields').append(element('p','','待收留言将标记失败，历史记录保留。')),()=>action({op:'remove',id:t.id}))));
-  }
-  if(t.status==='queued')a.append(button('修改分工',()=>openTask(t)));
-  if(t.status==='running')a.append(button('追加要求',()=>dialog('给代理追加要求',()=>{
-    field('textarea','text','追加要求','',true);},data=>action({op:'steer',id:t.id,text:data.text}))));
-  if(['running','queued'].includes(t.status))a.append(button('停止此项',()=>action({op:'stop',id:t.id})));
-  if(['done','stopped','failed'].includes(t.status) && !(t===state.planner&&state.tasks.length))
-    a.append(button('选择模型并重跑',()=>dialog('重新运行任务',()=>{
-      modelSelect(t.model,t.effort);if(t.status==='done')$('fields').append(element('p','info','依赖此结果的后续任务也会重新排队。'));
-    },data=>action({op:'retry',id:t.id,model:data.model,effort:data.effort}))));
-  if(t.result&&t!==state.planner)a.append(button('复制结果',async()=>{await navigator.clipboard.writeText(t.result);toast('已复制');}));
-  if(!state.viewOnly)b.append(a);
-  const log=element('details');log.open=wasOpen;log.append(element('summary','', '活动记录 · '+t.events.length));
-  for(const e of [...t.events].reverse())log.append(element('div','event',new Date(e.at).toLocaleTimeString()+'　'+e.msg));
-  b.append(log);
 }
+
+// ── Member detail ────────────────────────────────────────────────────────
+// A bottom sheet in a narrow sidebar, a sticky column on a wide screen. It never
+// moves in the DOM, so a draft being typed keeps focus while the views refresh.
+let returnTo=null,detailKey='';
+function openDetail(id){
+  if(selected!==id)returnTo=document.activeElement?.dataset?.key||returnTo;
+  selected=id;render();
+  $('detailTitle').focus({preventScroll:true});
+  if(!matchMedia('(max-width: 999px)').matches)$('detail').scrollIntoView({behavior:reducedMotion()?'auto':'smooth',block:'nearest'});
+}
+function closeDetail(){
+  selected=null;render();
+  const back=returnTo;returnTo=null;
+  // Hidden views keep their last cards, so only a visible match can take focus.
+  if(back)[...document.querySelectorAll('[data-key="'+CSS.escape(back)+'"]')].find(el=>el.checkVisibility())?.focus({preventScroll:true});
+}
+const drafts=new Map(),sending=new Set();
+function chatForm(t){
+  const form=$('memberChat');
+  const mail=state.messages?.find(m=>m.to===t.id && m.status==='delivering' && !m.inline);
+  const turn=mail?.turn || (t.status==='running'?t.turn:null);
+  form.hidden=!!state.viewOnly || cursor!==null || !turn;
+  form.dataset.turn=turn||'';
+  if(form.dataset.member!==t.id){
+    form.dataset.member=t.id;$('memberMessage').value=drafts.get(t.id)||'';setSendState('');
+  }
+  $('messageLabel').textContent='给 '+handle(t.id)+' 发消息';
+  $('memberMessage').placeholder='会送进它正在进行的这一轮'+(mail?'（正在处理来信）':'');
+  $('sendMember').disabled=sending.has(t.id)||!$('memberMessage').value.trim();
+  $('sendMember').textContent=sending.has(t.id)?'发送中…':'发送';
+  if(sending.has(t.id))setSendState('正在送入当前轮次…','busy');
+}
+function setSendState(text,tone=''){$('sendState').textContent=text;$('sendState').className='sendState'+(tone?' tone-'+tone:'');}
+$('memberMessage').oninput=()=>{
+  drafts.set(selected,$('memberMessage').value);if(!sending.has(selected))setSendState('');
+  $('sendMember').disabled=sending.has(selected)||!$('memberMessage').value.trim();
+};
+$('memberMessage').onkeydown=e=>{if(e.key==='Enter'&&(e.metaKey||e.ctrlKey)){e.preventDefault();$('memberChat').requestSubmit();}};
+$('memberChat').onsubmit=async event=>{
+  event.preventDefault();
+  const form=$('memberChat'),id=form.dataset.member,text=$('memberMessage').value;
+  if(form.hidden||sending.has(id)||!text.trim())return;
+  sending.add(id);if(selected===id){detailKey='';detail();}
+  try{
+    await action({op:'steer',id,turn:form.dataset.turn,text});
+    if(drafts.get(id)===text){
+      drafts.delete(id);if(selected===id)$('memberMessage').value='';
+    }
+    if(selected===id)setSendState('已送入当前轮次','done');
+  }catch(e){
+    // Keep the draft and say why, next to the box the user is looking at.
+    if(selected===id)setSendState('没有送达：'+e.message+'。草稿已保留。','bad');
+  }
+  finally{sending.delete(id);detailKey='';detail();}
+};
+function infoChips(t,live){
+  const row=element('div','chips');
+  const status=live?effectiveStatus(t,tasks()):t.status;
+  row.append(pill(status));
+  for(const text of [t.effectiveModel||t.model,(t.effort||live)&&'推理 '+(t.effort||'默认')])if(text)row.append(element('span','chip',text));
+  return row;
+}
+function dependencyChips(t,live){
+  if(!t.dependencies?.length)return null;
+  const row=element('div','chips');row.append(element('span','chipLabel','依赖'));
+  for(const id of t.dependencies){
+    const d=team().find(x=>x.id===id);
+    const chip=d?button(handle(id),()=>openDetail(id),'chip link tone-'+(TONE[live?effectiveStatus(d,tasks()):d.status]||'idle')):element('span','chip',handle(id)+'（已移除）');
+    if(d)chip.title=d.title;row.append(chip);
+  }
+  return row;
+}
+function detail(){
+  const t=team().find(x=>x.id===selected);
+  $('detail').hidden=!t;document.body.classList.toggle('sheetOpen',!!t);
+  if(!t){detailKey='';return;}
+  chatForm(t);
+  const live=cursor===null;
+  const mail=live?(state.messages||[]).filter(m=>m.from===t.id||m.to===t.id):[];
+  // Skip identical rebuilds: each poll used to reset focus, open logs and the result's scroll.
+  const key=JSON.stringify([t,live?null:frame(),mail,state.viewOnly,state.paused,live&&tasks().map(x=>[x.id,x.status,x.title])]);
+  if(key===detailKey)return;detailKey=key;
+  const who=$('detailWho');who.replaceChildren(avatar(t),element('b','',handle(t.id)),element('span','role',roleLabel(t)));
+  $('detailTitle').textContent=t.title;
+  const b=$('detailBody'),active=document.activeElement,focusKey=b.contains(active)?active.dataset.key:null;
+  const openLogs=new Set([...b.querySelectorAll('details[open]')].map(d=>d.dataset.key));
+  const scroll=b.querySelector('.result')?.scrollTop||0;
+  const log=(name,summary)=>{const d=element('details');d.dataset.key=name;d.open=openLogs.has(name);d.append(keyed(element('summary','',summary),'summary:'+name));return d;};
+  if(!live){
+    const past=entries().slice(0,frame()+1).filter(e=>e.agent.id===t.id);
+    b.replaceChildren(infoChips(t,false),element('p','historyNote','历史画面：只显示截至 '+timeLabel(entries()[frame()]?.at)+' 的记录。'));
+    const deps=dependencyChips(t,false);if(deps)b.append(deps);
+    b.append(element('span','sectionLabel','当时最近的动态'),...past.slice(-5).reverse().map(e=>element('p','event',timeLabel(e.at)+'　'+(kinds[e.kind]||e.kind)+'　'+postText(e))));
+    return;
+  }
+  b.replaceChildren(infoChips(t,true));
+  const deps=dependencyChips(t,true);if(deps)b.append(deps);
+  const w=waitInfo(t,tasks(),state.paused);if(w)b.append(waitLine(w));
+  if(t.error)b.append(element('p','err',t.error));
+  const delivery=mail.find(m=>m.to===t.id&&m.status==='delivering'&&!m.inline);
+  if(t.stalled || delivery?.stalled){
+    const at=delivery?.stalled?delivery.lastActivityAt:t.lastActivityAt;
+    b.append(element('p','err','可能停滞'+(at?'，最近活动 '+timeLabel(at):'')));
+  }
+  if(t.result && (t!==state.planner || t.status==='failed')){
+    const box=element('div','result',t.result);
+    b.append(element('span','sectionLabel',t.status==='done'?'执行结果':'实时输出'),box);
+    requestAnimationFrame(()=>{box.scrollTop=scroll;});
+  }
+  b.append(element('span','sectionLabel','任务要求'),element('p','instruction',t.instruction||t.title));
+  if(mail.length){
+    const box=log('mail','成员通信（'+mail.length+'）');
+    for(const m of mail.slice().reverse()){
+      const item=element('div','mailItem tone-'+mailTone(m));
+      item.append(element('small','',(m.from==='@user'?'你':handle(m.from))+' → '+handle(m.to)+'　'+mailStatus(m.id)),element('p','event',m.body+(m.reply?'\n对方处理：'+m.reply:'')+(m.error?'\n'+m.error:'')));
+      box.append(item);
+    }
+    b.append(box);
+  }
+  if(t.worktree)b.append(element('p','info','独立工作树：'+t.worktree.path));
+  if(t.mailThreadEffectiveModel)b.append(element('p','info','实际回信模型：'+t.mailThreadEffectiveModel));
+  if(t.worktreeDiscarded)b.append(element('p','info','工作树已丢弃，选择重跑可从当前 HEAD 重建。'));
+  if(t.mailModel)b.append(element('p','info','后续回信模型：'+t.mailModel));
+  const a=element('div','actions');
+  const add=(label,fn,key)=>a.append(keyed(button(label,fn),'act:'+key));
+  if(!state.viewOnly){
+    if(delivery)a.append(keyed(stopMailButton(t,delivery),'act:stopmail'));
+    if(t.worktree)add('查看改动 / Diff',()=>openReview(t),'diff');
+    if(['done','stopped','failed'].includes(t.status) && !(t===state.planner&&state.tasks.length))
+      add('选择模型并重跑',()=>dialog('重新运行任务',()=>{
+        modelSelect(t.model,t.effort);if(t.status==='done')$('fields').append(element('p','info','依赖此结果的后续任务也会重新排队。'));
+      },data=>action({op:'retry',id:t.id,model:data.model,effort:data.effort})),'retry');
+    if(t.status==='queued')add('修改分工',()=>openTask(t),'edit');
+    if(['running','queued'].includes(t.status))add('停止此项',()=>action({op:'stop',id:t.id}),'stop');
+    if(t.status==='done')add('回信模型',()=>dialog('修改后续回信模型',()=>modelSelect(t.mailModel||t.effectiveModel||t.model),
+      data=>action({op:'mail_model',id:t.id,model:data.model})),'mailmodel');
+  }
+  // Copying only reads what is already on screen, so the view link may do it too.
+  if(t.result&&t!==state.planner)add('复制结果',async()=>{await navigator.clipboard.writeText(t.result);toast('已复制');},'copy');
+  if(!state.viewOnly&&!delivery&&!['running','starting','stopping'].includes(t.status)){
+    if(t.worktree)a.append(keyed(button('丢弃工作树',()=>dialog('丢弃工作树',()=>$('fields').append(element('p','','删除 '+t.worktree.path+' 及其中所有未合回的改动。')),()=>action({op:'worktree_discard',id:t.id})),'danger'),'act:discard'));
+    if(t!==state.planner)a.append(keyed(button('移除成员',()=>dialog('移除 '+handle(t.id),()=>$('fields').append(element('p','','待收留言将标记失败，历史记录保留。')),()=>action({op:'remove',id:t.id})),'danger'),'act:remove'));
+  }
+  if(a.children.length)b.append(a);
+  const events=log('events','活动记录（'+t.events.length+'）');
+  for(const e of [...t.events].reverse())events.append(element('div','event',timeLabel(e.at)+'　'+e.msg));
+  b.append(events);
+  if(focusKey)b.querySelector('[data-key="'+CSS.escape(focusKey)+'"]')?.focus({preventScroll:true});
+}
+
+// ── Dialogs ──────────────────────────────────────────────────────────────
 function field(tag,name,label,val,required){
   const el=element(tag);el.name=name;el.id='f-'+name;el.value=val||'';el.required=!!required;
   if(tag==='textarea')el.rows=4;
@@ -148,7 +257,7 @@ function openTask(t,batch=false){
     const role=field('select','role','像素形象','',true);for(const [key,meta] of Object.entries(ROLES))if(key!=='queen')role.add(new Option(meta[0]+' · '+meta[1],key));role.value=t?.role||'worker';
     const others=state.tasks.filter(x=>x.id!==t?.id);
     if(others.length)$('fields').append(element('label','','等待以下任务完成后再执行'));
-    for(const x of others){const l=element('label','check'),c=element('input');c.type='checkbox';c.name='dependency';c.value=x.id;c.checked=!!t?.dependencies.includes(x.id);l.append(c,document.createTextNode(' '+x.title));$('fields').append(l);}
+    for(const x of others){const l=element('label','check'),c=element('input');c.type='checkbox';c.name='dependency';c.value=x.id;c.checked=!!t?.dependencies.includes(x.id);l.append(c,document.createTextNode(' '+handle(x.id)+' '+x.title));$('fields').append(l);}
   },(data,form)=>{
     if(batch){
       if(!data.goals.trim())delete data.goals;
@@ -161,27 +270,34 @@ $('dialogForm').onsubmit=async e=>{e.preventDefault();$('submit').disabled=true;
   try{await modalAction(Object.fromEntries(form),form);$('dialog').close();}catch(err){$('dialogError').textContent=err.message;}
   finally{$('submit').disabled=false;}
 };
-$('cancel').onclick=()=>$('dialog').close();$('dismiss').onclick=()=>{selected=null;render();};
-$('begin').onclick=async()=>{if(!$('goal').value.trim())return $('goal').focus();busy=true;$('begin').disabled=true;
-  try{await action({op:'begin',goal:$('goal').value});}catch(e){problem(e.message);}finally{busy=false;if(state)render();}
-};
+
+// ── Wiring ───────────────────────────────────────────────────────────────
+$('cancel').onclick=()=>$('dialog').close();$('dismiss').onclick=closeDetail;
+$('detail').onkeydown=e=>{if(e.key==='Escape'&&!$('dialog').open){e.stopPropagation();closeDetail();}};
 $('batch').onclick=()=>openTask(null,true);
 $('add').onclick=()=>openTask(null);$('pause').onclick=()=>action({op:'pause',value:!state.paused}).catch(e=>problem(e.message));
 function changeView(next){
-  stopReplay();cursor=null;selected=null;view=next;lastScene='';$('query').value=queries[next]||'';render();
+  stopReplay();boardEdge=null;cursor=null;selected=null;view=next;lastScene='';$('query').value=queries[next]||'';render();
 }
 for(const [id,v] of [['overviewTab','overview'],['listTab','list'],['boardTab','board'],['mapTab','map']])$(id).onclick=()=>changeView(v);
 $('query').oninput=()=>{queries[view]=$('query').value;lastScene='';render();};
+$('boardMode').onchange=()=>{boardMode=$('boardMode').value;render();};
+$('clearEdge').onclick=()=>changeView('board');
 $('who').onchange=()=>{memberFilter=$('who').value;lastScene='';render();};
 $('latest').onclick=()=>$('records').lastElementChild?.scrollIntoView({block:'nearest'});
-$('first').onclick=()=>jump(0);
+$('first').onclick=()=>jumpStep(0);
 for(const [id,v] of [['hiveMode','hive'],['flowMode','flow'],['mentionMode','mention']])$(id).onclick=()=>{graphMode=v;lastScene='';render();};
 $('export').onclick=()=>exportReplay().catch(e=>problem(e.message));
 $('close').onclick=()=>dialog('关闭本次面板服务',()=>$('fields').append(element('p','','正在执行的任务会停止。已保存的结果可以从 Codex 聊天重新打开。')),async()=>{await api('/action',{op:'close'});closed=true;$('connection').textContent='服务已关闭';$('light').classList.remove('on');document.querySelector('main').inert=true;toast('本次运行已保存');});
-
-$('prev').onclick=()=>jump(frame()-1);$('next').onclick=()=>jump(frame()+1);
-$('play').onclick=play;$('speed').onchange=schedule;$('scrub').oninput=e=>jump(+e.target.value);
+$('prev').onclick=()=>jumpStep(stepPosition(replaySteps())-1);$('next').onclick=()=>jumpStep(stepPosition(replaySteps())+1);
+$('play').onclick=play;$('speed').onchange=schedule;$('scrub').oninput=e=>jumpStep(+e.target.value);
 $('live').onclick=()=>{stopReplay();cursor=null;selected=null;render();};
+// Stage keys: ←/→ step, Home/End first/live, Space play/pause.
+$('view').onkeydown=e=>{
+  if(e.target!==$('view'))return;
+  const keys={ArrowLeft:()=>$('prev').click(),ArrowRight:()=>$('next').click(),Home:()=>$('first').click(),End:()=>$('live').click(),' ':()=>$('play').click()};
+  if(keys[e.key]){e.preventDefault();keys[e.key]();}
+};
 window.addEventListener('resize',()=>requestAnimationFrame(placeBees));
 async function poll(){
   if(closed)return;
@@ -189,5 +305,4 @@ async function poll(){
   catch(e){$('connection').textContent=e.message;$('connection').dataset.offline='1';$('light').classList.remove('on');}
   if(!closed)setTimeout(poll,850);
 }
-fetch('/flight.json').then(r=>r.ok?r.json():null).then(s=>{sample=s;if(state&&!state.goal)render();}).catch(()=>{});
 poll();

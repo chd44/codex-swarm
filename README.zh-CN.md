@@ -6,6 +6,8 @@
 
 ![工蜂通过消息完成签到口令核对的真实回放](docs/media/swarm-replay.gif)
 
+[下载可调速观看的 MP4](docs/media/swarm-replay.mp4)。在本地面板打开「关系图」，可选 0.5×、1×、2× 或 4×。
+
 *动图由面板的“导出 GIF”生成。签到口令来自专门的本地集成测试。*
 
 ## 30 秒开始
@@ -27,6 +29,10 @@ python3 scripts/swarm.py --workspace . --write --goal '给实现成员分配独�
 ![真实工作树审阅弹窗，显示新增文件的补丁和确认合回按钮](docs/media/worktree-diff.png)
 
 “总览”看进度，“留言板”看收发，“成员”管理分工，“关系图”可以回放和导出。命令行会打印运行目录并打开管理界面。没有图形浏览器的 shell 可加 `--panel` 获取本机链接。一次性管理链接仅供本人打开。
+
+从聊天使用 `/codex-swarm 任务` 发起蜂群。打开管理面板里的运行中成员，可直接给当前轮次发消息。工蜂可以在执行进度中单独写一行 `发送 @成员ID 消息内容`，然后继续工作。收件方正在执行时会收到本轮追加消息；排队成员等到可调度时接收。最终答复中的普通 @ 仍走原有收件箱。总览显示未结束的通信和待审阅的工作树改动。
+
+留言板默认按通信链展示提问和最近答复，可切换到按时间排列。点击交接图或提及图的箭头，可查看这条连线对应的记录。
 
 ## 三种入口
 
@@ -68,6 +74,15 @@ python3 scripts/swarm.py --help
 ```
 
 单测使用临时 Git 仓库和模拟 Codex 事件。CI 配置覆盖 macOS、Ubuntu、Node 18/22 和 Python 3.10。项目采用 [MIT 许可证](LICENSE)，素材制作及实录来源见[素材说明](docs/ASSETS.md)。
+
+## 在同一个聊天继续
+
+追问同一份交付时，原蜂后接手；点名则交给原工蜂。换成独立目标时，当前聊天可以另开一组。绑定按聊天和工作目录隔离。各工蜂在成员页、关系图和回放里沿用同一个编号。排队成员会显示在等谁的任务或回信。
+
+```sh
+python3 scripts/swarm.py --workspace . --chat-status
+python3 scripts/swarm.py --workspace . --resume-chat --continue-file followup.txt --to review --panel
+```
 
 ## 后续方向
 

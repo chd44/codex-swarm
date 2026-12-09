@@ -73,7 +73,8 @@ test('isolated cwd starts at HEAD, survives restore, reviewed patch applies incr
   fs.writeFileSync(path.join(dir,'tracked'),'two\n');
   await assert.rejects(act('worktree_apply',t.id,{revision:preview.revision}),/重新查看/);
   const apply=async()=>act('worktree_apply',t.id,{revision:(await act('worktree_diff',t.id)).revision});
-  await apply();assert.equal(fs.readFileSync(path.join(repo,'tracked'),'utf8'),'two\n');
+  h.changed();assert.equal(t.worktree.pendingFiles,2);
+  await apply();assert.equal(t.worktree.pendingFiles,0);assert.equal(fs.readFileSync(path.join(repo,'tracked'),'utf8'),'two\n');
   assert.equal(git('diff','--cached'),'');assert.equal(fs.readFileSync(unrelated,'utf8'),'main only');
   fs.appendFileSync(path.join(dir,'new'),'more\n');await apply();
   assert.equal(fs.readFileSync(path.join(repo,'new'),'utf8'),'new\nmore\n');
@@ -210,7 +211,7 @@ test('isolated task and restored mail use the original workspace subdirectory',a
 });
 
 test('batch admits ordered goals or numbered shards and respects all three execution slots',async()=>{
-  const {s,h,act}=fixture();
+  const {s,h,act}=fixture({mode:'workspace-write'});
   await act('add_batch',undefined,{prefix:'check',goals:'第一项\n\n 第二项  \r\n第三项'});
   assert.deepEqual(s.tasks.map(t=>[t.id,t.instruction]),[['check-1','第一项'],['check-2','第二项'],['check-3','第三项']]);
   await act('add_batch',undefined,{prefix:'build',count:3,instruction:'分工构建',dependencies:['check-1'],workspace:'worktree',model:'two'});

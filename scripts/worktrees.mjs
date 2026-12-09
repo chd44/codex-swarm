@@ -34,12 +34,14 @@ function verified(state,t) {
   return dir;
 }
 export function taskCwd(state,t) {
+  if(t.worktreeDiscarded)throw Error('该工作树已丢弃，请显式重跑成员以从当前 HEAD 重建');
   if(!t.worktree && (state.mode!=='workspace-write' || t.workspace!=='worktree'))return state.cwd;
   let root;
   try { root=value(state.cwd,['rev-parse','--show-toplevel']); }
   catch(e){if(!t.worktree && e.message.includes('not a git repository'))return state.cwd;throw e;}
   const subdir=path.relative(fs.realpathSync(root),fs.realpathSync(state.cwd));
   let dir;
+  const newTree=!t.worktree;
   if(t.worktree){
     dir=verified(state,t);
   }else{
@@ -51,16 +53,21 @@ export function taskCwd(state,t) {
   }
   // An untracked workspace directory may not exist at HEAD. Never follow a
   // checkout symlink when recreating missing directory components.
-  for(const name of subdir.split(path.sep).filter(Boolean)){
-    if(name==='..')throw Error('工作目录超出 Git 根目录');
-    dir=path.join(dir,name);
-    try{fs.mkdirSync(dir);}catch(e){if(e.code!=='EEXIST')throw e;}
-    if(!fs.lstatSync(dir).isDirectory())throw Error('工作树子路径不是目录：'+name);
+  try {
+    for(const name of subdir.split(path.sep).filter(Boolean)){
+      if(name==='..')throw Error('工作目录超出 Git 根目录');
+      dir=path.join(dir,name);
+      try{fs.mkdirSync(dir);}catch(e){if(e.code!=='EEXIST')throw e;}
+      if(!fs.lstatSync(dir).isDirectory())throw Error('工作树子路径不是目录：'+name);
+    }
+    return dir;
+  } catch(error) {
+    if(newTree)discardWorktree(state,t,true);
+    throw error;
   }
-  return dir;
 }
 // Snapshot tracked and non-ignored untracked files without modifying either real index.
-function review(state,t) {
+function review(state,t,filesOnly=false) {
   const dir=verified(state,t);
   const tmp=fs.mkdtempSync(path.join(state.runDir,'review-'));
   try {
@@ -70,26 +77,60 @@ function review(state,t) {
     const tree=git(dir,['write-tree'],options).toString().trim();
     const base=t.worktree.appliedTree || t.worktree.base;
     const args=['diff','--no-ext-diff','--no-textconv','--no-renames',base,tree];
-    const patch=git(dir,[...args,'--binary','--full-index','--src-prefix=a/','--dst-prefix=b/','--']);
     const names=git(dir,[...args,'--name-only','-z','--']);
     const files=new TextDecoder('utf-8',{fatal:true}).decode(names).split('\0').filter(Boolean);
+    if(filesOnly)return files.length;
+    const patch=git(dir,[...args,'--binary','--full-index','--src-prefix=a/','--dst-prefix=b/','--']);
     const revision=createHash('sha256').update(base).update(tree).update(patch).digest('hex');
     return {revision,tree,base,files,patch};
   } finally { fs.rmSync(tmp,{recursive:true,force:true}); }
 }
+export function reviewFileCount(state,t){return review(state,t,true);}
 export function worktreeDiff(state,t) {
   const {revision,files,patch}=review(state,t);
   return {revision,files,diff:patch.toString()};
+}
+// Resolve existing directory components even when the leaf is a new file.
+function canonicalTarget(file){
+  if(fs.existsSync(file))return fs.realpathSync.native(file);
+  const parent=path.dirname(file);
+  if(parent===file)return file;
+  return path.join(canonicalTarget(parent),path.basename(file));
+}
+const within=(parent,file)=>file===parent || file.startsWith(parent+path.sep);
+// Directory identity also covers case and normalization aliases on macOS filesystems.
+function hasAncestor(file,identity){
+  for(let p=file;;p=path.dirname(p)){
+    const stat=fs.statSync(p,{throwIfNoEntry:false});
+    if(stat && stat.dev===identity.dev && stat.ino===identity.ino)return true;
+    if(p===path.dirname(p))return false;
+  }
+}
+function baselineRef(state,t){
+  const key=createHash('sha256').update(fs.realpathSync(state.runDir)).digest('hex');
+  return 'refs/codex-swarm/'+key+'/'+t.id;
+}
+export function restoreCleanWorkspace(state,t,tree){
+  git(state.cwd,['worktree','add','--detach',tree.path,tree.base]);
+  t.worktree=tree;
+  if(tree.appliedTree)git(state.cwd,['update-ref',baselineRef(state,t),tree.appliedTree]);
 }
 export function applyWorktree(state,t,revision) {
   const change=review(state,t);
   if(!revision || change.revision!==revision)throw Error('改动已变化，请重新查看 Diff');
   if(!change.files.length)throw Error('没有待合回的改动');
   const root=fs.realpathSync(value(state.cwd,['rev-parse','--show-toplevel']));
-  const run=fs.realpathSync(state.runDir);
+  const run=fs.realpathSync.native(state.runDir);
+  const workspace=fs.realpathSync.native(state.cwd);
+  const runIdentity=fs.statSync(run);
   for(const file of change.files){
-    const target=path.join(root,file);
-    if(target===run || target.startsWith(run+path.sep) || run.startsWith(target+path.sep))
+    const leaf=path.join(root,file);
+    const target=path.join(canonicalTarget(path.dirname(leaf)),path.basename(leaf));
+    const resolved=canonicalTarget(leaf);
+    if(!within(workspace,target)||!within(workspace,resolved))throw Error('改动超出授权工作目录');
+    const targetIdentity=fs.statSync(resolved,{throwIfNoEntry:false});
+    if(within(target,run)||within(run,target)||hasAncestor(resolved,runIdentity)||
+       (targetIdentity?.isDirectory() && hasAncestor(run,targetIdentity)))
       throw Error('改动涉及蜂群运行目录');
   }
   // Refuse changes to touched paths in the user's index or checkout since our baseline.
@@ -98,14 +139,23 @@ export function applyWorktree(state,t,revision) {
   try {
     const options={index:path.join(tmp,'index')};
     git(root,['read-tree',change.base],options);
-    if(git(root,['diff','--cached','--name-only','-z','HEAD',...paths]).length ||
+    const moved=git(root,['diff','--name-only','-z',t.worktree.base,'HEAD',...paths]);
+    if((moved.length && git(root,['diff','--name-only','-z',change.base,'HEAD','--',...moved.toString().split('\0').filter(Boolean)]).length) ||
+       git(root,['diff','--cached','--name-only','-z','HEAD',...paths]).length ||
        git(root,['diff','--name-only','-z',change.base,...paths],options).length)
       throw Error('主工作区或暂存区的同名文件已有改动，请先处理冲突');
   } finally { fs.rmSync(tmp,{recursive:true,force:true}); }
   if(/(^|\n)(?:old mode|new mode|new file mode|deleted file mode) 160000|^index .* 160000$/m.test(change.patch.toString()))
     throw Error('子模块改动须单独审阅合并');
   git(root,['apply','--check','--binary','--whitespace=nowarn','-'],{input:change.patch});
-  git(root,['apply','--binary','--whitespace=nowarn','-'],{input:change.patch});
+  git(root,['update-ref',baselineRef(state,t),change.tree]);
+  try{
+    git(root,['apply','--binary','--whitespace=nowarn','-'],{input:change.patch});
+  }catch(error){
+    const old=t.worktree.appliedTree;
+    git(root,old?['update-ref',baselineRef(state,t),old]:['update-ref','-d',baselineRef(state,t)]);
+    throw error;
+  }
   t.worktree.appliedTree=change.tree;
 }
 export function requireClean(state,t) {
@@ -119,5 +169,6 @@ export function discardWorktree(state,t,force=false) {
   const dir=verified(state,t);
   if(!force)requireClean(state,t);
   git(state.cwd,['worktree','remove',...(force?['--force']:[]),dir]);
+  if(t.worktree.appliedTree)git(state.cwd,['update-ref','-d',baselineRef(state,t)]);
   delete t.worktree;
 }
