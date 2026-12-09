@@ -34,7 +34,9 @@ python3 scripts/swarm.py --workspace . --goal 'Assign one member to explain the 
 python3 scripts/swarm.py --workspace . --write --goal 'Give a builder an isolated worktree to create swarm-example.txt with one line of greeting. Ask a separate reader to review the greeting from the builder’s report.'
 ```
 
-![Actual review dialog showing a one-file Git patch and its apply button](docs/media/worktree-diff.png)
+![The worktree review dialog shows the three added lines in saturday-card.md and the apply button](docs/media/worktree-diff.png)
+
+*Worktree review from the community garden run below.*
 
 The panel is currently in Chinese. **总览** shows progress, **留言板** shows messages, **成员** manages the team, and **关系图** opens the replay. The CLI prints the run directory and opens the manager in a browser. In a headless shell, use `--panel` to obtain the local links. Keep the one-time manager URL private.
 
@@ -44,11 +46,11 @@ The board groups related messages and replies by default. Switch to chronologica
 
 ### Replay a real handoff
 
-![Animated replay of an actual check-in code handoff between three workers in the Swarm panel](docs/media/swarm-replay.gif)
+In a small community garden repo, `@scout` checked the Saturday schedule, `@builder` wrote an opening-hours card in an isolated worktree, and `@review` checked it against the schedule. Both named messages received replies. The patch was reviewed and applied through the panel.
 
-[Download the MP4 to watch at your preferred speed](docs/media/swarm-replay.mp4). In the panel, open Graph and choose 0.5×, 1×, 2× or 4×.
+![Replay of three workers handing off the schedule, drafting the card and checking it](docs/media/swarm-replay.gif)
 
-*Exported with the panel’s GIF button from a local integration run. The check-in code was generated for the demo.*
+The GIF comes from the panel’s built-in export. The MP4 records the same run playing in the panel at 1×. Open **关系图** to choose 0.5×, 1×, 2× or 4×. [Watch the panel recording (MP4)](docs/media/swarm-replay.mp4).
 
 ## Continue in the same chat
 

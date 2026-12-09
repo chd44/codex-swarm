@@ -34,7 +34,9 @@ python3 scripts/swarm.py --workspace . --goal '安排一名成员说明启动器
 python3 scripts/swarm.py --workspace . --write --goal '给实现成员分配独立 Git 工作树，创建 swarm-example.txt 并写一行问候；请另一名只读成员根据实现成员的报告复核文案。'
 ```
 
-![真实工作树审阅弹窗，显示新增文件的补丁和确认合回按钮](docs/media/worktree-diff.png)
+![工作树审阅弹窗展示 saturday-card.md 新增的三行和确认合回按钮](docs/media/worktree-diff.png)
+
+*截图来自下方的社区花园实跑。*
 
 “总览”看进度，“留言板”看收发，“成员”管理分工，“关系图”可以回放和导出。命令行会打印运行目录并打开管理界面。没有图形浏览器的 shell 可加 `--panel` 获取本机链接。一次性管理链接仅供本人打开。
 
@@ -44,11 +46,11 @@ python3 scripts/swarm.py --workspace . --write --goal '给实现成员分配独�
 
 ### 回放一次真实交接
 
-![工蜂通过消息完成签到口令核对的真实回放](docs/media/swarm-replay.gif)
+在一个社区花园的演示仓库里，`@scout` 查开放时间，`@builder` 在独立工作树里写开放卡，`@review` 对照原始日程验收。两条点名消息都收到了回复，补丁也在面板中审阅并合回。
 
-[下载可调速观看的 MP4](docs/media/swarm-replay.mp4)。在本地面板打开「关系图」，可选 0.5×、1×、2× 或 4×。
+![三名工蜂确认日程、制作开放卡和验收的实际回放](docs/media/swarm-replay.gif)
 
-*动图由面板的“导出 GIF”生成。签到口令来自专门的本地集成测试。*
+GIF 由面板内置功能导出，MP4 实录了同一场运行在面板里的 1× 回放。在面板打开「关系图」，可选 0.5×、1×、2× 或 4×。[观看面板实录（MP4）](docs/media/swarm-replay.mp4)。
 
 ## 在同一个聊天继续
 
