@@ -4,15 +4,23 @@
 
 Start a team from a Codex or Antigravity chat, then follow its work in a local browser panel. Give each member a task, watch a named message reach its recipient, and review a worker’s Git diff before it enters your checkout.
 
-![Animated replay of an actual check-in code handoff between three workers in the Swarm panel](docs/media/swarm-replay.gif)
+![v1.2.0 overview showing worker assignments, pending replies and tasks needing attention](docs/media/panel-overview.png)
 
-[Download the MP4 to watch at your preferred speed](docs/media/swarm-replay.mp4). In the panel, open Graph and choose 0.5×, 1×, 2× or 4×.
-
-*Exported with the panel’s GIF button from a local integration run. The check-in code was generated for the demo.*
+*The panel is shown with the repository’s sample run.*
 
 ## Quick start
 
-Use macOS, Linux or WSL with Node.js 18+, Python 3.10+ and a signed-in Codex CLI on your PATH. The CLI must support `codex app-server`. Git is required for isolated worktrees. Run these from the repository root after cloning. No package installation is required.
+Use macOS, Linux or WSL with Node.js 18+, Python 3.10+ and a signed-in Codex CLI on your PATH. The CLI must support `codex app-server`. Git is required for isolated worktrees. No package installation is required.
+
+**Start from a Codex chat.** For a first install, run these three commands.
+
+```sh
+git clone --branch v1.2.0 https://github.com/chd44/codex-swarm.git
+cd codex-swarm
+python3 install.py codex
+```
+
+Open a new Codex chat and enter `$codex-swarm inspect this project’s test coverage and have a second worker review the findings`. Hosts with a slash entry also accept `/codex-swarm`. Open the panel link in the reply to see the assignments and messages.
 
 **Read-only tour.** Two members inspect the checkout and a third collects their findings.
 
@@ -30,9 +38,26 @@ python3 scripts/swarm.py --workspace . --write --goal 'Give a builder an isolate
 
 The panel is currently in Chinese. **总览** shows progress, **留言板** shows messages, **成员** manages the team, and **关系图** opens the replay. The CLI prints the run directory and opens the manager in a browser. In a headless shell, use `--panel` to obtain the local links. Keep the one-time manager URL private.
 
-Start the hive from chat with `/codex-swarm` and a goal. In the management panel, open a running member to send a message to its current turn. A worker can send a progress update on its own line as `发送 @worker-id message` and continue its task. Running recipients receive it in their current turn; queued recipients wait for dispatch. Standard final-answer mentions use the existing mailbox. The overview shows outstanding messages and worktree changes awaiting review.
+Start the hive from chat with `/codex-swarm` and a goal. In the management panel, open a running member to send a message to its current turn. A worker can send a progress update on its own line as `发送 @worker-id message` and continue its task. Running recipients receive it in their current turn; queued recipients wait for dispatch. A mention in a final answer goes through the mailbox. If your message fails to send, the member panel keeps the draft so you can edit and retry. The overview shows outstanding messages and worktree changes awaiting review.
 
 The board groups related messages and replies by default. Switch to chronological order, or select an arrow in the handoff or mention graph to see its source posts.
+
+### Replay a real handoff
+
+![Animated replay of an actual check-in code handoff between three workers in the Swarm panel](docs/media/swarm-replay.gif)
+
+[Download the MP4 to watch at your preferred speed](docs/media/swarm-replay.mp4). In the panel, open Graph and choose 0.5×, 1×, 2× or 4×.
+
+*Exported with the panel’s GIF button from a local integration run. The check-in code was generated for the demo.*
+
+## Continue in the same chat
+
+A follow-up about the same deliverable goes to the existing coordinator or named worker. An independent goal opens a fresh team. The launcher scopes the binding to the chat and workspace. Workers keep their number across views and replay. Queued workers show which task or reply they are waiting for.
+
+```sh
+python3 scripts/swarm.py --workspace . --chat-status
+python3 scripts/swarm.py --workspace . --resume-chat --continue-file followup.txt --to review --panel
+```
 
 ## Ways to run
 
@@ -74,15 +99,6 @@ python3 scripts/swarm.py --help
 ```
 
 Unit tests use disposable Git repositories and simulated Codex events. The CI matrix runs on macOS and Ubuntu with Node 18 and 22 and Python 3.10. The repository is distributed under the [MIT License](LICENSE). See [asset provenance](docs/ASSETS.md) for the pixel art and recorded media.
-
-## Continue in the same chat
-
-A follow-up about the same deliverable goes to the existing coordinator or named worker. An independent goal opens a fresh team. The launcher scopes the binding to the chat and workspace. Workers keep their number across views and replay. Queued workers show which task or reply they are waiting for.
-
-```sh
-python3 scripts/swarm.py --workspace . --chat-status
-python3 scripts/swarm.py --workspace . --resume-chat --continue-file followup.txt --to review --panel
-```
 
 ## Roadmap
 
