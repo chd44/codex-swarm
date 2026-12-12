@@ -50,7 +50,7 @@ export class Codex extends EventEmitter {
     });
   }
   async initialize() {
-    await this.call('initialize',{clientInfo:{name:'codex_swarm_panel',version:'1.2.0'}});
+    await this.call('initialize',{clientInfo:{name:'codex_swarm_panel',version:'1.2.1'}});
     this.write({method:'initialized'});
     const models=[];
     let cursor;

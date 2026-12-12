@@ -15,7 +15,7 @@
 **从 Codex 聊天开始。** 首次安装可直接复制这三行。
 
 ```sh
-git clone --branch v1.2.0 https://github.com/chd44/codex-swarm.git
+git clone --branch v1.2.1 https://github.com/chd44/codex-swarm.git
 cd codex-swarm
 python3 install.py codex
 ```

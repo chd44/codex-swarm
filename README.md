@@ -15,7 +15,7 @@ Use macOS, Linux or WSL with Node.js 18+, Python 3.10+ and a signed-in Codex CLI
 **Start from a Codex chat.** For a first install, run these three commands.
 
 ```sh
-git clone --branch v1.2.0 https://github.com/chd44/codex-swarm.git
+git clone --branch v1.2.1 https://github.com/chd44/codex-swarm.git
 cd codex-swarm
 python3 install.py codex
 ```
