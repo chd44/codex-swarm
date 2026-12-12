@@ -126,17 +126,15 @@ export class Mailroom {
   // Ordinary handoffs wait for the recipient's normal task to finish. It can then continue in the same thread.
   // Queued/stopped workers never bypass dependencies or the user's explicit stop.
   ready(m){return m.status==='queued' && this.member(m.to)?.status==='done';}
-  dispatch(slots){
+  dispatch(){
     for(const m of this.mail){
       const recipient=this.member(m.to);
       const allowInline=m.sourceTurn || (m.from==='@user' && (recipient!==this.host.s.planner || this.jobs.has(m.to)));
       const active=allowInline && m.status==='queued' && recipient && this.activeTurn(recipient);
       if(active && !this.injections.has(m.to)){this.inject(m,recipient,active);continue;}
-      if(slots<=0)continue;
       if(!this.ready(m)||this.jobs.has(m.to))continue;
-      slots--;void this.deliver(m);
+      if(this.host.dispatch.reserve(recipient))void this.deliver(m);
     }
-    return slots;
   }
   relatedChains(ids) {
     const members = new Set(ids);
@@ -195,7 +193,7 @@ export class Mailroom {
       if(restore){
         const cwd=taskCwd(this.host.s,t);if(t.worktree)this.host.checkpoint();
         const r=await this.host.api.call('thread/start',{cwd,model,
-          sandbox:t===this.host.s.planner?'read-only':this.host.s.mode,approvalPolicy:'never',ephemeral:true,
+          sandbox:t===this.host.s.planner||t.workspace==='read-only'?'read-only':this.host.s.mode,approvalPolicy:'never',ephemeral:true,
           developerInstructions:'你是已有 Swarm 的成员，按原任务范围处理队友来信。'});
         thread=r.thread.id;actualModel=r.model||model;job.restoring=true;
       }
@@ -206,7 +204,9 @@ export class Mailroom {
       const replyInstruction=m.from==='@user'?'这是当前聊天的追问。直接给用户答复；需要协作时可点名具体成员。':'请在原授权范围内处理。如果对方问了问题，请另起一行用对方的 @名字 回复具体答案。仅知会、无需回信时直接结束。';
       const deliveries=t===this.host.s.planner && m.from==='@user'
         ?this.host.s.tasks.filter(n=>n.result).map(n=>address(n)+'：'+n.result.slice(0,2000)).join('\n'):'';
-      const msg=context+(deliveries?'成员当前交付摘要：\n'+deliveries+'\n':'')+this.roster(t)+'\n收到来自 '+address({id:m.from})+' 的工作留言：\n'+m.body+
+      const review=t===this.host.s.planner&&!m.sourceTurn&&/^@coordinator\s+请求增援\s+\S/.test(m.body)
+        ?'成员请求增援。判断原目标范围内是否确需独立只读复核。批准时只输出一行“增援 具体复核任务”，不要带引号或点名。否则说明无需增援的原因。没有执行代码或写入文件的权限。\n':'';
+      const msg=review+context+(deliveries?'成员当前交付摘要：\n'+deliveries+'\n':'')+this.roster(t)+'\n收到来自 '+address({id:m.from})+' 的工作留言：\n'+m.body+
         '\n'+replyInstruction;
       job.startRequested=true;
       const effort=this.host.effort(actualModel,t.effort,model);m.effort=effort;
@@ -218,7 +218,7 @@ export class Mailroom {
       if(job.m.stopRequested)void this.interrupt(job).catch(()=>{});
       // Letters that arrived while the turn was starting can now join it.
       this.host.tick();
-    }catch(e){if(this.jobs.get(t.id)===job){this.dropThread(job);this.finish(job,'failed',e.message);}}
+    }catch(e){if(this.jobs.get(t.id)===job){this.host.dispatch.throttle(e);this.dropThread(job);this.finish(job,'failed',e.message);}}
   }
   planContext(){
     const assignments=this.host.s.tasks.map(t =>
@@ -310,6 +310,7 @@ export class Mailroom {
     else if(method==='turn/completed')this.completeTurn(job,p);
   }
   completeTurn(job,p){
+    if(p.turn.error)this.host.dispatch.throttle(p.turn.error);
     if(p.turn.status==='completed')this.finish(job,'handled');
     else this.finish(job,'failed',p.turn.error?.message||p.turn.status);
   }
@@ -324,6 +325,8 @@ export class Mailroom {
     const present=this.member(t.id)===t;
     if(status==='handled'){
       this.acceptThread(job);m.reply=job.result.trim();if(present)this.host.record(t,'mailReply',m.reply||'已处理',null,{mailId:m.id});
+      this.host.dispatch.success();
+      if(present&&t===this.host.s.planner)this.host.addReview(m,m.reply);
       this.route(t,this.finalText(t,m.reply,job.turn),m);
     }else{
       m.error=error;if(present)this.host.record(t,'mailFailed',error,m.from,{mailId:m.id});

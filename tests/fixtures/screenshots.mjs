@@ -13,7 +13,7 @@ export const scenarios = {
   members: { hash: 'demo', steps: [click('listTab')] },
   'board-chains': { hash: 'demo', steps: [click('boardTab')] },
   'board-time': { hash: 'demo', steps: [click('boardTab'), `(s=>{s.value='time';s.dispatchEvent(new Event('change'))})(document.getElementById('boardMode'))`] },
-  'map-flow': { hash: 'demo', steps: [click('mapTab')] },
+  'map-flow': { hash: 'demo', steps: [click('mapTab'), click('flowMode')] },
   'map-hive': { hash: 'demo', steps: [click('mapTab'), click('hiveMode')] },
   'map-history': { hash: 'demo', steps: [click('mapTab'), click('first'), click('next'), click('next'), click('next')] },
   'detail-manage': { hash: 'demo', steps: [click('listTab'), pick('api')] },

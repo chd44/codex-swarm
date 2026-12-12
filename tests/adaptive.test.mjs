@@ -1,0 +1,128 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {EventEmitter} from 'node:events';
+import {Swarm} from '../scripts/engine.mjs';
+
+const settle=()=>new Promise(done=>setImmediate(done));
+function hive(fields={}){
+  const api=new EventEmitter(), rpc=[];
+  api.call=async(method,params)=>{
+    const n=rpc.push({method,params});
+    return {thread:{id:'thread-'+n},turn:{id:'turn-'+n},model:params.model};
+  };
+  const s={tasks:[],timeline:[],cwd:'.',models:[{id:'test'}],connection:'ready',mode:'read-only',
+    paused:false,goal:'independent review',version:0,...fields};
+  const engine=new Swarm(api,s,()=>{});
+  function add(id,deps=[],workspace='inherit'){
+    const item=engine.task({id,model:'test',dependencies:deps,title:id,instruction:id,workspace});
+    if(id==='@plan')s.planner=item;else s.tasks.push(item);
+    return item;
+  }
+  add('@plan').status='done';
+  async function finish(t,text='complete',error=null){
+    const threadId=t.thread;
+    api.emit('notice','item/completed',{threadId,item:{type:'agentMessage',text}});
+    api.emit('notice','turn/completed',{threadId,turn:{id:t.turn,status:error?'failed':'completed',error}});
+    await settle();
+  }
+  return {engine,s,api,rpc,add,finish};
+}
+
+for(const count of [1,6,15,20])test('queen starts '+count+' independent branches without a preset',async()=>{
+  const {s,engine,finish}=hive({goal:'',maxConcurrency:3});
+  await engine.begin('review');
+  const tasks=Array.from({length:count},(_,i)=>({id:'w-'+i,title:'分工',instruction:'只读',model:'test',dependencies:[]}));
+  await finish(s.planner,JSON.stringify({title:'test',tasks}));
+  assert.equal(s.tasks.length,count);
+  assert.equal(s.tasks.filter(t=>t.status==='running').length,count);
+  assert.equal(new Set(s.tasks.map(t=>t.thread)).size,count);
+});
+test('only eligible branches launch; independent work does not wait for a batch',async()=>{
+  const {add,engine,finish}=hive();
+  const a=add('a'),b=add('b'),c=add('c',['a']),d=add('d',['a','b']);
+  engine.tick();await settle();
+  assert.deepEqual([a,b,c,d].map(t=>t.status),['running','running','queued','queued']);
+  await finish(a);
+  assert.equal(c.status,'running');assert.equal(d.status,'queued');
+  await finish(b);assert.equal(d.status,'running');
+});
+test('shared writers serialize without blocking a read-only worker in a writable run',async()=>{
+  const {add,engine,finish,rpc}=hive({mode:'workspace-write'});
+  const a=add('a'),b=add('b'),c=add('reader',[],'read-only');
+  engine.tick();await settle();
+  assert.equal(b.status,'queued');assert.equal(b.waiting.kind,'workspace');
+  assert.deepEqual(b.waiting.targets,['a']);
+  assert.equal(c.status,'running');
+  assert.equal(rpc.filter(x=>x.method==='thread/start').at(-1).params.sandbox,'read-only');
+  await finish(a);assert.equal(b.status,'running');
+});
+test('a restored writer reply gets the same workspace lock as a primary task',async()=>{
+  const {add,engine,finish}=hive({mode:'workspace-write'});
+  const a=add('a'),b=add('b');a.status='done';
+  engine.tick();await settle();
+  engine.mailroom.followup(a,'check');await settle();
+  assert.equal(engine.s.messages[0].status,'queued');
+  await finish(b);
+  assert.equal(engine.s.messages[0].status,'delivering');
+});
+test('custom simultaneous limit and total attempt budget cover workers and replies',async()=>{
+  const {add,s,engine,finish}=hive({parallelLimit:2,turnBudget:3});
+  const a=add('a'),b=add('b'),c=add('c'),recipient=add('reader');recipient.status='done';
+  engine.mailroom.followup(recipient,'test');await settle();
+  assert.equal(a.status,'running');assert.equal(b.status,'queued');
+  await finish(a);assert.equal(b.status,'running');
+  await finish(b);assert.equal(c.status,'queued');assert.equal(c.waiting.kind,'budget');
+  assert.equal(s.turnsUsed,3);
+  await assert.rejects(engine.action({op:'limits',parallelLimit:-1,turnBudget:4}));
+  assert.equal(s.turnBudget,3);
+  await engine.action({op:'limits',parallelLimit:null,turnBudget:4});await settle();
+  assert.equal(c.status,'running');assert.equal(s.turnsUsed,4);
+});
+test('429 pauses new dispatch then probes with one turn; no failed turn is silently retried',async()=>{
+  const {engine,add,s,finish}=hive({parallelLimit:2});
+  const a=add('a'),b=add('b'),c=add('c'),d=add('d'),e=add('e');
+  engine.tick();await settle();
+  await finish(a,'',{message:'429 Too Many Requests'});
+  assert.equal(c.status,'queued');assert.equal(c.waiting.kind,'rate');
+  await finish(b);assert.equal(c.status,'queued');
+  s.cooldownUntil=Date.now()-1;engine.tick();await settle();
+  assert.equal(c.status,'running');assert.equal(d.status,'queued');
+  await finish(c);assert.equal(d.status,'running');assert.equal(e.status,'running');
+  assert.equal(a.status,'failed');
+});
+test('queen-approved assistance is read-only, unique and feeds the original downstream',async()=>{
+  const {add,engine,finish,s,rpc}=hive({mode:'workspace-write'});
+  const a=add('audit',[],'read-only'),summary=add('summary',['audit']);
+  engine.tick();await settle();
+  await finish(a,'@coordinator 请求增援 核实数据');
+  assert.equal(summary.status,'queued');
+  const job=engine.mailroom.jobs.get('@plan');assert.ok(job);
+  await finish(job,'增援 核查数据来源');
+  assert.equal(s.tasks.length,3);
+  const helper=s.tasks[2];
+  assert.equal(helper.status,'running');assert.equal(summary.status,'queued');
+  assert.equal(rpc.filter(r=>r.method==='thread/start').at(-1).params.sandbox,'read-only');
+  await finish(helper,'已复核');
+  assert.equal(summary.status,'running');
+  assert.match(rpc.at(-1).params.input[0].text,/已复核/);
+});
+test('ordinary mail cannot create helpers, even if it quotes the control line',async()=>{
+  const {engine,finish,s}=hive();
+  engine.mailroom.followup(s.planner,'what does this mean?');await settle();
+  await finish(engine.mailroom.jobs.get('@plan'),'增援 误触发');
+  assert.equal(s.tasks.length,0);
+});
+test('failures with only a structured rate-limit code still defer new work',async()=>{
+  const {engine,add,s}=hive({parallelLimit:1});
+  const a=add('a'),b=add('b');
+  engine.api.call=async()=>{throw Object.assign(Error('busy'),{data:{codexErrorInfo:'usageLimitExceeded'}});};
+  engine.tick();await settle();
+  assert.equal(a.status,'failed');assert.equal(b.status,'queued');
+  assert.equal(b.waiting.kind,'rate');assert.ok(s.cooldownUntil>Date.now());
+});
+test('a released one-turn ceiling does not discard the stored budget',async()=>{
+  const {engine,add,s}=hive({parallelLimit:1,turnBudget:2});
+  add('a');add('b');add('c');engine.tick();await settle();
+  await engine.action({op:'limits',parallelLimit:null});await settle();
+  assert.equal(s.turnBudget,2);assert.equal(s.turnsUsed,2);
+});

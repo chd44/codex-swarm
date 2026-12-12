@@ -129,6 +129,7 @@ test('mail model changes on next delivery, retains primary result and history',a
 test('interrupt a mail turn releases its occupied slot without interrupting the primary or forwarding late replies',async()=>{
   const {s,h,act,add,calls,finish}=fixture();const a=await add('a'),b=await add('b');
   a.status='done';b.status='done';b.result='原交付';
+  s.parallelLimit=3;
   (await add('x')).status='running';(await add('y')).status='running';const next=await add('next');
   s.paused=false;h.mailroom.route(a,'@b 核验');h.tick();await settle();
   const m=s.messages[0],j=h.mailroom.jobs.get('b');await assert.rejects(act('remove','b'),/来信/);
@@ -210,9 +211,9 @@ test('isolated task and restored mail use the original workspace subdirectory',a
   assert.equal(calls.filter(c=>c.method==='thread/start').at(-1).params.cwd,cwd);
 });
 
-test('batch admits ordered goals or numbered shards and respects all three execution slots',async()=>{
-  const {s,h,act}=fixture({mode:'workspace-write'});
-  await act('add_batch',undefined,{prefix:'check',goals:'第一项\n\n 第二项  \r\n第三项'});
+test('batch admits ordered goals or numbered shards and respects an optional three-turn concurrency limit',async()=>{
+  const {s,h,act}=fixture({mode:'workspace-write',parallelLimit:3});
+  await act('add_batch',undefined,{prefix:'check',workspace:'read-only',goals:'第一项\n\n 第二项  \r\n第三项'});
   assert.deepEqual(s.tasks.map(t=>[t.id,t.instruction]),[['check-1','第一项'],['check-2','第二项'],['check-3','第三项']]);
   await act('add_batch',undefined,{prefix:'build',count:3,instruction:'分工构建',dependencies:['check-1'],workspace:'worktree',model:'two'});
   assert.equal(s.tasks.at(-1).instruction,'分工构建\n分片 3/3');
@@ -275,4 +276,14 @@ test('manual worker effort is validated against the selected model before changi
   t.status='done';
   await act('retry','w',{model:'basic'});
   assert.deepEqual([t.model,t.effort],['basic','medium']);
+});
+test('a shared writer does not serialize independent Git checkouts in the same plan',async ctx=>{
+  const {act,add,calls,repo}=repository(ctx);
+  const main=await add('main'),a=await add('a',{workspace:'worktree'}),b=await add('b',{workspace:'worktree'});
+  const other=await add('other');
+  await act('pause',null,{value:false});await settle();
+  assert.deepEqual([main,a,b,other].map(t=>t.status),['running','running','running','queued']);
+  const dirs=calls.filter(c=>c.method==='thread/start').map(c=>c.params.cwd);
+  assert.deepEqual(dirs,[repo,a.worktree.path,b.worktree.path]);
+  assert.equal(new Set(dirs).size,3);
 });

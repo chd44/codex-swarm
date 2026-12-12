@@ -131,19 +131,26 @@ test('a history frame is rebuilt from the timeline, not from live members', () =
 test('every element the scripts look up exists in panel.html exactly once', () => {
   const html = script('panel.html');
   const ids = new Set();
-  for (const name of ['hive.js', 'panel.js']) for (const [, id] of script(name).matchAll(/\$\('([^']+)'\)/g)) ids.add(id);
+  for (const name of ['flight.js', 'hive.js', 'panel.js']) for (const [, id] of script(name).matchAll(/\$\('([^']+)'\)/g)) ids.add(id);
   for (const id of ids) assert.equal(html.split('id="' + id + '"').length - 1, 1, '#' + id);
 });
 
 test('the page only asks for files server.mjs serves', () => {
-  const served = new Set(['/panel.css', '/panel.js', '/hive.js', '/mentions.js', '/flight.json',
+  const served = new Set(['/panel.css', '/panel.js', '/flight.js', '/hive.js', '/mentions.js', '/flight.json',
     ...['queen', 'scout', 'builder', 'verifier', 'scribe', 'worker', 'meadow'].map(r => '/art/' + r + '.png')]);
   const server = script('server.mjs');
   for (const path of served) assert.ok(server.includes("'" + path + "'") || path.startsWith('/art/'), path);
-  const html = script('panel.html'), css = script('panel.css'), js = script('hive.js') + script('panel.js');
+  const html = script('panel.html'), css = script('panel.css'), js = script('flight.js') + script('hive.js') + script('panel.js');
   const wanted = [...html.matchAll(/(?:src|href)="(\/[^"]*)"/g), ...css.matchAll(/url\('?(\/[^')]+)'?\)/g), ...js.matchAll(/'(\/art\/[^']+)'/g)].map(m => m[1]);
   for (const path of wanted) if (!path.endsWith("/'+role+'.png")) assert.ok(served.has(path), path);
   // Scripts stay external (CSP script-src 'self') and in dependency order.
-  assert.deepEqual([...html.matchAll(/<script defer src="\/([^"]+)"><\/script>/g)].map(m => m[1]), ['mentions.js', 'hive.js', 'panel.js']);
+  assert.deepEqual([...html.matchAll(/<script defer src="\/([^"]+)"><\/script>/g)].map(m => m[1]), ['mentions.js', 'flight.js', 'hive.js', 'panel.js']);
   assert.doesNotMatch(html, /<script>|\son[a-z]+="/);
+});
+test('partial deliveries while the queen is drafting are not shown as final results',()=>{
+  const {nextSteps}=hive();
+  const workers=[member('a','done',{result:'early'})];
+  assert.deepEqual(plain(nextSteps({workers,planner:{status:'running',streaming:true}})),[]);
+  assert.equal(nextSteps({workers,planner:{id:'@plan',status:'stopped',streaming:true},manage:true})[0].id,'@plan');
+  assert.equal(nextSteps({workers,planner:{status:'done'}})[0].id,'a');
 });

@@ -53,6 +53,7 @@ const server=http.createServer(async(req,res)=>{
   const assets={'/':['panel.html','text/html; charset=utf-8'],'/panel.css':['panel.css','text/css'],'/panel.js':['panel.js','text/javascript']};
   for(const role of ['queen','scout','builder','verifier','scribe','worker','meadow'])assets['/art/'+role+'.png']=['art/'+role+'.png','image/png'];
   assets['/mentions.js']=['mentions.cjs','text/javascript'];
+  assets['/flight.js']=['flight.js','text/javascript'];
   assets['/hive.js']=['hive.js','text/javascript'];
   assets['/flight.json']=['art/flight.json','application/json; charset=utf-8'];
   if(req.method==='GET' && Object.hasOwn(assets,req.url)){
@@ -84,6 +85,7 @@ function shutdown(){
   else swarm.thawIdle();
   swarm.mailroom.disconnect('服务关闭，本次通信已停止');
   for(const t of swarm.all())if(['starting','running','stopping'].includes(t.status)){t.status='stopped';t.stalled=false;swarm.log(t,'面板关闭','stopped');}
+  swarm.stopPending();
   flush();fs.rmSync(path.join(dir,'session.json'),{force:true});
   api.process.kill();server.close();setTimeout(()=>process.exit(),250);
 }

@@ -1,4 +1,4 @@
-# codex-swarm
+# codex-swarm · v1.3.1
 
 [简体中文](README.zh-CN.md)
 
@@ -12,10 +12,10 @@ Start a team from a Codex or Antigravity chat, then follow its work in a local b
 
 Use macOS, Linux or WSL with Node.js 18+, Python 3.10+ and a signed-in Codex CLI on your PATH. The CLI must support `codex app-server`. Git is required for isolated worktrees. No package installation is required.
 
-**Start from a Codex chat.** For a first install, run these three commands.
+**Start from a Codex chat.** For a fresh install of [v1.3.1](https://github.com/chd44/codex-swarm/releases/tag/v1.3.1), run these commands.
 
 ```sh
-git clone --branch v1.2.1 https://github.com/chd44/codex-swarm.git
+git clone --branch v1.3.1 https://github.com/chd44/codex-swarm.git
 cd codex-swarm
 python3 install.py codex
 ```
@@ -38,7 +38,7 @@ python3 scripts/swarm.py --workspace . --write --goal 'Give a builder an isolate
 
 *Worktree review from the community garden run below.*
 
-The panel is currently in Chinese. **总览** shows progress, **留言板** shows messages, **成员** manages the team, and **关系图** opens the replay. Starting a new run or reopening one with the CLI opens the manager in a browser. Sending a follow-up or assigning a goal to an existing hive runs silently by default. In a headless shell, use `--panel` to obtain the local links. Keep the one-time manager URL private.
+The panel is currently in Chinese. **总览** shows progress, **留言板** shows messages, **成员** manages the team, and **蜂巢与回放** opens the replay. Starting a new run or reopening one with the CLI opens the manager in a browser. Sending a follow-up or assigning a goal to an existing hive runs silently by default. In a headless shell, use `--panel` to obtain the local links. Keep the one-time manager URL private.
 
 Start the hive from chat with `/codex-swarm` and a goal. In the management panel, open a running member to send a message to its current turn. A worker can send a progress update on its own line as `发送 @worker-id message` and continue its task. Running recipients receive it in their current turn; queued recipients wait for dispatch. A mention in a final answer goes through the mailbox. If your message fails to send, the member panel keeps the draft so you can edit and retry. The overview shows outstanding messages and worktree changes awaiting review.
 
@@ -50,7 +50,22 @@ In a small community garden repo, `@scout` checked the Saturday schedule, `@buil
 
 ![Replay of three workers handing off the schedule, drafting the card and checking it](docs/media/swarm-replay.gif)
 
-The GIF comes from the panel’s built-in export. The MP4 records the same run playing in the panel at 1×. Open **关系图** to choose 0.5×, 1×, 2× or 4×. [Watch the panel recording (MP4)](docs/media/swarm-replay.mp4).
+The GIF comes from the panel’s built-in export. The MP4 records the same run playing in the panel at 1×. Open **蜂巢与回放** to choose 0.5×, 1×, 2× or 4×. [Watch the panel recording (MP4)](docs/media/swarm-replay.mp4).
+
+## Dispatch during planning in v1.3.1
+
+- Validated, explicitly read-only assignments without dependencies can start as the queen streams the final plan. For repeated inputs the queen can choose named IDs that share one instruction. Each ID launches once, subject to pause, budget, rate and concurrency limits.
+- Writes, dependent tasks and message delivery wait for the complete plan. Clients without a streaming final answer fall back to full-plan validation. The panel indicates when the roster is still growing.
+- Early reads count toward usage. An interrupted or inconsistent plan stops pending work and keeps earlier deliveries in the timeline. Let active reads finish or stop them before explicitly retrying the queen. Replanning can consume additional turns.
+
+## Automatic dispatch and replay
+
+- A simple edit may need one worker. Two independent reviews can start together before a summary, and 15 independent readings can start at once. Actual model throughput depends on the account and service.
+- Read-only workers and separate Git checkouts can run in parallel. Writers and replies sharing one directory take turns. A worktree request outside a Git repo uses the shared directory. Files do not sync automatically between checkouts.
+- A worker may end its delivery with a separate line such as `@coordinator 请求增援 核对数据来源`. The queen can approve one extra read-only verifier for each original worker. Its downstream tasks wait for the review. Verifiers added this way cannot request another helper.
+- Use **用量保护** in the manager or start a run with `--max-parallel N` or `--turn-budget N`. Blank fields restore automatic dispatch. Every attempt to launch a worker, rerun, helper or independent reply counts as a turn. Initial planning and steering an active turn are excluded. This budget measures turns, not billing. Lowering a limit leaves existing work running.
+- Rate limits pause new work. Dispatch restarts with one probe and scales up on success. Retry failed work manually. The panel explains waits for dependencies, messages, shared writes, rate limits and budgets.
+- In **蜂巢与回放**, select a bee to follow its tasks and letters. Select it again to restore the full view. **下载 GIF** captures the current view, focus and speed. Playback advances by event. Exports over 100 steps sample the history and include the last step. Check titles and message excerpts before sharing.
 
 ## Continue in the same chat
 
@@ -76,13 +91,13 @@ The installer links the skill to this checkout, so keep the checkout in place. I
 | When you need to… | Use… | What happens |
 | --- | --- | --- |
 | Run locally | Python launcher and Node built-ins | Zero npm or pip runtime dependencies. Model requests use your signed-in Codex account. |
-| Split dependent work | A directed acyclic task graph and named `@member` mail | Ready workers start in available slots. Direct addresses in a final reply queue a real follow-up turn. A downstream member receives handled replies from relevant message chains. |
+| Split dependent work | A directed acyclic task graph and named `@member` mail | Workers start when dependencies and related conversations are complete. Direct addresses in a final reply queue a real follow-up turn. A downstream member receives handled replies from relevant message chains. |
 | Review parallel edits | Separate Git worktrees | Each writer can start at HEAD in its own checkout. Review tracked changes and non-ignored new files, then apply the exact reviewed revision. |
 | Explain how a result arrived | Timeline, handoff graph and GIF export | Step through assignments, deliveries and replies, or export an animation for a review. |
 
 ### Operating a run
 
-- Add members by short ID or dispatch a batch by goal or count. The planner supports up to 20 workers. Tasks and reply turns share three execution slots.
+- Add members by short ID or dispatch a batch by goal or count. The planner supports up to 20 workers. The queen chooses the team size for each goal.
 - A new hive inherits the invoking Codex chat’s indexed model and reasoning effort when available. The panel shows “使用 Swarm 默认模型” when the chat model is missing or unavailable. If only its effort is missing or unsupported, the queen keeps the model and uses its default effort. The queen assigns a supported model and effort per task. You can override both when editing or retrying a member. For the fallback model, `--default-model ID` overrides `CODEX_SWARM_DEFAULT_MODEL`. An unavailable preference falls back to the reported default, then the first available model. A completed member can switch models for future replies.
 - If a verifier needs the writer’s **files**, pause dispatch before it starts, review and apply the changes, then resume. A dependency automatically passes the upstream report. Explicitly discard a worktree only when its remaining files can be deleted.
 - `python3 scripts/swarm.py --status RUN_DIRECTORY` reads saved state. `--resume RUN_DIRECTORY` reopens the run. Closing the service retains state and worktrees. A stall warning appears after 180 seconds without activity by default; `--stall-seconds` changes the threshold for a new run.

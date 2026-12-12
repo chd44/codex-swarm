@@ -47,13 +47,26 @@ function render(){
       (actual && actual!==queen.model?' · 实际模型 '+actual:'');
   }
   $('close').hidden=!!state.viewOnly;
+  $('limits').hidden=!manage;
+  $('dispatchBar').hidden=cursor!==null;
+  const used=state.turnsUsed||0;
+  const text=['自动派工',state.parallelLimit?'并发上限 '+state.parallelLimit:'按需启动',
+    '已派 '+used+(state.turnBudget?' / '+state.turnBudget:'')+' 轮'];
+  if(state.planner?.streaming){
+    text.push(['failed','stopped'].includes(state.planner.status)?'分工中断，已保留只读记录':
+      '蜂后仍在分工 · 已确认 '+state.tasks.length+' 项独立只读任务');
+  }
+  if(state.cooldownUntil>Date.now())text.push('限流中，暂缓新任务');
+  else if(state.recoveryLimit)text.push('逐步恢复 · 并发 '+state.recoveryLimit);
+  if(state.turnBudget&&used>=state.turnBudget)text.push('预算已用完');
+  $('dispatchText').textContent=text.join(' · ');
   $('pause').hidden=!state.goal||!manage;$('pause').textContent=state.paused?'继续调度':'暂停调度';
   $('pause').classList.toggle('attention',!!state.paused);
   $('add').hidden=!manage||state.planner?.status!=='done';
   $('batch').hidden=$('add').hidden;
   if(empty){
     $('heading').textContent=state.initialGoal?'正在准备蜂群任务':'等待聊天派发任务';
-    $('flag').textContent='Swarm';
+    $('flag').textContent=state.swarmVersion?'Swarm v'+state.swarmVersion:'Swarm';
     for(const id of ['overview','browse','graph','detail'])$(id).hidden=true;
     return;
   }
@@ -149,7 +162,7 @@ function detail(){
   const live=cursor===null;
   const mail=live?(state.messages||[]).filter(m=>m.from===t.id||m.to===t.id):[];
   // Skip identical rebuilds: each poll used to reset focus, open logs and the result's scroll.
-  const key=JSON.stringify([t,live?null:frame(),mail,state.viewOnly,state.paused,live&&tasks().map(x=>[x.id,x.status,x.title])]);
+  const key=JSON.stringify([t,live&&state.planner?.streaming,live?null:frame(),mail,state.viewOnly,state.paused,live&&tasks().map(x=>[x.id,x.status,x.title])]);
   if(key===detailKey)return;detailKey=key;
   const who=$('detailWho');who.replaceChildren(avatar(t),element('b','',handle(t.id)),element('span','role',roleLabel(t)));
   $('detailTitle').textContent=t.title;
@@ -194,21 +207,24 @@ function detail(){
   if(t.mailModel)b.append(element('p','info','后续回信模型：'+t.mailModel));
   const a=element('div','actions');
   const add=(label,fn,key)=>a.append(keyed(button(label,fn),'act:'+key));
+  const provisional=state.planner?.streaming&&t!==state.planner;
   if(!state.viewOnly){
     if(delivery)a.append(keyed(stopMailButton(t,delivery),'act:stopmail'));
     if(t.worktree)add('查看改动 / Diff',()=>openReview(t),'diff');
-    if(['done','stopped','failed'].includes(t.status) && !(t===state.planner&&state.tasks.length))
+    if(!provisional&&['done','stopped','failed'].includes(t.status) && !(t===state.planner&&state.tasks.length&&!t.streaming))
       add('选择模型并重跑',()=>dialog('重新运行任务',()=>{
-        modelSelect(t.model,t.effort);if(t.status==='done')$('fields').append(element('p','info','依赖此结果的后续任务也会重新排队。'));
+        modelSelect(t.model,t.effort);
+        if(t.streaming)$('fields').append(element('p','info','重新分工可能再次消耗额度。旧任务会移到历史记录，请先等待或停止仍在执行的工蜂。'));
+        if(t.status==='done')$('fields').append(element('p','info','依赖此结果的后续任务也会重新排队。'));
       },data=>action({op:'retry',id:t.id,model:data.model,effort:data.effort})),'retry');
-    if(t.status==='queued')add('修改分工',()=>openTask(t),'edit');
+    if(!provisional&&t.status==='queued')add('修改分工',()=>openTask(t),'edit');
     if(['running','queued'].includes(t.status))add('停止此项',()=>action({op:'stop',id:t.id}),'stop');
-    if(t.status==='done')add('回信模型',()=>dialog('修改后续回信模型',()=>modelSelect(t.mailModel||t.effectiveModel||t.model),
+    if(!provisional&&t.status==='done')add('回信模型',()=>dialog('修改后续回信模型',()=>modelSelect(t.mailModel||t.effectiveModel||t.model),
       data=>action({op:'mail_model',id:t.id,model:data.model})),'mailmodel');
   }
   // Copying only reads what is already on screen, so the view link may do it too.
   if(t.result&&t!==state.planner)add('复制结果',async()=>{await navigator.clipboard.writeText(t.result);toast('已复制');},'copy');
-  if(!state.viewOnly&&!delivery&&!['running','starting','stopping'].includes(t.status)){
+  if(!provisional&&!state.viewOnly&&!delivery&&!['running','starting','stopping'].includes(t.status)){
     if(t.worktree)a.append(keyed(button('丢弃工作树',()=>dialog('丢弃工作树',()=>$('fields').append(element('p','','删除 '+t.worktree.path+' 及其中所有未合回的改动。')),()=>action({op:'worktree_discard',id:t.id})),'danger'),'act:discard'));
     if(t!==state.planner)a.append(keyed(button('移除成员',()=>dialog('移除 '+handle(t.id),()=>$('fields').append(element('p','','待收留言将标记失败，历史记录保留。')),()=>action({op:'remove',id:t.id})),'danger'),'act:remove'));
   }
@@ -250,7 +266,7 @@ function openTask(t,batch=false){
       const count=field('input','count','分片数量','',false);count.type='number';count.min=1;count.max=20-state.tasks.length;
     }else if(!t){field('input','title','任务名称','',true);field('input','id','可点名短 ID（留空自动生成）','',false);}
     const workspace=field('select','workspace','工作区','',true);
-    workspace.add(new Option('共享当前目录','inherit'));workspace.add(new Option('独立 Git 工作树（可写仓库）','worktree'));
+    workspace.add(new Option('只读分析','read-only'));workspace.add(new Option('共享当前目录','inherit'));workspace.add(new Option('独立 Git 工作树（可写仓库）','worktree'));
     workspace.value=t?.workspace||'inherit';workspace.disabled=state.mode!=='workspace-write';
     field('textarea','instruction',batch?'按数量分片时的共同要求（留空沿用总目标）':'交给代理的具体要求',t?.instruction,!batch);modelSelect(t?.model,t?.effort);
     const assignment=field('select','assignment','工作分工','',true);assignment.add(new Option('执行任务','worker'));assignment.add(new Option('独立验证其他成员成果','verifier'));assignment.value=t?.assignment||(t?.role==='verifier'?'verifier':'worker');
@@ -274,6 +290,14 @@ $('dialogForm').onsubmit=async e=>{e.preventDefault();$('submit').disabled=true;
 // ── Wiring ───────────────────────────────────────────────────────────────
 $('cancel').onclick=()=>$('dialog').close();$('dismiss').onclick=closeDetail;
 $('detail').onkeydown=e=>{if(e.key==='Escape'&&!$('dialog').open){e.stopPropagation();closeDetail();}};
+$('limits').onclick=()=>dialog('自动派工 · 用量保护',()=>{
+  $('fields').append(element('p','info','留空由蜂后按需安排。轮数按工蜂任务和独立回信的启动尝试计数，含重跑和增援，不含初始规划与插话。实际费用取决于模型和用量。'));
+  for(const [key,name] of [['parallelLimit','同时执行上限'],['turnBudget','本次总轮数上限（已用 '+(state.turnsUsed||0)+'）']]){
+    const input=field('input',key,name,state[key],false);
+    input.type='number';input.min=1;input.placeholder='自动';
+  }
+  $('fields').append(element('p','info','降低上限不打断正在执行的任务。提高或清空上限后，已就绪任务可以继续启动。'));
+},data=>action({op:'limits',parallelLimit:Number(data.parallelLimit)||null,turnBudget:Number(data.turnBudget)||null}));
 $('batch').onclick=()=>openTask(null,true);
 $('add').onclick=()=>openTask(null);$('pause').onclick=()=>action({op:'pause',value:!state.paused}).catch(e=>problem(e.message));
 function changeView(next){
@@ -286,7 +310,7 @@ $('clearEdge').onclick=()=>changeView('board');
 $('who').onchange=()=>{memberFilter=$('who').value;lastScene='';render();};
 $('latest').onclick=()=>$('records').lastElementChild?.scrollIntoView({block:'nearest'});
 $('first').onclick=()=>jumpStep(0);
-for(const [id,v] of [['hiveMode','hive'],['flowMode','flow'],['mentionMode','mention']])$(id).onclick=()=>{graphMode=v;lastScene='';render();};
+for(const [id,v] of [['hiveMode','hive'],['flowMode','flow'],['mentionMode','mention']])$(id).onclick=()=>{stopReplay();graphMode=v;lastScene='';render();};
 $('export').onclick=()=>exportReplay().catch(e=>problem(e.message));
 $('close').onclick=()=>dialog('关闭本次面板服务',()=>$('fields').append(element('p','','正在执行的任务会停止。已保存的结果可以从 Codex 聊天重新打开。')),async()=>{await api('/action',{op:'close'});closed=true;$('connection').textContent='服务已关闭';$('light').classList.remove('on');document.querySelector('main').inert=true;toast('本次运行已保存');});
 $('prev').onclick=()=>jumpStep(stepPosition(replaySteps())-1);$('next').onclick=()=>jumpStep(stepPosition(replaySteps())+1);

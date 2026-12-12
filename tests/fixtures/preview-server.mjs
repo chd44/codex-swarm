@@ -15,13 +15,14 @@ const assets = path.resolve(process.argv[3] || path.join(here, '../../scripts'))
 const state = process.argv[4] ? JSON.parse(fs.readFileSync(process.argv[4], 'utf8')) : demoState();
 state.connection = 'ready'; state.models ||= [];
 const types = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'text/javascript', '.cjs': 'text/javascript', '.png': 'image/png', '.json': 'application/json' };
-const files = { '/': 'panel.html', '/panel.css': 'panel.css', '/panel.js': 'panel.js', '/hive.js': 'hive.js', '/mentions.js': 'mentions.cjs', '/flight.json': 'art/flight.json' };
+const files = { '/': 'panel.html', '/panel.css': 'panel.css', '/panel.js': 'panel.js', '/hive.js': 'hive.js', '/flight.js': 'flight.js', '/mentions.js': 'mentions.cjs', '/flight.json': 'art/flight.json' };
 for (const role of ['queen', 'scout', 'builder', 'verifier', 'scribe', 'worker', 'meadow']) files['/art/' + role + '.png'] = 'art/' + role + '.png';
 const changed = () => { state.version++; };
 
 async function act(a) {
   const t = [state.planner, ...state.tasks].find(x => x.id === a.id);
   switch (a.op) {
+    case 'limits': state.turnBudget=a.turnBudget;state.parallelLimit=a.parallelLimit;break;
     case 'pause': state.paused = !!a.value; break;
     case 'bump': { // what a running member's activity log does every few seconds
       const api = state.tasks.find(x => x.id === 'api') || state.tasks[0];

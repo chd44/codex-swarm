@@ -87,6 +87,8 @@ def chat_profile():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    version = read(Path(__file__).resolve().parents[1] / 'package.json')['version']
+    parser.add_argument('--version', action='version', version='codex-swarm ' + version)
     parser.add_argument('--workspace', type=Path, default=Path.cwd())
     group = parser.add_mutually_exclusive_group()
     group.add_argument('--goal')
@@ -100,6 +102,8 @@ def main():
     parser.add_argument('--begin-file', type=Path, help='Assign a goal to a resumed empty hive silently (use --panel for links)')
     parser.add_argument('--write', action='store_true', help='Allow workers to edit the selected workspace')
     parser.add_argument('--default-model', help='Preferred available model for a new run (env: CODEX_SWARM_DEFAULT_MODEL)')
+    parser.add_argument('--max-parallel', type=int, help='Optional ceiling for simultaneous tasks and replies, default automatic')
+    parser.add_argument('--turn-budget', type=int, help='Total worker and reply attempts, excluding initial planning')
     parser.add_argument('--stall-seconds', type=int, help='Inactivity threshold in seconds (default 180)')
     presentation = parser.add_mutually_exclusive_group()
     presentation.add_argument('--no-open', action='store_true')
@@ -107,6 +111,9 @@ def main():
     args = parser.parse_args()
     workspace = args.workspace.resolve(strict=True)
     link = chat_link(workspace)
+    for flag, value in [('--max-parallel', args.max_parallel), ('--turn-budget', args.turn_budget)]:
+        if value is not None and (not 1 <= value <= 2**53-1 or args.resume or args.resume_chat or args.status or args.chat_status):
+            parser.error(flag + ' requires a positive integer on a new run')
     if args.write and (args.resume or args.resume_chat or args.status or args.chat_status):
         parser.error('--write 仅用于新建蜂群；已有运行沿用原权限')
     if args.to and not args.continue_file:
@@ -130,7 +137,9 @@ def main():
             if run:
                 state = read(run / 'state.json')
                 summary = dict(run=str(run), goal=state.get('goal') or state.get('initialGoal'),
-                               mode=state['mode'], paused=state.get('paused', False),
+                               mode=state['mode'], swarmVersion=state.get('swarmVersion'),
+                               turnsUsed=state.get('turnsUsed', 0), turnBudget=state.get('turnBudget'),
+                               parallelLimit=state.get('parallelLimit'), cooldownUntil=state.get('cooldownUntil'), paused=state.get('paused', False),
                                autoPaused=state.get('paused', False) and state.get('pausedBeforeClose') is False,
                                memberStatuses={t['id']:t.get('status') for t in state['tasks']},
                                members=[t['id'] for t in state['tasks']])
@@ -147,7 +156,7 @@ def main():
         parser.error('--begin-file requires --resume')
     if args.status:
         s = read(args.status / 'state.json')
-        print(json.dumps({**{k: s.get(k) for k in ('goal','paused','planner','tasks')}, 'connection':s.get('connection','正在连接'), 'queenSettings':s.get('queenSettings'), 'stallSeconds':s.get('stallSeconds',180), 'messages':s.get('messages',[])}, ensure_ascii=False))
+        print(json.dumps({**{k: s.get(k) for k in ('goal','paused','planner','tasks','swarmVersion','turnsUsed','parallelLimit','turnBudget','cooldownUntil','recoveryLimit')}, 'connection':s.get('connection','正在连接'), 'queenSettings':s.get('queenSettings'), 'stallSeconds':s.get('stallSeconds',180), 'messages':s.get('messages',[])}, ensure_ascii=False))
         return
     try:
         import fcntl
@@ -164,7 +173,7 @@ def main():
         run.mkdir(mode=0o700, parents=True)
         goal = args.goal_file.read_text() if args.goal_file else args.goal
         state = dict(cwd=str(workspace), mode='workspace-write' if args.write else 'read-only',
-                     chatProfile=chat_profile(),
+                     parallelLimit=args.max_parallel, turnBudget=args.turn_budget, chatProfile=chat_profile(),
                      defaultModel=(args.default_model or os.getenv('CODEX_SWARM_DEFAULT_MODEL', '')).strip(),
                      stallSeconds=args.stall_seconds or 180, initialGoal=goal, goal='', tasks=[], planner=None, paused=False, version=1)
         file = run / 'state.json'

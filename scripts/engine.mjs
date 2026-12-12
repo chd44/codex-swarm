@@ -1,8 +1,13 @@
+import { createRequire } from 'node:module';
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { EventEmitter } from 'node:events';
+import { Dispatch, validateLimits } from './dispatch.mjs';
+import { planSchema, expandPlan, PlanReader } from './plan.mjs';
 import { Mailroom } from './messages.mjs';
 import { taskCwd, reviewFileCount, worktreeDiff, applyWorktree, discardWorktree, requireClean, restoreCleanWorkspace } from './worktrees.mjs';
+
+const {version}=createRequire(import.meta.url)('../package.json');
 
 export class Codex extends EventEmitter {
   constructor(cwd) {
@@ -27,7 +32,7 @@ export class Codex extends EventEmitter {
         if (!job) return;
         this.pending.delete(m.id);
         clearTimeout(job.timer);
-        if (m.error) job.reject(new Error(m.error.message));
+        if (m.error) job.reject(Object.assign(new Error(m.error.message),{code:m.error.code,data:m.error.data}));
         else job.resolve(m.result);
       }
     });
@@ -50,7 +55,7 @@ export class Codex extends EventEmitter {
     });
   }
   async initialize() {
-    await this.call('initialize',{clientInfo:{name:'codex_swarm_panel',version:'1.2.1'}});
+    await this.call('initialize',{clientInfo:{name:'codex_swarm_panel',version}});
     this.write({method:'initialized'});
     const models=[];
     let cursor;
@@ -67,17 +72,10 @@ export class Codex extends EventEmitter {
 const textInput = text => [{type:'text',text}];
 const maxTasks = 20;
 const active = t => ['starting','running','stopping'].includes(t.status);
-const planSchema={type:'object',additionalProperties:false,properties:{title:{type:'string'},tasks:{type:'array',items:{
-  type:'object',additionalProperties:false,properties:{
-    id:{type:'string'},title:{type:'string'},assignment:{type:'string',enum:['worker','verifier']},role:{type:'string',enum:['scout','builder','verifier','scribe','worker']},instruction:{type:'string'},model:{type:'string'},effort:{type:['string','null']},
-    workspace:{type:['string','null'],enum:['inherit','worktree',null]},dependencies:{type:'array',items:{type:'string'}}
-  },required:['id','title','assignment','role','instruction','model','effort','dependencies','workspace']
-}}},required:['title','tasks']};
-
 function validateMember(id,workspace){
   if(typeof id!=='string'||!/^[a-zA-Z0-9_-]+$/.test(id)||['all','coordinator'].includes(id))
     throw Error('成员编号只能包含英文、数字、下划线和连字符；all 和 coordinator 为保留名称');
-  if(workspace!=null&&!['inherit','worktree'].includes(workspace))throw Error('未知工作区类型');
+  if(workspace!=null&&!['inherit','read-only','worktree'].includes(workspace))throw Error('未知工作区类型');
 }
 export function validatePlan(tasks) {
   if (!Array.isArray(tasks) || !tasks.length || tasks.length>maxTasks) throw Error('任务数量须为 1–20 项');
@@ -98,12 +96,16 @@ export class Swarm {
       state.timeline=[];
       for(const t of this.all())this.record(t,'snapshot','打开已有任务');
     }
-    state.maxConcurrency=3;
+    state.swarmVersion=version;
+    this.dispatch=new Dispatch(this);
     this.reviewedBaselines=new WeakMap();
     this.startedTurns=new Map();
     this.mailroom=new Mailroom(this);
+    this.early=new Map();
+    this.stopPending();
     api.on('notice',(m,p)=>this.notice(m,p));
     api.on('disconnect',msg=>{
+      clearTimeout(this.dispatch.timer);
       this.s.connection=msg;this.mailroom.disconnect(msg);
       for(const t of this.all().filter(active)) { t.status='failed';t.stalled=false;t.error=msg;this.record(t,'error',msg); }
       this.changed();
@@ -142,6 +144,7 @@ export class Swarm {
       this.s.messages.some(m=>m.inline&&m.status==='delivering'&&m.to===t.id);
   }
   changed(){
+    this.stopPending();
     for(const task of this.s.tasks){
       const unavailable=this.s.connection!=='ready';
       if(unavailable || this.s.paused || task.status!=='queued')task.waitingMail=[];
@@ -149,8 +152,8 @@ export class Swarm {
       const blocked=deps.filter(id=>['stopped','failed'].includes(this.s.tasks.find(t=>t.id===id)?.status));
       const mail=task.waitingMail||[];
       const kind=task.status!=='queued'?'none':unavailable?'disconnected':this.s.paused?'paused':
-        blocked.length?'blocked':deps.length?'dependency':mail.length?'mail':'slot';
-      task.waiting={kind,targets:kind==='blocked'?blocked:kind==='dependency'?deps:kind==='mail'?mail:[]};
+        blocked.length?'blocked':deps.length?'dependency':mail.length?'mail':this.dispatch.reason(task)||'slot';
+      task.waiting={kind,targets:kind==='blocked'?blocked:kind==='dependency'?deps:kind==='mail'?mail:kind==='workspace'?[this.dispatch.writer().id]:[]};
       const tree=task.worktree;
       if(!tree)continue;
       if(this.busy(task)){
@@ -205,12 +208,93 @@ export class Swarm {
   prompt(t) {
     if(t===this.s.planner)return [
       '你是 Codex Swarm 调度员。根据用户目标返回合乎 schema 的 JSON 计划，使用用户的语言。顶层 title 给整场任务起一个简洁具体的名称。选择必要数量的独立任务，可并行的任务不加依赖。任务 id 使用仅由英文小写字母、数字、连字符构成的简短可点名名称，保留 coordinator。复杂任务最后安排一个依赖各分支的汇总交付节点，简单任务可只有一个节点。每项要求要能独立执行，写入工作按不同文件分开。根据每项任务难度选择模型和推理强度，尊重用户点名的配置。普通任务优先基础模型和较低推理，复杂分析或验收按需提高。仅选择该型号支持的 effort；没有列出档位时填 null。标题写成简短具体的职责（不超过12个汉字）。assignment 表示是否承担独立验收：负责复查其他成员成果时用 verifier，其余用 worker。role 只选适合工作的像素形象：scout 调研或勘察，builder 构建或实现，verifier 验证或审校，scribe 写作或汇总，worker 其他。需要验证时分配明确验收职责。只能选择下列可用 ID。此轮只制定计划。',
-      'workspace 在调研、验收及共享工作目录时选择 inherit。可并行的文件实现任务可选择 worktree，从 Git HEAD 开始，改动由用户审阅合回。',
+      '按目标自动确定最少必要分工。小任务只派一只，不凑人数。各分支独立且并行有收益时一次派出，无需分批。最多 20 名工蜂，汇总只依赖必要的上游。不要为轮次上限虚构依赖。',
+      '计划按 title、batches、tasks 顺序输出。独立只读分工写在前面，写完即会按记录启动。已派出的职责不能修改。工蜂都能看到原始用户目标，分工不要重复抄写输入或通用要求。',
+      '同一操作用于多个有简短编号的独立只读输入时，优先用 batches。每个批次只写一份共用标题、指令、角色、模型和强度，再在 ids 列出要分别处理的原始编号。每个编号独立交付，系统自动把当前编号和原始目标交给对应成员。不要把这些编号重复写进 tasks。批次只用于无需依赖、无需修改的独立任务。',
+      '其余分工和必要的汇总用 tasks，依赖可引用上述编号。没有内容的数组填 []。用户只需各项独立结果时无需再做汇总。',
+      'workspace 调研、分析和验收选 read-only。要改本机当前文件选 inherit，共享目录写任务会依次执行。独立实现可选 worktree，从 Git HEAD 开始，改动由用户审阅合回。不要同时修改同一文件。',
+      this.s.turnBudget?'剩余工蜂与回信轮数预算 '+(this.s.turnBudget-this.s.turnsUsed):'',
       '默认模型 '+this.defaultModel(),'当前模式 '+this.s.mode,'可用模型 '+JSON.stringify(this.s.models.map(m=>({model:m.id,label:m.label,efforts:m.efforts||[],defaultEffort:m.defaultEffort}))),'用户目标 '+this.s.goal
     ].join('\n');
-    return [this.mailroom.roster(t),'总目标\n'+this.s.goal,'本项职责\n'+t.instruction,...t.dependencies.map(id=>{
+    const help=t.helperFor?'只读增援，直接交付结果，不要继续请求增援。':
+      '若在执行中发现确实需要额外的独立只读复核，先完成本项，在最终答复末尾另起一行写“@coordinator 请求增援 需要复核的具体事项”。不需要时不要写。';
+    return [this.mailroom.roster(t),help,'总目标\n'+this.s.goal,'本项职责\n'+t.instruction,...t.dependencies.map(id=>{
       const d=this.s.tasks.find(n=>n.id===id);return '上游任务 '+d.title+' 的结果\n'+d.result;
     }),'上游已处理的成员留言\n'+this.mailroom.history(t.dependencies)].join('\n\n');
+  }
+  // Validate each record before exposing it. Only the final validation can
+  // authorize dependent work or writes. In-flight task objects own the RPC state.
+  planTasks(plan,partial){
+    const specs=expandPlan(plan,partial);
+    if(!partial)validatePlan(specs);
+    if(specs.length>maxTasks||new Set(specs.map(x=>x.id)).size!==specs.length)
+      throw Error('成员重复或超出上限');
+    return specs.map(x=>{
+      validateMember(x.id,x.workspace);
+      const workspace=this.memberFields(x);
+      const settings=this.memberSettings(x.model,x.effort);
+      // Compare the assignment, not the runtime model/effort after a reroute.
+      const signature=JSON.stringify([x.id,x.title,x.instruction,x.role,x.assignment,x.workspace,
+        x.dependencies,settings.model,settings.effort]);
+      return {spec:x,signature,task:this.task({...x,workspace,...settings})};
+    });
+  }
+  previewPlan(q){
+    const draft=this.reader?.read(q.result);
+    if(!draft||q.status!=='running'||this.planFault)return;
+    let tasks;
+    try{tasks=this.planTasks(draft,true);}
+    catch{this.planFault=true;return;} // Fall back to full validation.
+    if(!this.samePlan(tasks)){this.planFault=true;return;}
+    let added=false;
+    for(const {spec,task,signature} of tasks){
+      if(this.early.has(task.id)||spec.dependencies.length||spec.workspace!=='read-only')continue;
+      validatePlan([spec]);
+      this.early.set(task.id,signature);
+      q.streaming=true;
+      this.s.tasks.push(task);
+      this.log(task,task.instruction,'assign',q.id);
+      added=true;
+    }
+    if(added){this.changed();this.tick();}
+  }
+  samePlan(tasks){
+    return [...this.early].every(([id,sig])=>tasks.some(t=>t.spec.id===id&&t.signature===sig));
+  }
+  commitPlan(q){
+    const plan=JSON.parse(q.result),tasks=this.planTasks(plan,false);
+    if(!this.samePlan(tasks))throw Error('最终计划与提前派出的只读任务不一致，未派发其余任务');
+    const live=new Map(this.s.tasks.map(t=>[t.id,t]));
+    this.s.tasks=tasks.map(({task})=>live.get(task.id)||task);
+    this.s.title=plan.title||this.s.goal.split('\n')[0];
+    delete q.streaming;
+    this.log(q,'分工完成','done');
+    for(const t of this.s.tasks)if(!live.has(t.id))this.log(t,t.instruction,'assign',q.id);
+    // An early delivery can address someone named later in the plan.
+    for(const t of live.values())if(t.status==='done')this.routeResult(t);
+    this.early.clear();
+    this.reader=null;
+  }
+  routeResult(t){
+    this.mailroom.route(t,this.mailroom.finalText(t,t.result,t.turn),to=>this.mailroom.inbound(t,t.turn,to));
+  }
+  stopPending(){
+    const q=this.s.planner;
+    if(!q?.streaming||!['failed','stopped'].includes(q.status))return;
+    for(const t of this.s.tasks)if(t.status==='queued'){
+      t.status='stopped';t.error='蜂后分工未完成，未启动该任务';
+      this.log(t,t.error,'stopped');
+    }
+  }
+  resetPartial(){
+    if(this.s.tasks.some(t=>this.busy(t)))throw Error('请等已启动的只读成员结束或先停止它们');
+    for(const t of this.s.tasks){
+      this.mailroom.threads.delete(t.thread);
+      this.record(t,'removed','重新规划，旧结果保留在历史记录');
+    }
+    for(const m of this.s.messages)if(m.to!=='@plan'||m.from!=='@user')m.status='superseded';
+    this.s.tasks=[];
+    delete this.s.planner.streaming;
   }
   async launch(t) {
     this.startedTurns.delete(t.id);
@@ -218,19 +302,22 @@ export class Swarm {
     this.log(t,'正在连接 Codex');this.changed();
     try {
       const planner=t===this.s.planner;
-      const cwd=taskCwd(this.s,t);if(t.worktree)this.checkpoint();
+      if(planner){this.early.clear();this.planFault=false;this.reader=null;this.planItem=null;}
+      const cwd=taskCwd(this.s,t);if(t.worktree||this.s.turnBudget)this.checkpoint();
       const r=await this.api.call('thread/start',{cwd,model:t.model,
-        sandbox:planner?'read-only':this.s.mode,approvalPolicy:'never',ephemeral:true,
+        sandbox:planner||t.workspace==='read-only'?'read-only':this.s.mode,approvalPolicy:'never',ephemeral:true,
         developerInstructions:'只执行分配给你的任务。由面板安排并行工作，不再派生子代理。请用最后一条消息交付完整结果给下游任务。'});
       t.thread=r.thread.id;t.mailThread=null;this.mailroom.threads.add(t.thread);t.effectiveModel=r.model;
       t.effort=this.effort(r.model||t.model,t.effort,t.model);
       const start=await this.api.call('turn/start',{threadId:t.thread,...(t.effort?{effort:t.effort}:{}),input:textInput(this.prompt(t)),...(planner?{outputSchema:planSchema}:{})});
       if(t.status==='starting'){ t.turn=start.turn.id;t.status='running';this.changed();this.tick(); }
-    } catch(e){t.stalled=false;t.status='failed';t.error=e.message;this.log(t,e.message);this.changed();queueMicrotask(()=>this.tick());}
+    } catch(e){this.dispatch.throttle(e);t.stalled=false;t.status='failed';t.error=e.message;this.log(t,e.message,'failed');this.changed();queueMicrotask(()=>this.tick());}
   }
   tick(){
     if(this.s.paused || this.s.connection!=='ready')return;
-    let slots=this.mailroom.dispatch(this.s.maxConcurrency-this.s.tasks.filter(active).length-this.mailroom.jobs.size);
+    if(this.s.planner?.streaming){
+      if(this.s.planner.status!=='running'||this.planFault)return;
+    }else this.mailroom.dispatch();
     const waits=new Map(this.s.tasks.map(t=>[t.id,new Set(t.dependencies)]));
     for(const t of this.s.tasks){
       if(t.status!=='queued')continue;
@@ -241,14 +328,21 @@ export class Swarm {
       if(!t.waitingMail || waitingMail.length!==t.waitingMail.length || waitingMail.some((id,i)=>t.waitingMail[i]!==id)){
         t.waitingMail=waitingMail;this.changed();
       }
-      if(!ready || blockers.size || slots<=0)continue;
-      slots--;void this.launch(t);
+      if(!ready || blockers.size || !this.dispatch.reserve(t))continue;
+      void this.launch(t);
     }
   }
   notice(method,p) {
+    if(method==='error'&&p.error)this.dispatch.throttle(p.error);
     if(this.mailroom.notice(method,p))return;
     const t=this.all().find(x=>x.thread && x.thread===p.threadId);
     if(!t||!active(t))return;
+    if(t===this.s.planner&&p.turnId&&t.turn&&p.turnId!==t.turn)return;
+    if(t===this.s.planner&&this.planItem){
+      const id=method==='item/agentMessage/delta'?p.itemId:
+        method==='item/completed'&&p.item?.type==='agentMessage'?p.item.id:null;
+      if(id&&id!==this.planItem)return;
+    }
     if(method==='turn/started'||method.startsWith('item/')||method.endsWith('/delta')){t.lastActivityAt=Date.now();t.stalled=false;this.changed();}
     if(method==='turn/started'){
       if(this.startedTurns.get(t.id)===p.turn.id)return;
@@ -256,25 +350,32 @@ export class Swarm {
       t.turn=p.turn.id;t.status='running';this.log(t,'开始执行','start');this.tick();
       for(const id of t.dependencies)this.record(t,'handoff','接收上游结果',id);}
     else if(method==='model/rerouted'){t.effectiveModel=p.toModel||t.effectiveModel;this.log(t,'实际模型 '+t.effectiveModel);}
-    else if(method==='item/agentMessage/delta'){t.result+=p.delta;}
-    else if(method==='item/completed' && p.item.type==='agentMessage'){t.result=p.item.text || t.result;if(t!==this.s.planner)this.mailroom.progress(t,t.result,t.turn);}
+    else if(method==='item/agentMessage/delta'){
+      t.result+=p.delta;
+      if(t===this.s.planner&&this.reader)this.previewPlan(t);
+    }
+    else if(method==='item/completed' && p.item.type==='agentMessage'){t.result=p.item.text || t.result;if(t!==this.s.planner&&!this.s.planner?.streaming)this.mailroom.progress(t,t.result,t.turn);}
     else if(method==='item/started'){
-      if(p.item.type==='agentMessage')t.result='';
+      if(p.item.type==='agentMessage'){
+        t.result='';
+        if(t===this.s.planner){
+          this.planItem=p.item.id;
+          this.reader=p.item.phase==='final_answer'?new PlanReader():null;
+        }
+      }
       else if(!['reasoning','userMessage'].includes(p.item.type))this.log(t,p.item.type==='commandExecution'?'执行命令':p.item.type);
     } else if(method==='turn/completed') {
       t.stalled=false;t.status=({completed:'done',interrupted:'stopped'})[p.turn.status] || 'failed';
+      if(p.turn.error)this.dispatch.throttle(p.turn.error);
+      if(t.status==='done'&&t!==this.s.planner)this.dispatch.success();
       t.error=p.turn.error?.message || '';
       if(t!==this.s.planner)this.log(t,t.status==='done'?(t.result.trim()||'已完成'):(t.error||'已停止'),t.status);
       this.mailroom.endTurn(t,t.turn,p.turn.status,t.result);
       // A handoff after a letter injected into this turn continues that letter's chain.
-      if(t!==this.s.planner && t.status==='done')this.mailroom.route(t,this.mailroom.finalText(t,t.result,t.turn),to=>this.mailroom.inbound(t,t.turn,to));
+      if(t!==this.s.planner && t.status==='done'&&!this.s.planner?.streaming)this.routeResult(t);
       if(t===this.s.planner && t.status==='done'){
         try {
-          const plan=JSON.parse(t.result);const tasks=plan.tasks;validatePlan(tasks);
-          for(const x of tasks)validateMember(x.id,x.workspace);
-          this.s.tasks=tasks.map(x=>this.task({...x,workspace:this.memberFields(x),...this.memberSettings(x.model,x.effort)}));this.s.title=plan.title||this.s.goal.split('\n')[0];
-          this.log(t,'分工完成','done');
-          for(const x of this.s.tasks)this.log(x,x.instruction,'assign',t.id);
+          this.commitPlan(t);
         } catch(e){t.status='failed';t.error='拆分结果无效：'+e.message;this.log(t,t.error,'failed');}
       }
       if(t===this.s.planner && p.turn.status!=='completed')this.log(t,t.error||'已停止',t.status);
@@ -282,7 +383,38 @@ export class Swarm {
     } else return;
     this.changed();
   }
+  // The queen can approve one bounded, read-only review for a completed branch.
+  addReview(m,reply){
+    const source=this.s.tasks.find(t=>t.id===m.from);
+    if(!source||source.status!=='done'||source.helperFor||m.sourceTurn||
+       !/^@coordinator\s+请求增援\s+\S/.test(m.body))return;
+    const request=/^增援[ \t]+([^\r\n]{1,500})$/u.exec(reply)?.[1]?.trim();
+    if(!request||source.reviewAssigned)return;
+    if(this.s.tasks.length>=maxTasks){
+      this.log(source,'已到成员上限，未能安排增援','mailLimited');return;
+    }
+    let n=1;
+    while(this.s.tasks.some(t=>t.id==='review-'+n)||this.s.removedIds?.includes('review-'+n))n++;
+    const helper=this.task({id:'review-'+n,title:'增援 · '+source.title.slice(0,12),
+      instruction:request,role:'verifier',assignment:'verifier',workspace:'read-only',
+      helperFor:source.id,dependencies:[source.id],model:source.model,effort:source.effort});
+    source.reviewAssigned=helper.id;
+    for(const t of this.s.tasks){
+      if(t.status==='queued'&&t.dependencies.includes(source.id)){
+        t.dependencies=[...t.dependencies,helper.id];
+        this.log(t,'等待增援复核结果','edit');
+      }
+    }
+    this.s.tasks.push(helper);this.log(helper,request,'assign','@plan');
+  }
   async action(a){
+    if(a.op==='limits'){
+      const {parallelLimit=this.s.parallelLimit,turnBudget=this.s.turnBudget}=a;
+      validateLimits(parallelLimit,turnBudget);
+      this.s.parallelLimit=parallelLimit??null;
+      this.s.turnBudget=turnBudget??null;
+      this.changed();this.checkpoint();this.tick();return;
+    }
     if(a.op==='begin')return this.begin(a.goal,a.chatProfile);
     if(a.op==='pause'){delete this.s.pausedBeforeClose;this.s.paused=!!a.value;this.changed();this.tick();return;}
     if(a.op==='add' || a.op==='add_batch'){
@@ -331,6 +463,7 @@ export class Swarm {
     }
     const t=this.all().find(t=>t.id===a.id);
     if(!t)throw Error('找不到任务');
+    if(this.s.planner?.streaming&&t!==this.s.planner&&!['stop','steer'].includes(a.op))throw Error('请等蜂后完成分工');
     if(a.op==='followup')return this.mailroom.followup(t,a.text);
     if(a.op==='stop_mail')return this.mailroom.stop(t);
     if(a.op==='mail_model'){
@@ -355,6 +488,7 @@ export class Swarm {
         this.record(t,'removed','已移除成员');(this.s.removedIds??=[]).push(t.id);
         this.s.tasks=this.s.tasks.filter(other=>other!==t);
       }else if(a.op==='worktree_apply'){
+        if(this.dispatch.writer())throw Error('请等共享目录写入完成再合回');
         applyWorktree(this.s,t,a.revision);this.record(t,'workspace','改动已合回主工作区');
       }else{
         this.resetWorkspace(t,true);t.worktreeDiscarded=true;this.record(t,'workspace','已丢弃工作树');
@@ -368,7 +502,7 @@ export class Swarm {
       const deps=a.dependencies??t.dependencies;
       validatePlan(this.s.tasks.map(x=>x===t?{...x,dependencies:deps}:x));
       const workspace=a.workspace??t.workspace??'inherit';
-      if(!['inherit','worktree'].includes(workspace))throw Error('未知工作区类型');
+      if(!['inherit','read-only','worktree'].includes(workspace))throw Error('未知工作区类型');
       if(t.worktree && workspace!==t.workspace)throw Error('请先处理已有工作树');
       Object.assign(t,{workspace:this.memberFields({...a,workspace}),instruction:a.instruction,...settings,assignment:a.assignment||t.assignment||(t.role==='verifier'?'verifier':'worker'),role:a.role||t.role,dependencies:deps});this.log(t,t.instruction,'edit');this.changed();this.tick();return;
     }
@@ -386,7 +520,7 @@ export class Swarm {
       return;
     }
     if(a.op==='retry' && ['failed','stopped','done'].includes(t.status)){
-      if(t===this.s.planner && this.s.tasks.length)throw Error('已有执行计划');
+      if(t===this.s.planner && this.s.tasks.length&&!t.streaming)throw Error('已有执行计划');
       const downstream=new Set([t.id]);
       for(let i=0;i<this.s.tasks.length;i++)for(const x of this.s.tasks)if(x.dependencies.some(d=>downstream.has(d)))downstream.add(x.id);
       if(this.s.tasks.some(x=>x!==t&&downstream.has(x.id)&&active(x)))throw Error('请先停止正在使用旧结果的下游任务');
@@ -400,6 +534,7 @@ export class Swarm {
         throw Error('请等相关成员处理完当前留言');
       const model=this.model(a.model||t.model);
       const settings=this.memberSettings(model,a.effort===undefined?this.effort(model,t.effort):a.effort);
+      if(t===this.s.planner&&t.streaming)this.resetPartial();
       const isolated=this.s.tasks.filter(x=>downstream.has(x.id)&&x.worktree);
       for(const x of isolated)requireClean(this.s,x);
       const snapshots=isolated.map(x=>({task:x,tree:x.worktree}));

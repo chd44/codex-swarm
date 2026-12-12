@@ -58,6 +58,7 @@ for (const status of ['stopped','failed']) test('retry preserves external queued
 for (const kind of ['task','letter']) test('failed launch immediately releases slot for '+kind,async()=>{
   const f=fixture([['a','queued'],['b','queued'],['c','queued'],['d',kind==='task'?'queued':'done']]);
   const call=f.api.call.bind(f.api);
+  f.state.parallelLimit=3;
   let rejectLaunch;
   f.api.call=(method,p)=>{
     if(method==='thread/start' && !rejectLaunch)return new Promise((_,reject)=>{rejectLaunch=reject;});
@@ -74,6 +75,7 @@ for (const kind of ['task','letter']) test('failed launch immediately releases s
 
 test('capacity-queued sibling must process mail before downstream runs',async()=>{
   const f=fixture([['a','done'],['x','running'],['y','running'],['z','running'],['c','queued',['a']],['b','queued']]);
+  f.state.parallelLimit=3;
   f.mail.route(f.a,'@b 查证');f.swarm.tick();assert.equal(f.b.status,'queued');
   f.x.thread='free';f.finish('free','完成');await nextTick();
   assert.equal(f.b.status,'running');assert.equal(f.c.status,'queued');
@@ -227,6 +229,7 @@ test('live mention graph counts accepted envelopes once, including in replay',()
 
 test('synchronous transport failure cannot double-book a freed slot',async()=>{
   const f=fixture(['a','b','c','d','e','f'].map(id=>[id,'queued']));
+  f.state.parallelLimit=3;
   let fail=true;
   const call=f.api.call.bind(f.api);
   f.api.call=(method,p)=>{

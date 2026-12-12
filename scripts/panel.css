@@ -194,6 +194,7 @@ div.step .stepGo{border-color:color-mix(in srgb,var(--tone) 40%,var(--seam));bac
 .speed select,.graphTools>button{font-size:12px;padding:4px 8px}
 #view{position:relative;overflow:hidden;isolation:isolate;border-radius:var(--radius);border:1px solid var(--seam);background:#1d3c38 url('/art/meadow.png') center/cover}
 #view.network{background:#101512}
+#view:not(.network) #stage{max-width:none}
 #graph.history #view{border-color:var(--wait);box-shadow:inset 0 0 0 1px var(--wait)}
 #graph.history #view::after{content:"历史画面";position:absolute;top:8px;right:8px;z-index:4;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:650;color:#1b1730;background:var(--wait)}
 #stage{position:relative;height:305px;max-width:790px;margin:0 auto}
@@ -206,27 +207,16 @@ div.step .stepGo{border-color:color-mix(in srgb,var(--tone) 40%,var(--seam));bac
 .event-head span{font-size:11px;color:var(--soft);font-variant-numeric:tabular-nums}
 .flight p{margin:6px 0 0;font-size:13px;line-height:1.55;color:#ddd8c9;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 
-/* Hive: the original pixel bees on hex cells */
-.bee{position:absolute;transform:translate(-50%,-50%);display:grid;justify-items:center;gap:2px;width:clamp(92px,19vw,150px);padding:0;border:0;border-radius:8px;background:transparent;isolation:isolate}
-.bee:hover:not(:disabled){background:transparent}
-.hex{position:relative;display:grid;place-items:center;width:74px;height:67px;filter:drop-shadow(0 3px 1px #14231d80);isolation:isolate}
-.hex::before,.hex::after{content:"";position:absolute;inset:0;clip-path:polygon(23% 0,77% 0,100% 50%,77% 100%,23% 100%,0 50%);z-index:-2;background:color-mix(in srgb,var(--accent) 65%,#4d4937)}
-.hex::after{inset:2px;z-index:-1;background:linear-gradient(155deg,#3e5055ea,#213337 65%)}
-.bee.focal .hex::before,.bee.picked .hex::before,.bee:hover .hex::before{background:#ffe4a1}
-.bee.focal .hex,.bee.picked .hex{filter:drop-shadow(0 0 7px #ffce614f)}
-.hex img{width:70px;height:64px;image-rendering:pixelated;transform:translateY(-4px)}
-.bee.running .hex img,.bee.starting .hex img{animation:flight .9s ease-in-out infinite alternate;animation-delay:var(--delay)}
-@keyframes flight{from{transform:translate(-1px,-5px) rotate(-3deg)}to{transform:translate(2px,-10px) rotate(2deg)}}
-.beeRole,.beeTask{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.beeRole{color:var(--accent);font-size:13px;text-shadow:0 2px #132627,1px 0 #132627,-1px 0 #132627}
-.beeTask{padding:1px 6px;border:1px solid #6a817066;border-radius:3px;background:#0f2828e0;color:#f3efdb;font-size:11px}
-.bee.queued .hex,.bee.blocked .hex{opacity:.78}
-.bee.stopped .hex,.bee.failed .hex,.bee.blocked .hex{filter:grayscale(.45)}
-.hex .memberBadge{left:1px;bottom:2px}
-.marker{position:absolute;z-index:1;bottom:0;right:7px;display:grid;place-items:center;width:15px;height:15px;color:#18271f;background:var(--accent);font:bold 11px/1 ui-monospace,monospace;border:1px solid #293b34}
-.bee.queued .marker{background:#c2bce8}
-.bee.failed .marker,.bee.blocked .marker{background:#f0a286}
-.bee.stalled .marker{background:var(--warn)}
+/* The same canvas paints the stage and the GIF. Native controls keep it accessible. */
+.beeHit{position:absolute;transform:translate(-50%,-50%);border:1px solid transparent;background:transparent;padding:0}
+.beeHit:hover:not(:disabled){background:#ffeeaa0c;border-color:#ffdd885e}
+#dispatchBar,#followBar,#trace{display:flex;align-items:center;flex-wrap:wrap;gap:7px 10px;font-size:12px;color:var(--soft);margin:8px 0}
+#dispatchBar button,#followBar button,#follow{font-size:12px;padding:4px 8px}
+#dispatchText,#hiveCount{margin-right:auto}
+#follow{max-width:min(52%,225px)}
+#hiveCount{font-variant-numeric:tabular-nums;color:var(--ink)}
+#export{color:var(--honey);border-color:#6f5836;background:#302a1c;font-weight:650}
+#trace .chip{max-width:100%;white-space:normal;overflow-wrap:anywhere}
 #pollen{position:absolute;top:0;left:0;z-index:3;pointer-events:none;padding:1px 4px;border:1px solid #c59156;border-radius:2px;background:#ffe39b;color:#332a22;box-shadow:0 0 12px #ffda7a}
 .netNode{position:absolute;display:flex;align-items:center;justify-content:center;gap:3px;width:108px;height:30px;padding:2px 6px;transform:translate(-50%,-50%);
   border:1px solid #4a564e;border-radius:20px;background:#171d19;color:var(--ink);font-size:12px}
@@ -293,10 +283,6 @@ dialog input:not([type=checkbox]),dialog select,dialog textarea{width:100%;margi
   .tabset{justify-content:space-between;gap:8px}
   .controls{margin-left:0}
   .controls button{padding:4px 7px}
-  .hex{width:58px;height:54px}
-  .hex img{width:58px;height:53px}
-  .beeRole{font-size:12px}
-  .beeTask{font-size:10px}
   .memberActions{padding-left:12px}
   .tools select{max-width:118px}
   .graphTools .seg button{padding:4px 8px}

@@ -681,6 +681,10 @@ for (const outcome of ['failed', 'interrupted']) test('[REPRO #8] restored turn 
 
   f.mail.route(f.a, '@b 第二封信');
   f.swarm.tick();
+  assert.equal(f.mail.mail[2].status, 'queued');
+  assert.ok(f.swarm.s.cooldownUntil > Date.now());
+  f.swarm.s.cooldownUntil=Date.now()-1;
+  f.swarm.tick();
   await nextTick();
   const second = f.calls.filter(c => c.method === 'turn/start').at(-1);
   assert.notEqual(second.params.threadId, firstThread);

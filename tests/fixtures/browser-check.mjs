@@ -79,7 +79,7 @@ if (!baselineOnly) {
   });
   await check('clicking a relationship edge filters the board to that pair', async () => {
     await browser.open(base + '/#demo', 430);
-    await click('mapTab'); await sleep(500);
+    await click('mapTab'); await click('flowMode'); await sleep(500);
     const title = await evaluate(`(()=>{const h=document.querySelector('.edgeHit');h.click();return h.title})()`); await sleep(400);
     const shown = await evaluate(`[document.getElementById('browse').hidden,document.getElementById('clearEdge').hidden,document.getElementById('clearEdge').textContent,document.querySelectorAll('#records .post,#records .chainCard').length]`);
     ok(!shown[0] && !shown[1] && shown[3] > 0, String(shown));
@@ -90,10 +90,12 @@ if (!baselineOnly) {
   await check('history frames show only that moment and offer no management', async () => {
     await browser.open(base + '/#demo', 430);
     await click('mapTab'); await sleep(300); await click('hiveMode'); await sleep(300);
-    await click('first'); await click('next'); await click('next'); await sleep(300);
+    await click('first'); await click('next'); await click('next'); await click('next'); await sleep(300);
     const head = await evaluate(`[document.getElementById('liveState').textContent,document.getElementById('graph').classList.contains('history'),document.getElementById('queenSettings').hidden,document.getElementById('pause').hidden,document.getElementById('postCount').textContent]`);
     ok(head[0] === '历史画面' && head[1] && head[2] && head[3], String(head));
-    await evaluate(`document.querySelector('.bee[data-id="api"]').click()`); await sleep(300);
+    await evaluate(`document.querySelector('.beeHit[data-id="api"]').click()`); await sleep(300);
+    ok(await evaluate(`document.getElementById('follow').value==='api'`),'tracking did not start');
+    await click('inspect'); await sleep(300);
     const d = await evaluate(`[document.querySelector('.historyNote')?.textContent,document.querySelectorAll('#detailBody .actions').length,document.getElementById('memberChat').hidden,document.querySelector('#detailBody .pill').textContent]`);
     ok(d[0] && d[1] === 0 && d[2] && d[3] === '等待调度', String(d));
     await evaluate(`document.getElementById('view').focus();document.getElementById('view').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true}))`); await sleep(200);
@@ -111,12 +113,13 @@ if (!baselineOnly) {
     ok(r[0] === '历史画面' && r[1].startsWith('第 4 /'), String(r));
     return r[1];
   });
-  for (const [tab, target] of [['overviewTab', '#overview [data-member="ui"] .memberOpen'], ['listTab', '#records [data-member="ui"] .memberOpen'], ['mapTab', '.bee[data-id="ui"]']])
+  for (const [tab, target] of [['overviewTab', '#overview [data-member="ui"] .memberOpen'], ['listTab', '#records [data-member="ui"] .memberOpen'], ['mapTab', '.beeHit[data-id="ui"]']])
     await check('closing the detail returns focus to the card that opened it (' + tab + ')', async () => {
       await browser.open(base + '/#demo', 430);
       await click(tab); await sleep(300);
       if (tab === 'mapTab') { await click('hiveMode'); await sleep(300); }
       await evaluate(`(b=>{b.focus();b.click()})(document.querySelector('${target}'))`); await sleep(300);
+      if (tab === 'mapTab') { await click('inspect'); await sleep(300); }
       ok(await evaluate(`document.activeElement.id==='detailTitle'`), 'focus did not move to the detail');
       await evaluate(`document.getElementById('detailTitle').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))`); await sleep(300);
       const back = await evaluate(`[document.getElementById('detail').hidden,document.activeElement===document.querySelector('${target}'),document.activeElement.checkVisibility()]`);
@@ -153,7 +156,7 @@ if (!baselineOnly) {
     await click('export');
     for (let i = 0; i < 60 && !(await evaluate('!!window.__gif')); i++) await sleep(250);
     const info = await evaluate(`window.__gif.arrayBuffer().then(buf=>{const b=new Uint8Array(buf);let frames=0;for(let i=0;i<b.length-2;i++)if(b[i]===0x21&&b[i+1]===0xF9&&b[i+2]===4)frames++;return {head:String.fromCharCode(...b.slice(0,6)),w:b[6]|b[7]<<8,h:b[8]|b[9]<<8,tail:b.at(-1),frames,size:b.length}})`);
-    ok(info.head === 'GIF89a' && info.tail === 0x3B && info.w === 480 && info.frames > 5, JSON.stringify(info));
+    ok(info.head === 'GIF89a' && info.tail === 0x3B && info.w === (mode === 'hiveMode' ? 420 : 580) && info.frames > 5, JSON.stringify(info));
     return info.frames + ' frames, ' + info.w + '×' + info.h + ', ' + Math.round(info.size / 1024) + ' KB';
   });
 }
