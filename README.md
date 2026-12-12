@@ -2,11 +2,15 @@
 
 [简体中文](README.zh-CN.md)
 
-Start a team from a Codex or Antigravity chat, then follow its work in a local browser panel. Give each member a task, watch a named message reach its recipient, and review a worker’s Git diff before it enters your checkout.
+Give the queen a goal in Codex or Antigravity. She picks a team. In the local panel you can see who is investigating, building or reviewing, then select one bee to follow its messages.
 
-![v1.2.0 overview showing worker assignments, pending replies and tasks needing attention](docs/media/panel-overview.png)
+[Try the offline demo](https://github.com/chd44/codex-swarm/releases/download/v1.3.1/codex-swarm-demo.html) · [Watch the 17.5-second video](https://github.com/chd44/codex-swarm/releases/download/v1.3.1/codex-swarm-15.mp4) · [Browse 7 GIFs](docs/DEMOS.md)
 
-*The panel is shown with the repository’s sample run.*
+![Fifteen bees investigate, build and review. Watch the cart task move from 03 to 08 to 13 in the center column.](docs/media/swarm-replay.gif)
+
+*Sample handoffs exported from the v1.3.1 panel. Download the offline HTML file, open it in a browser, select 08 and press play. No sign-in required.*
+
+**How many workers actually ran?** In a separate local test, we gave the queen 15 independent read-only sorting and summation tasks without specifying a team size. She picked 15 workers. All 15 turns overlapped for 7.71 seconds and all answers checked out. [See the recorded run and timing method](docs/DEMOS.md#measured).
 
 ## Quick start
 
@@ -34,9 +38,16 @@ python3 scripts/swarm.py --workspace . --goal 'Assign one member to explain the 
 python3 scripts/swarm.py --workspace . --write --goal 'Give a builder an isolated worktree to create swarm-example.txt with one line of greeting. Ask a separate reader to review the greeting from the builder’s report.'
 ```
 
-![The worktree review dialog shows the three added lines in saturday-card.md and the apply button](docs/media/worktree-diff.png)
+<details>
+<summary>See the v1.3.1 overview and patch review screens</summary>
 
-*Worktree review from the community garden run below.*
+These screenshots use sample session-refresh data. Inspect the worker’s patch before applying it to your checkout.
+
+![Overview with worker assignments, pending replies and a patch to review](docs/media/panel-overview.png)
+
+![Worktree review showing a sample change to auth/refresh.ts](docs/media/worktree-diff.png)
+
+</details>
 
 The panel is currently in Chinese. **总览** shows progress, **留言板** shows messages, **成员** manages the team, and **蜂巢与回放** opens the replay. Starting a new run or reopening one with the CLI opens the manager in a browser. Sending a follow-up or assigning a goal to an existing hive runs silently by default. In a headless shell, use `--panel` to obtain the local links. Keep the one-time manager URL private.
 
@@ -44,13 +55,17 @@ Start the hive from chat with `/codex-swarm` and a goal. In the management panel
 
 The board groups related messages and replies by default. Switch to chronological order, or select an arrow in the handoff or mention graph to see its source posts.
 
-### Replay a real handoff
+## Follow a handoff
 
-In a small community garden repo, `@scout` checked the Saturday schedule, `@builder` wrote an opening-hours card in an isolated worktree, and `@review` checked it against the schedule. Both named messages received replies. The patch was reviewed and applied through the panel.
+**Select a worker.** In **蜂巢与回放** (Replay), select 08 and press play. Follow the cart task from 03 to 08 to 13. Select 08 again to restore the full view. This recording uses the offline sample.
 
-![Replay of three workers handing off the schedule, drafting the card and checking it](docs/media/swarm-replay.gif)
+![Selecting 08, replaying its incoming and outgoing messages, and returning to the whole team](docs/media/click-to-follow.gif)
 
-The GIF comes from the panel’s built-in export. The MP4 records the same run playing in the panel at 1×. Open **蜂巢与回放** to choose 0.5×, 1×, 2× or 4×. [Watch the panel recording (MP4)](docs/media/swarm-replay.mp4).
+**Watch a recorded collaboration.** In a community garden demo repo, `@scout` checked Saturday’s schedule, `@builder` wrote an opening-hours card in an isolated worktree and `@review` checked the time and meeting place. Both named messages received replies. The patch was reviewed and applied. Here is the original event sequence replayed in v1.3.1.
+
+![Three workers verify the schedule, make the card and review it](docs/media/garden.gif)
+
+[Recorded 15-worker dispatch](docs/media/dispatch-15.gif) · [08 only](docs/media/follow-08.gif) · [Handoffs and mentions](docs/DEMOS.md#graphs) · [Smaller MP4](docs/media/swarm-replay.mp4)
 
 ## Dispatch during planning in v1.3.1
 

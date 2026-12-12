@@ -5,9 +5,14 @@
 | `scripts/art/{queen,scout,builder,verifier,scribe,worker}.png` | Six roles from an image atlas generated for this project with OpenAI image generation. The atlas was split into cells, color-quantized, and centered on transparent canvases. |
 | `scripts/art/meadow.png` | A separate woodland apiary background generated for this project with OpenAI image generation, then resized and quantized. |
 | `scripts/art/flight.json` | A curated community-garden activity example. The public fixture uses illustrative timestamps, a generic model label, and newly written sample messages. |
-| `docs/media/swarm-replay.gif` | Exported at 1× by the v1.2.0 panel from a real Codex run in a disposable community-garden Git repo. |
-| `docs/media/panel-overview.png` | Captured from the v1.2.0 panel with the repository’s synthetic preview fixture. |
-| `docs/media/swarm-replay.mp4` | Screen recording of the same replay at 1× in the v1.2.0 panel. |
-| `docs/media/worktree-diff.png` | The actual review dialog for the three-line opening-hours card added and applied during that run. |
+| `docs/media/swarm-replay.gif`, `docs/media/follow-08.gif` | v1.3.1 panel exports at 1× from an illustrative 15-worker app review. The second export follows the cart builder. |
+| `docs/media/click-to-follow.gif` | Screen capture of selection and playback in the offline v1.3.1 demo with a pointer highlight. |
+| `docs/media/dispatch-15.gif` | v1.3.1 export at 2× from a recorded run of 15 independent read-only tasks. No worker messages were part of this test. |
+| `docs/media/garden.gif`, `docs/media/garden-flow.gif`, `docs/media/garden-mentions.gif` | v1.3.1 panel exports at 2× using the event order of the earlier community garden run. The views show bee activity, task routing and named messages. |
+| `docs/media/panel-overview.png`, `docs/media/worktree-diff.png` | Screenshots of the v1.3.1 panel with synthetic session-refresh data and an illustrative patch. |
+| `docs/media/swarm-replay.mp4` | Compact bilingual cut made with the v1.3.1 hive renderer, sample handoffs and a separate chart of recorded local turn intervals. |
+| Release files `codex-swarm-demo.html`, `codex-swarm-15.mp4` | Standalone view-only player with embedded art, the panel renderer and three scenes, plus the full-resolution bilingual video. |
+
+The two recorded replays use shifted timestamps and shortened display text. They omit account, session and workspace details. Playback advances by event. The chart in the video uses elapsed times from the recorded run. See the [demo gallery](DEMOS.md) for the method and sample labels.
 
 These assets are distributed with the project under its [MIT license](../LICENSE), to the extent of the contributors’ rights. The source art was generated for this interface. The redistribution includes no icons or screenshots taken from the Antigravity application. For the provider’s treatment of generated output, see [OpenAI’s terms](https://openai.com/policies/terms-of-use/#content).

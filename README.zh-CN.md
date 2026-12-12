@@ -2,11 +2,15 @@
 
 [English](README.md)
 
-在 Codex 或 Antigravity 聊天里发起任务，在本机面板里看工蜂分工、互相点名，再决定是否把某个成员的代码合回自己的工作区。
+让蜂后按任务决定派几只工蜂。在本机面板里，你可以看谁在调查、谁在改代码、谁在复核，还能点一只工蜂追踪它发出和收到的消息。支持从 Codex 或 Antigravity 聊天启动。
 
-![v1.2.0 面板总览，显示成员分工、等待中的回信和需要处理的任务](docs/media/panel-overview.png)
+[离线试玩，无需登录](https://github.com/chd44/codex-swarm/releases/download/v1.3.1/codex-swarm-demo.html) · [17.5 秒双语视频](https://github.com/chd44/codex-swarm/releases/download/v1.3.1/codex-swarm-15.mp4) · [看 7 段演示 GIF](docs/DEMOS.md)
 
-*面板截图使用仓库自带的示例数据。*
+![15 只工蜂分为调查、实现和复核三排，购物车任务从 03 号交给 08 号，再交给 13 号](docs/media/swarm-replay.gif)
+
+*交接示例 · v1.3.1 面板用示例数据导出的 GIF。下载离线 HTML 后用浏览器打开，点 08 号，再按播放键。*
+
+**实际能同时跑几只？** 给蜂后 15 项独立的只读排序与求和任务，没有指定工蜂数量。一次本机实测中，蜂后自动派出 15 只，15 个执行轮次重叠了 7.71 秒，15 份答案全部正确。[查看实测回放和计时方法](docs/DEMOS.md#measured)
 
 ## 30 秒开始
 
@@ -34,9 +38,16 @@ python3 scripts/swarm.py --workspace . --goal '安排一名成员说明启动器
 python3 scripts/swarm.py --workspace . --write --goal '给实现成员分配独立 Git 工作树，创建 swarm-example.txt 并写一行问候；请另一名只读成员根据实现成员的报告复核文案。'
 ```
 
-![工作树审阅弹窗展示 saturday-card.md 新增的三行和确认合回按钮](docs/media/worktree-diff.png)
+<details>
+<summary>查看 v1.3.1 任务总览和代码审阅界面</summary>
 
-*截图来自下方的社区花园实跑。*
+下面两张截图使用会话刷新示例数据。点开工蜂的改动，核对补丁再决定是否合回。
+
+![总览列出成员、等待处理的回信和待审阅的改动](docs/media/panel-overview.png)
+
+![审阅对 auth/refresh.ts 的示例修改](docs/media/worktree-diff.png)
+
+</details>
 
 “总览”看进度，“留言板”看收发，“成员”管理分工，“蜂巢与回放”可以回放和导出。从命令行新建或重开蜂群时会打开管理界面。给已有蜂群派单或发送追问时默认静默执行。没有图形浏览器的 shell 可加 `--panel` 获取本机链接。一次性管理链接仅供本人打开。
 
@@ -44,13 +55,17 @@ python3 scripts/swarm.py --workspace . --write --goal '给实现成员分配独�
 
 留言板默认按通信链展示提问和最近答复，可切换到按时间排列。点击交接图或提及图的箭头，可查看这条连线对应的记录。
 
-### 回放一次真实交接
+## 在面板里跟一次交接
 
-在一个社区花园的演示仓库里，`@scout` 查开放时间，`@builder` 在独立工作树里写开放卡，`@review` 对照原始日程验收。两条点名消息都收到了回复，补丁也在面板中审阅并合回。
+**点一只工蜂。** 在「蜂巢与回放」里选择 08 号，按播放，跟着购物车任务从 03 号到 08 号再到 13 号。再点一次 08 号恢复全景。下面是离线示例的操作录屏。
 
-![三名工蜂确认日程、制作开放卡和验收的实际回放](docs/media/swarm-replay.gif)
+![点选 08 号、播放它的收发记录，再切回全部成员](docs/media/click-to-follow.gif)
 
-GIF 由面板内置功能导出，MP4 实录了同一场运行在面板里的 1× 回放。在面板打开「蜂巢与回放」，可选 0.5×、1×、2× 或 4×。[观看面板实录（MP4）](docs/media/swarm-replay.mp4)。
+**看一次真实协作。** 在社区花园演示仓库里，`@scout` 查周六日程，`@builder` 在独立工作树写开放卡，`@review` 核对时间与地点。两条点名消息都收到了回信，卡片经审阅后合回。下图用 v1.3.1 回放历史记录。
+
+![查日程、写卡片、审校并回信的三蜂实跑](docs/media/garden.gif)
+
+[查看真实 15 蜂派工](docs/media/dispatch-15.gif) · [只看 08 号](docs/media/follow-08.gif) · [查看交接图和提及图](docs/DEMOS.md#graphs) · [下载精简视频](docs/media/swarm-replay.mp4)
 
 ## v1.3.1 边规划边派工
 
