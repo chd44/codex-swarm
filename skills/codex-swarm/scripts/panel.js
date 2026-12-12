@@ -3,9 +3,10 @@
 // Views and state derivation live in hive.js (loaded first).
 const $=id=>document.getElementById(id);
 const fragment=location.hash.slice(1);
-const saved=sessionStorage.getItem('swarm-key')||'';
+const storageKey='swarm-key:'+location.pathname;
+const saved=sessionStorage.getItem(storageKey)||'';
 const token=fragment||saved;
-if(location.hash){sessionStorage.setItem('swarm-key',token);history.replaceState(null,'',location.pathname);}
+if(location.hash){sessionStorage.setItem(storageKey,token);history.replaceState(null,'',location.pathname);}
 let state,selected,view='overview',closed=false,modalAction,toastTimer;
 const tasks=()=>[state.planner,...state.tasks].filter(Boolean);
 const element=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text!==undefined)e.textContent=text;return e;};
@@ -16,9 +17,17 @@ async function api(path,body){
 }
 function problem(msg){$('error').textContent=msg;$('error').hidden=!msg;}
 function toast(msg){$('toast').textContent=msg;$('toast').hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('toast').hidden=true,2200);}
+let validator,refreshId=0;
 async function refresh(){
-  const next=await api('/state');
+  const id=++refreshId,headers={Authorization:'Bearer '+token};
+  if(validator)headers['If-None-Match']=validator;
+  const response=await fetch('/state',{headers,cache:'no-store'});
+  if(response.status===304||closed||id!==refreshId)return;
+  const next=await response.json();
+  if(closed||id!==refreshId)return;
+  if(!response.ok)throw Error(next.error||response.statusText);
   if(!state||next.version!==state.version||next.connection!==state.connection){state=next;render();}
+  validator=response.headers?.get('ETag');
 }
 async function action(body){
   await api('/action',body);problem('');await refresh();
@@ -31,7 +40,8 @@ function stopMailButton(t,m){
 function render(){
   $('folder').textContent=state.cwd.split('/').pop()||state.cwd;$('folder').title=state.cwd;
   $('permission').textContent=state.viewOnly?'观看链接 · 只能查看':state.mode==='read-only'?'只读工作区':'可编辑工作区';
-  $('connection').textContent=state.connection==='ready'?'Codex 在线':state.connection;
+  $('connection').textContent=state.connection==='ready'?'Codex 在线':state.connection==='idle'?'后端休眠 · 追问时唤醒':state.connection;
+  $('connection').title=state.connection==='idle'?'查看记录不会启动 Codex，继续执行时自动连接。':'';
   $('light').classList.toggle('on',state.connection==='ready');
   const empty=!state.goal;
   const manage=!state.viewOnly && cursor===null;
@@ -70,7 +80,7 @@ function render(){
   $('batch').hidden=$('add').hidden;
   if(empty){
     $('heading').textContent=state.initialGoal?'正在准备蜂群任务':'等待聊天派发任务';
-    $('flag').textContent=state.swarmVersion?'Swarm v'+state.swarmVersion:'Swarm';
+    $('flag').textContent=(state.panelVersion||state.swarmVersion)?'Swarm v'+(state.panelVersion||state.swarmVersion):'Swarm';
     for(const id of ['overview','browse','graph','detail'])$(id).hidden=true;
     return;
   }
@@ -351,7 +361,7 @@ $('latest').onclick=()=>$('records').lastElementChild?.scrollIntoView({block:'ne
 $('first').onclick=()=>jumpStep(0);
 for(const [id,v] of [['hiveMode','hive'],['flowMode','flow'],['mentionMode','mention']])$(id).onclick=()=>{stopReplay();graphMode=v;lastScene='';render();};
 $('export').onclick=()=>exportReplay().catch(e=>problem(e.message));
-$('close').onclick=()=>dialog('关闭本次面板服务',()=>$('fields').append(element('p','','正在执行的任务会停止。已保存的结果可以从 Codex 聊天重新打开。')),async()=>{await api('/action',{op:'close'});closed=true;$('connection').textContent='服务已关闭';$('light').classList.remove('on');document.querySelector('main').inert=true;toast('本次运行已保存');});
+$('close').onclick=()=>dialog('关闭本次看板',()=>$('fields').append(element('p','','本次运行中的任务会停止。其他看板照常运行，已保存的结果可以从 Codex 聊天重新打开。')),async()=>{await api('/action',{op:'close'});closed=true;$('connection').textContent='本次看板已关闭';$('light').classList.remove('on');document.querySelector('main').inert=true;toast('本次运行已保存');});
 $('prev').onclick=()=>jumpStep(stepPosition(replaySteps())-1);$('next').onclick=()=>jumpStep(stepPosition(replaySteps())+1);
 $('play').onclick=play;$('speed').onchange=schedule;$('scrub').oninput=e=>jumpStep(+e.target.value);
 $('live').onclick=()=>{stopReplay();cursor=null;selected=null;render();};
@@ -364,6 +374,10 @@ $('view').onkeydown=e=>{
 window.addEventListener('resize',()=>requestAnimationFrame(placeBees));
 async function poll(){
   if(closed)return;
+  if(document.hidden){
+    document.addEventListener('visibilitychange',poll,{once:true});
+    return;
+  }
   try{await refresh();if($('connection').dataset.offline){delete $('connection').dataset.offline;render();}}
   catch(e){$('connection').textContent=e.message;$('connection').dataset.offline='1';$('light').classList.remove('on');}
   if(!closed)setTimeout(poll,850);

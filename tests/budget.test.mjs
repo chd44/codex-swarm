@@ -9,9 +9,10 @@ from unittest.mock import patch
 import runpy, sys, pathlib, tempfile, json
 path=sys.argv[1]
 main=runpy.run_path(path)['main']
-with tempfile.TemporaryDirectory() as tmp, patch.object(sys,'argv',[path,'--workspace',tmp,'--no-open','--turn-budget','5','--max-parallel','2','--max-reworks','0']), patch('subprocess.Popen',side_effect=InterruptedError), patch('shutil.which',return_value='/bin/true'):
+with tempfile.TemporaryDirectory() as tmp, patch.dict('os.environ',CODEX_HOME=tmp), patch.object(sys,'argv',[path,'--workspace',tmp,'--no-open','--turn-budget','5','--max-parallel','2','--max-reworks','0']), patch('subprocess.Popen',side_effect=InterruptedError), patch('shutil.which',return_value='/bin/true'):
     try: main()
-    except InterruptedError: pass
+    except SystemExit as e: assert 'InterruptedError' in str(e)
+    else: raise AssertionError('launcher should surface unavailable listener')
     s=json.loads(next(pathlib.Path(tmp).glob('work/codex-swarm/*/state.json')).read_text())
     assert s['turnBudget']==5 and s['parallelLimit']==2 and s['maxReworks']==0
 `;
@@ -21,7 +22,7 @@ with tempfile.TemporaryDirectory() as tmp, patch.object(sys,'argv',[path,'--work
 test('the installed launcher reports the release version without opening a panel',()=>{
  const run=spawnSync('python3',[script,'--version'],{encoding:'utf8'});
  assert.equal(run.status,0,run.stderr);
- assert.equal(run.stdout.trim(),'codex-swarm 1.4.0');
+ assert.equal(run.stdout.trim(),'codex-swarm 1.5.0');
 });
 
 test('status reveals provisional and unsent messages for manual recovery',()=>{

@@ -2,16 +2,16 @@
 """Start, reopen or inspect a local Swarm run."""
 import argparse
 import hashlib
+import http.client
 import json
 import os
+import re
 import shutil
 import sqlite3
 from contextlib import closing
 import subprocess
 import sys
 import time
-import urllib.error
-import urllib.request
 from pathlib import Path
 from uuid import uuid4
 
@@ -21,16 +21,149 @@ def read(path):
 
 
 def request(session, route, body=None):
+    # Never forward a local management token through a proxy or a redirect.
+    match = re.fullmatch(r'http://127\.0\.0\.1:([0-9]{1,5})', session['url'])
+    if not match or not 0 < int(match[1]) <= 65535 or not session['token']:
+        raise ValueError('无效的面板地址或凭据')
     payload = json.dumps(body).encode() if body is not None else None
-    query = urllib.request.Request(session['url'] + route, data=payload, headers={
-        'Authorization': 'Bearer ' + session['token'], 'Content-Type': 'application/json'})
+    client = http.client.HTTPConnection('127.0.0.1', int(match[1]), timeout=100 if body else 3)
     try:
-        with urllib.request.urlopen(query, timeout=100 if body else 3) as response:
-            return json.load(response)
-    except urllib.error.HTTPError as exc:
-        if route == '/action':
-            raise SystemExit(json.load(exc).get('error', str(exc))) from exc
-        raise
+        client.request('POST' if payload is not None else 'GET', route, payload, {
+            'Authorization': 'Bearer ' + session['token'], 'Content-Type': 'application/json'})
+        response = client.getresponse()
+        if response.status != 200:
+            if route in ('/action','/attach'):
+                raise SystemExit(json.load(response).get('error', response.reason))
+            raise OSError('面板请求失败')
+        return json.load(response)
+    finally:
+        client.close()
+
+
+def existing_session(run):
+    """Only a missing record or a demonstrably dead owner allows a replacement."""
+    file = run / 'session.json'
+    try:
+        try:
+            session = read(file)
+        except FileNotFoundError:
+            return None, False
+        pid = session['pid']
+        if type(pid) is not int or not 0 < pid <= 2**31-1:
+            raise ValueError('无效的进程号')
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return None, False
+        except PermissionError:
+            pass  # An authenticated local request may still succeed.
+        state = request(session, '/state')
+        if read(file) != session:
+            raise ValueError('面板登记已变化')
+        if 'runDir' in state and Path(state['runDir']).resolve() != run.resolve():
+            raise ValueError('面板属于另一运行目录')
+        connection = state['connection']
+        if not isinstance(connection, str) or not connection or not isinstance(state.get('messages', []), list):
+            raise ValueError('无效的连接状态')
+        members = [t for t in [state.get('planner'), *state.get('tasks', [])] if t]
+        old_idle = ('messages' not in state and 'tasks' in state and
+                    all(t['status'] in ('done','stopped','failed') for t in members))
+        if (not old_idle and connection in ('ready', '正在连接')) or (session.get('shared') and connection == 'idle'):
+            return session, False
+        # Reopen a disconnected backend or upgrade an idle pre-mail service.
+        if (any(t['status'] in ('starting','running','stopping') for t in members) or
+                any(m['status'] == 'delivering' for m in state.get('messages', []))):
+            sys.exit('原面板仍有任务或消息执行中，未关闭或替换服务。')
+        request(session, '/action', {'op':'close'})
+        for _ in range(50):
+            if not file.exists():
+                if session.get('shared'):
+                    return None, False  # Other panels may still use the listener.
+                try:
+                    os.kill(pid, 0)
+                except ProcessLookupError:
+                    return None, old_idle and not state.get('paused', False)
+            time.sleep(.1)
+        sys.exit('旧服务仍在关闭，请稍后重开同一次运行')
+    except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError) as exc:
+        sys.exit('无法确认原面板状态，已保留会话，未启动新服务。请检查本机回环网络权限后重试同一运行'
+                 '（' + type(exc).__name__ + '）。')
+
+
+def wait_for_service_exit(run, name='service'):
+    # The previous process may have unregistered while its backend drains.
+    # The server takes the authoritative lifetime lock, including direct starts.
+    import fcntl
+    with (run / (name + '.lock')).open('a') as lock:
+        for _ in range(20):
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return
+            except BlockingIOError:
+                time.sleep(.05)
+    sys.exit('该运行仍有服务持锁，未启动新服务。请检查原面板，勿删除锁文件。')
+
+
+def shared_hub(home, node):
+    file = home / 'hub.json'
+    if file.exists():
+        hub = read(file)
+        pid = hub['pid']
+        if type(pid) is not int or not 0 < pid <= 2**31-1:
+            raise ValueError('无效的进程号')
+        try:
+            os.kill(pid, 0)
+            return hub
+        except ProcessLookupError:
+            pass
+        except PermissionError:
+            return hub  # The authenticated attach may still succeed.
+    wait_for_service_exit(home, 'hub')
+    # A listener can outlive its first caller. Do not carry project secrets,
+    # Git overrides or shell startup hooks into other workspaces. Workers use
+    # the CLI login in this Codex home and their own launcher's path and ID.
+    system = ('HOME','USER','LOGNAME','SHELL','LANG','LC_ALL','LC_CTYPE','TZ',
+              'TMPDIR','TMP','TEMP','XDG_CONFIG_HOME','XDG_DATA_HOME','XDG_CACHE_HOME')
+    env = {k: os.environ[k] for k in system if k in os.environ}
+    env.update(CODEX_SWARM_PYTHON=sys.executable, CODEX_HOME=str(home.parent.parent), PATH=os.defpath)
+    with (home / 'server.log').open('ab') as log:
+        proc = subprocess.Popen([node, str(Path(__file__).resolve().with_name('server.mjs')), '--shared', str(home)],
+                                cwd=home, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+                                start_new_session=True, env=env)
+    for _ in range(120):
+        if proc.poll() is not None:
+            break
+        if file.is_file():
+            candidate = read(file)
+            if candidate.get('pid') == proc.pid:
+                return candidate
+        time.sleep(.1)
+    sys.exit('共享面板启动失败，见 ' + str(home / 'server.log'))
+
+
+def attach(run, node, version):
+    import fcntl
+    base = Path(os.getenv('CODEX_HOME') or Path.home() / '.codex').expanduser().resolve()
+    home = base / 'codex-swarm' / ('panel-v' + version)
+    try:
+        home.mkdir(mode=0o700, parents=True, exist_ok=True)
+        info = home.stat()
+        if home != home.resolve() or info.st_uid != os.getuid() or info.st_mode & 0o077:
+            sys.exit('共享面板目录必须由当前用户独占，请检查 ' + str(home))
+        # Lock order is always run then hub, including concurrent first opens.
+        with (home / 'launch.lock').open('a') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            hub = shared_hub(home, node)
+            request(hub, '/attach', {'run': str(run), 'thread': os.getenv('CODEX_THREAD_ID'),
+                                     'path': os.environ.get('PATH', os.defpath)})
+            session = read(run / 'session.json')
+            if (session['pid'] != hub['pid'] or session['url'] != hub['url'] or not session.get('shared')
+                    or session['token'] == hub['token'] or read(home / 'hub.json') != hub):
+                raise ValueError('登记已变化')
+            return session
+    except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError) as exc:
+        sys.exit('无法确认共享看板，未替换原服务。请检查本机目录和回环网络权限后重试同一运行'
+                 '（' + type(exc).__name__ + '）。')
 
 
 def chat_link(workspace):
@@ -116,13 +249,20 @@ def main():
     parser.add_argument('--max-reworks', type=int, help='Automatic fixes per isolated writer, default 2, 0 disables')
     parser.add_argument('--turn-budget', type=int, help='Total worker and reply attempts, excluding initial planning')
     parser.add_argument('--stall-seconds', type=int, help='Inactivity threshold in seconds (default 180)')
+    parser.add_argument('--idle-seconds', type=int,
+                        help='Close an unattended, settled new run after N seconds (default 3600, 0 disables)')
+    parser.add_argument('--backend-idle-seconds', type=int,
+                        help='Release a settled execution backend after N seconds (default 30, minimum 1)')
     presentation = parser.add_mutually_exclusive_group()
     presentation.add_argument('--no-open', action='store_true')
     presentation.add_argument('--panel', action='store_true', help='Print one-time URL for the Codex side panel')
     args = parser.parse_args()
     workspace = args.workspace.resolve(strict=True)
     link = chat_link(workspace)
-    for flag, value in [('--max-parallel', args.max_parallel), ('--turn-budget', args.turn_budget)]:
+    if args.idle_seconds is not None and (not 0 <= args.idle_seconds <= (2**53-1)//1000 or
+                                         args.resume or args.resume_chat or args.status or args.chat_status):
+        parser.error('--idle-seconds requires a nonnegative number of seconds on a new run')
+    for flag, value in [('--backend-idle-seconds', args.backend_idle_seconds), ('--max-parallel', args.max_parallel), ('--turn-budget', args.turn_budget)]:
         if value is not None and (not 1 <= value <= 2**53-1 or args.resume or args.resume_chat or args.status or args.chat_status):
             parser.error(flag + ' requires a positive integer on a new run')
     if args.max_reworks is not None and (not 0 <= args.max_reworks <= 2**53-1 or args.resume or args.resume_chat or args.status or args.chat_status):
@@ -150,7 +290,8 @@ def main():
             if run:
                 state = read(run / 'state.json')
                 summary = dict(run=str(run), goal=state.get('goal') or state.get('initialGoal'),
-                               mode=state['mode'], swarmVersion=state.get('swarmVersion'),
+                               mode=state['mode'], swarmVersion=state.get('swarmVersion'), idleSeconds=state.get('idleSeconds'),
+                               backendIdleSeconds=state.get('backendIdleSeconds', 30),
                                turnsUsed=state.get('turnsUsed', 0), turnBudget=state.get('turnBudget'),
                                maxReworks=state.get('maxReworks'),
                                **review_status(state),
@@ -172,7 +313,7 @@ def main():
     if args.status:
         s = read(args.status / 'state.json')
         print(json.dumps({**review_status(s), **{k: s.get(k) for k in ('goal','paused','planner','tasks','swarmVersion','turnsUsed','parallelLimit','turnBudget','maxReworks','cooldownUntil','recoveryLimit')}, 'connection':s.get('connection','正在连接'), 'queenSettings':s.get('queenSettings'), 'stallSeconds':s.get('stallSeconds',180), 'messages':s.get('messages',[]),
-                          'pendingProgress':s.get('pendingProgress',[]), 'unsent':s.get('unsent',[])}, ensure_ascii=False))
+                          'idleSeconds':s.get('idleSeconds'), 'backendIdleSeconds':s.get('backendIdleSeconds',30), 'pendingProgress':s.get('pendingProgress',[]), 'unsent':s.get('unsent',[])}, ensure_ascii=False))
         return
     try:
         import fcntl
@@ -192,51 +333,22 @@ def main():
                      maxReworks=2 if args.max_reworks is None else args.max_reworks,
                      parallelLimit=args.max_parallel, turnBudget=args.turn_budget, chatProfile=chat_profile(),
                      defaultModel=(args.default_model or os.getenv('CODEX_SWARM_DEFAULT_MODEL', '')).strip(),
-                     stallSeconds=args.stall_seconds or 180, initialGoal=goal, goal='', tasks=[], planner=None, paused=False, version=1)
+                     stallSeconds=args.stall_seconds or 180,
+                     idleSeconds=3600 if args.idle_seconds is None else args.idle_seconds,
+                     backendIdleSeconds=args.backend_idle_seconds or 30,
+                     initialGoal=goal, goal='', tasks=[], planner=None, paused=False, version=1)
         file = run / 'state.json'
         file.touch(mode=0o600)
         file.write_text(json.dumps(state))
     with (run / 'launch.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        session_file = run / 'session.json'
-        session = None
-        upgrade_unpaused = False
-        if session_file.exists():
-            try:
-                session = read(session_file)
-                old_state = request(session, '/state')
-                connection = old_state['connection']
-                old_idle = 'messages' not in old_state and all(t['status'] in ('done','stopped','failed') for t in [old_state.get('planner'), *old_state['tasks']] if t)
-                upgrade_unpaused = old_idle and not old_state['paused']
-                if old_idle or connection not in ('ready', '正在连接'):
-                    request(session, '/action', {'op':'close'})
-                    for _ in range(50):
-                        if not session_file.exists():
-                            break
-                        time.sleep(.1)
-                    if session_file.exists():
-                        sys.exit('旧服务仍在关闭，请稍后重开同一次运行')
-                    session = None
-            except (OSError, ValueError):
-                session = None
+        session, upgrade_unpaused = existing_session(run)
         if not session:
             node = shutil.which('node')
-            if not node or not shutil.which('codex'):
+            if not node or (not args.resume and not shutil.which('codex')):
                 sys.exit('需要 Node.js 和已登录的 Codex CLI')
-            session_file.unlink(missing_ok=True)
-            with (run / 'server.log').open('ab') as log:
-                proc = subprocess.Popen([node, str(Path(__file__).with_name('server.mjs')), str(run)],
-                                        cwd=workspace, stdin=subprocess.DEVNULL, stdout=log,
-                                        stderr=log, start_new_session=True)
-            for _ in range(120):
-                if session_file.is_file():
-                    session = read(session_file)
-                    break
-                if proc.poll() is not None:
-                    break
-                time.sleep(.1)
-            if not session:
-                sys.exit('面板启动失败，见 ' + str(run / 'server.log'))
+            wait_for_service_exit(run)
+            session = attach(run, node, version)
     if upgrade_unpaused:
         request(session, '/action', {'op':'pause','value':False})
     if not args.resume:
@@ -244,7 +356,7 @@ def main():
     if args.begin_file or args.continue_file:
         for _ in range(300):
             status=request(session,'/state')['connection']
-            if status=='ready':
+            if status=='ready' or (status=='idle' and session.get('shared')):
                 break
             if status!='正在连接':
                 sys.exit(status)

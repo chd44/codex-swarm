@@ -567,7 +567,7 @@ function drawRecords(bees,rows){
 function hiveRender(){
   const data=entries(),i=frame(),bees=team(),rows=posts(data.slice(0,i+1));
   const live=cursor===null;
-  $('flag').textContent=live?'Swarm'+(state.swarmVersion?' v'+state.swarmVersion:''):'历史回放';
+  $('flag').textContent=live?'Swarm'+((state.panelVersion||state.swarmVersion)?' v'+(state.panelVersion||state.swarmVersion):''):'历史回放';
   $('heading').textContent=(state.title||state.goal||'蜂群工作台').split('\n')[0];
   // In a history frame the counts describe that moment, not the run so far.
   $('postCount').textContent=live?posts(data).length:rows.length;$('memberCount').textContent=bees.length;

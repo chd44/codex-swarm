@@ -1,6 +1,6 @@
 {
   "name": "codex-swarm",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "description": "A local pixel-art panel for coordinating Codex agents, reviewing Git worktrees, and replaying handoffs.",
   "license": "MIT",
   "engines": { "node": ">=18" },

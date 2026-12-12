@@ -1,8 +1,10 @@
-# codex-swarm · v1.4.0
+# codex-swarm · v1.5.0 (unreleased)
 
-[简体中文](README.zh-CN.md) · [Install](#quick-start) · [Download the skill ZIP](https://github.com/chd44/codex-swarm/releases/download/v1.4.0/codex-swarm-v1.4.0.zip) · [Release notes](https://github.com/chd44/codex-swarm/releases/tag/v1.4.0) · [Changelog](CHANGELOG.md)
+[简体中文](README.zh-CN.md) · [Install](#quick-start) · [Download the skill ZIP](https://github.com/chd44/codex-swarm/releases/download/v1.4.0/codex-swarm-v1.4.0.zip) · [Release notes](https://github.com/chd44/codex-swarm/releases/tag/v1.4.0) · [Changelog](CHANGELOG.md) · [Roadmap](#roadmap)
 
 **Run a team of Codex agents from one chat.** Give the queen a goal. She splits the work, and a local pixel-art hive shows who is building, testing or waiting for a reply. Select a bee to follow its handoffs.
+
+**v1.5.0 preview** · Each chat keeps its own view. Panels using the same release and Codex home share a local listener. Opening a completed run leaves Codex asleep. See [shared panels](#shared-panels).
 
 In v1.4.0, reviewers can test an isolated copy of a builder’s changes. They return failing cases to the builder, then test the new revision. **You decide whether to apply the patch.**
 
@@ -33,7 +35,7 @@ cd codex-swarm
 python3 install.py codex
 ```
 
-**Verify the installed copy.** Run the command for your installation method. It should print `codex-swarm 1.4.0` without starting workers.
+**Verify the installed copy.** The release links and commands above install v1.4.0. This checkout contains the shared panels and backend sleep in v1.5.0. Run the command for your installation method to see the version without starting workers.
 
 ```sh
 # Skill installer, using its default destination
@@ -169,7 +171,28 @@ The source installer preserves existing installations. To upgrade a linked check
 - For a verifier to read the writer’s files, use [snapshot review](docs/REVIEW.md). Uncommitted work in the main checkout and ignored files are excluded. Discard a worktree only when you can delete its remaining files.
 - `python3 scripts/swarm.py --status RUN_DIRECTORY` reads saved state. `--resume RUN_DIRECTORY` reopens the run. Closing the service retains state and worktrees. A stall warning appears after 180 seconds without activity by default. `--stall-seconds` changes the threshold for a new run.
 
+<a id="shared-panels"></a>
+### Shared panels and backend sleep (v1.5.0)
+
+Each chat and workspace pair points to its current hive. Two chats in the same project can use different hives. Starting an independent hive updates that chat’s binding. Use `--resume RUN_DIRECTORY` to open an older run or when the host provides no chat ID. Each run has its own lock, messages, permissions, budget and links.
+
+Panels opened by the launcher share one listener per release and `CODEX_HOME` (default `~/.codex`). For example, ten completed histories need one panel service. Start work in two of them and each gets its own Codex execution backend. Closing one panel stops only that run. The listener exits after the last panel closes.
+
+| Activity | Resource use |
+| --- | --- |
+| Check `--chat-status` or `--status RUN_DIRECTORY` | Reads saved data without starting a service or extending a panel’s lifetime. |
+| Open completed work with `--resume-chat --panel` | Reads history on demand and skips unchanged transfers. Replay, budget changes and inspecting a Diff work without connecting to a model. |
+| Ask a follow-up or dispatch more work | Wakes that hive alone. The saved goal, assignments, results and relevant mail restore context. Existing permissions, budgets and manual pause still apply. |
+| Keep reading after work finishes | The backend is released after **30 seconds** of inactivity by default. Results stay visible. Use `--backend-idle-seconds 60` on a new run for a minute. |
+| Leave a settled panel unattended | The panel closes after **60 minutes** by default. Use `--idle-seconds 900` for 15 minutes on a new run. `--idle-seconds 0` disables panel expiry and still allows backend sleep. |
+
+Visible manager and watch pages renew their own panel. Hidden tabs do not. Running or queued work, pending delivery and outstanding checks prevent idle exit. Changes awaiting manual application keep the panel available while the backend can sleep. Reopening a run with pending work respects pause, dependency and budget settings. Follow-ups consume normal turns. Reading completed history never replays the original goal.
+
+**Upgrading and recovery.** A running legacy process keeps its original code. After it exits, reopen its directory with the new launcher. Links expire for the closed panel alone. If verification fails, retry that same run with loopback access. Missing legacy registrations may require checking local processes. Keep session and lock files intact. Identify owners and back up records before cleaning up duplicates, since an older instance can write stale data on shutdown.
+
 ## Local data and permissions
+
+The launcher keeps its private listener registration under `$CODEX_HOME/codex-swarm/panel-v<version>/`. Keep those credentials and each run’s `session.json` private. Use a Codex CLI login saved under that home. The shared listener starts with a limited system environment. Project-specific shell variables, including API keys supplied only in the terminal, are not forwarded. Each hive uses its own launch path and chat ID. Hives with write access to the same folder can still edit the same files.
 
 The service binds to `127.0.0.1` on an ephemeral port. It validates the Host header and any supplied Origin. The manager uses a one-time opening ticket. The separate watch link grants read access to the run, including prompts and results. Treat both as private. The agent project sandbox defaults to read-only. `--write` enables project edits. The launcher stores its own run data under `work/codex-swarm/` in the selected workspace in either mode.
 
@@ -190,4 +213,12 @@ Unit tests use disposable Git repositories and simulated Codex events. The CI ma
 
 ## Roadmap
 
-Potential next steps include context branching with `thread/fork`, an opt-in broadcast board and `@all`, optional recovery for stalled work, and grouped timelines with screenshots. Issues and pull requests with a concrete use case or a reproducible test are welcome.
+The v1.5.0 checkout implements shared panels, on-demand history and idle release. These next steps are proposed in priority order. Version targets are tentative.
+
+| Target | Work | Acceptance criteria |
+| --- | --- | --- |
+| **v1.5.x · Background diagnostics** | Explain whether this hive is connected, why it is still running and which items prevent sleep. | Inspection leaves sleeping backends alone and reveals no other chat’s content or links. Verify process counts and recovery across multiple panels, disconnects, upgrades and repeated opens. |
+| **v1.6 · Mail and recovery** | Reduce queue time for ordinary messages. Offer opt-in recovery for stalled work. | Compare queue, delivery and reply times using the same 15 roles. Check for duplicate dispatch and verify individual receipts. Show the expected turns before recovery and never automatically resend mail with uncertain delivery. |
+| **Later experiments · Collaboration and replay** | Evaluate `thread/fork`, an opt-in board and `@all` within a hive, grouped timelines and screenshots. | Fall back to saved context if branching fails. Preview recipients and budget impact before a broadcast. Support export preview and redaction. |
+
+Issues and pull requests with a concrete use case or a reproducible test are welcome.

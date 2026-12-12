@@ -17,6 +17,21 @@ function hive(globals = {}) {
 }
 const member = (id, status, extra = {}) => ({ id, status, title: id, dependencies: [], ...extra });
 
+test('a background tab does not keep an otherwise idle service alive and polls when visible again',()=>{
+  let next;
+  const requests=[];
+  const document={hidden:true,getElementById:()=>({}),addEventListener:(type,fn)=>{
+    if(type==='visibilitychange')next=fn;
+  }};
+  const context={document,window:{addEventListener(){}},sessionStorage:{getItem:()=>''},location:{hash:''},
+    setTimeout:fn=>{next=fn;},fetch:route=>{requests.push(route);return new Promise(()=>{});}};
+  vm.runInContext(script('panel.js'),hive(context));
+  assert.deepEqual(requests,[]);
+  document.hidden=false;
+  next();
+  assert.deepEqual(requests,['/state']);
+});
+
 test('waiting reasons tell a task, a reply, a pause and a broken upstream apart', () => {
   const { waitInfo } = hive();
   const members = [member('a', 'running'), member('b', 'done'), member('f', 'failed'),

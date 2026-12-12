@@ -1,5 +1,25 @@
 # Changelog / 更新记录
 
+## v1.5.0 · Unreleased / 未发布
+
+[Shared panels](README.md#shared-panels) · [共享看板](README.zh-CN.md#shared-panels) · [Roadmap](README.md#roadmap) · [后续规划](README.zh-CN.md#后续方向)
+
+- Share one local listener per Codex home and release. Each chat and workspace binding selects its own run. Tickets, watch access, execution and shutdown stay scoped to that run.
+- Load completed histories on demand. Keep unchanged polls small. Pause, budget and local Diff checks can run without a model connection.
+- Retire settled execution backends after 30 seconds by default, including when a viewer is reading. A follow-up wakes the selected hive and restores context from saved results and mail. Set `--backend-idle-seconds N` on new runs.
+- The listener exits when its last panel closes. Existing legacy panels keep their original code and links until they exit.
+
+- 相同 Codex 配置目录和版本的多个看板共用一个服务。聊天和工作区各自绑定运行记录。管理票据、观看权限、执行和关闭操作按运行隔离。
+- 按需打开已完成的记录。刷新时只传变化后的内容。暂停、调整预算和核对 Diff 无需连接模型。
+- 工作结束后默认空闲 30 秒释放执行后端，正在查看看板也可释放。追问只唤醒选中的蜂群，使用保存的结果和通信恢复上下文。新运行可传 `--backend-idle-seconds N`。
+- 最后一个看板关闭后，共享服务退出。升级保留运行中的旧面板，关闭后重新打开即可使用新版。
+
+### Included fixes from the v1.4.1 local build / 包含 v1.4.1 本地版修复
+
+- Reuse the registered panel and preserve it when a probe times out, loses permission or returns invalid data. Check for unregistered legacy services before reopening.
+- Keep one owner per run with a lifetime lock. Verify ownership before saving or removing a registration. Start the Codex backend only after the panel can listen.
+- Close unattended, settled panels after 60 minutes. Visible viewers, active or queued work, pending messages and reviews keep that panel alive. Set `--idle-seconds 0` on a new run to disable idle exit.
+
 ## v1.4.0 · 2026-12-12
 
 [Review workflow / 验收流程](docs/REVIEW.md) · [Eight-worker run / 八蜂实测](docs/REVIEW.md#eight-bees) · [Bilingual replay / 双语回放](https://github.com/chd44/codex-swarm/releases/download/v1.4.0/codex-swarm-review.html) · [Changes since v1.3.5](https://github.com/chd44/codex-swarm/compare/v1.3.5...v1.4.0)
