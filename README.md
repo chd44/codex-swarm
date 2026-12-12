@@ -4,13 +4,15 @@
 
 Give the queen a goal in Codex or Antigravity. She picks a team. In the local panel you can see who is investigating, building or reviewing, then select one bee to follow its messages.
 
-[Try the offline demo](https://github.com/chd44/codex-swarm/releases/download/v1.3.1/codex-swarm-demo.html) · [Watch the 17.5-second video](https://github.com/chd44/codex-swarm/releases/download/v1.3.1/codex-swarm-15.mp4) · [Browse 7 GIFs](docs/DEMOS.md)
+[Replay this run offline](https://github.com/chd44/codex-swarm/releases/download/v1.3.1/codex-swarm-real.html) · [Watch the video](https://github.com/chd44/codex-swarm/releases/download/v1.3.1/swarm-live.mp4) · [Full GIF](https://github.com/chd44/codex-swarm/releases/download/v1.3.1/real-15-full.gif) · [Run evidence](docs/REAL-RUN.md)
 
-![Fifteen bees investigate, build and review. Watch the cart task move from 03 to 08 to 13 in the center column.](docs/media/swarm-replay.gif)
+**We asked 15 Codex workers to review codex-swarm itself.** Five groups compared the docs, implementation and tests. They exchanged 18 messages and handled all 18. We specified the team size for this review. All 15 initial turns overlapped for 4.94 seconds.
 
-*Sample handoffs exported from the v1.3.1 panel. Download the offline HTML file, open it in a browser, select 08 and press play. No sign-in required.*
+![Fifteen Codex workers exchange findings about five features in a recorded review of codex-swarm](docs/media/swarm-live.gif)
 
-**How many workers actually ran?** In a separate local test, we gave the queen 15 independent read-only sorting and summation tasks without specifying a team size. She picked 15 workers. All 15 turns overlapped for 7.71 seconds and all answers checked out. [See the recorded run and timing method](docs/DEMOS.md#measured).
+*Recorded events with waits shortened. Watch 04 → 09 → 14 in the fourth column. They found a missing test for GIF export. How many steps survive a 200-step replay? [Follow the review](docs/REAL-RUN.md).*
+
+[More recordings and examples](docs/DEMOS.md) · [Separate test with no team size specified](docs/DEMOS.md#measured)
 
 ## Quick start
 
@@ -57,7 +59,7 @@ The board groups related messages and replies by default. Switch to chronologica
 
 ## Follow a handoff
 
-**Select a worker.** In **蜂巢与回放** (Replay), select 08 and press play. Follow the cart task from 03 to 08 to 13. Select 08 again to restore the full view. This recording uses the offline sample.
+**Select a worker.** In **蜂巢与回放** (Replay), select 08 and press play. Follow the cart task from 03 to 08 to 13. Select 08 again to restore the full view. This recording uses the [illustrative cart example](https://github.com/chd44/codex-swarm/releases/download/v1.3.1/codex-swarm-demo.html).
 
 ![Selecting 08, replaying its incoming and outgoing messages, and returning to the whole team](docs/media/click-to-follow.gif)
 

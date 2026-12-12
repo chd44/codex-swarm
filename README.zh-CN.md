@@ -4,13 +4,15 @@
 
 让蜂后按任务决定派几只工蜂。在本机面板里，你可以看谁在调查、谁在改代码、谁在复核，还能点一只工蜂追踪它发出和收到的消息。支持从 Codex 或 Antigravity 聊天启动。
 
-[离线试玩，无需登录](https://github.com/chd44/codex-swarm/releases/download/v1.3.1/codex-swarm-demo.html) · [17.5 秒双语视频](https://github.com/chd44/codex-swarm/releases/download/v1.3.1/codex-swarm-15.mp4) · [看 7 段演示 GIF](docs/DEMOS.md)
+[离线回放真实记录](https://github.com/chd44/codex-swarm/releases/download/v1.3.1/codex-swarm-real.html) · [全景视频](https://github.com/chd44/codex-swarm/releases/download/v1.3.1/swarm-live.mp4) · [完整 GIF](https://github.com/chd44/codex-swarm/releases/download/v1.3.1/real-15-full.gif) · [核验记录](docs/REAL-RUN.md)
 
-![15 只工蜂分为调查、实现和复核三排，购物车任务从 03 号交给 08 号，再交给 13 号](docs/media/swarm-replay.gif)
+**这次让 15 只工蜂验收 codex-swarm 自己。** 5 组工蜂对照文档、实现和测试，交换了 18 条消息，每条都得到处理。这次指定了人数。首轮任务有 4.94 秒全部同时在运行。
 
-*交接示例 · v1.3.1 面板用示例数据导出的 GIF。下载离线 HTML 后用浏览器打开，点 08 号，再按播放键。*
+![15 只工蜂核对五项功能，消息和处理结果按真实记录出现](docs/media/swarm-live.gif)
 
-**实际能同时跑几只？** 给蜂后 15 项独立的只读排序与求和任务，没有指定工蜂数量。一次本机实测中，蜂后自动派出 15 只，15 个执行轮次重叠了 7.71 秒，15 份答案全部正确。[查看实测回放和计时方法](docs/DEMOS.md#measured)
+*真实运行的加速回放，压缩了等待。看第四列的 04 → 09 → 14 号。它们发现 GIF 导出有一项边界没被测试覆盖。200 个回放步骤会保留几个？[看工蜂如何查到答案](docs/REAL-RUN.md)*
+
+[其他演示和示例](docs/DEMOS.md) · [另一次未指定人数的只读实测](docs/DEMOS.md#measured)
 
 ## 30 秒开始
 
@@ -57,7 +59,7 @@ python3 scripts/swarm.py --workspace . --write --goal '给实现成员分配独�
 
 ## 在面板里跟一次交接
 
-**点一只工蜂。** 在「蜂巢与回放」里选择 08 号，按播放，跟着购物车任务从 03 号到 08 号再到 13 号。再点一次 08 号恢复全景。下面是离线示例的操作录屏。
+**点一只工蜂。** 在「蜂巢与回放」里选择 08 号，按播放，跟着购物车任务从 03 号到 08 号再到 13 号。再点一次 08 号恢复全景。下面是[购物车示例](https://github.com/chd44/codex-swarm/releases/download/v1.3.1/codex-swarm-demo.html)的操作录屏，使用示例数据。
 
 ![点选 08 号、播放它的收发记录，再切回全部成员](docs/media/click-to-follow.gif)
 

@@ -1,5 +1,13 @@
 # codex-swarm v1.3.1 · Replay gallery / 回放图集
 
+**[15 workers review codex-swarm / 15 只工蜂真实验收](REAL-RUN.md)**
+
+The new review includes all 18 recorded messages. The seven earlier GIFs below include labeled sample scenes and separate runs.
+
+新验收回放保留了 18 条真实消息。下方是此前的 7 段 GIF，分别标明示例数据和独立实跑。
+
+## Earlier gallery / 此前的演示
+
 [English README](../README.md) · [中文说明](../README.zh-CN.md) · [Offline demo / 离线试玩](https://github.com/chd44/codex-swarm/releases/download/v1.3.1/codex-swarm-demo.html) · [Video / 双语视频](https://github.com/chd44/codex-swarm/releases/download/v1.3.1/codex-swarm-15.mp4)
 
 Download the HTML and open it in a browser. Choose a scene, click a bee, press play, then select **下载 GIF** to save the replay. The file works offline and uses no Codex credits. The recorded scenes preserve event order with shifted timestamps and shorter labels. GIFs play by event, so their duration differs from elapsed time.

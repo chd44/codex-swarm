@@ -12,7 +12,10 @@
 | `docs/media/panel-overview.png`, `docs/media/worktree-diff.png` | Screenshots of the v1.3.1 panel with synthetic session-refresh data and an illustrative patch. |
 | `docs/media/swarm-replay.mp4` | Compact bilingual cut made with the v1.3.1 hive renderer, sample handoffs and a separate chart of recorded local turn intervals. |
 | Release files `codex-swarm-demo.html`, `codex-swarm-15.mp4` | Standalone view-only player with embedded art, the panel renderer and three scenes, plus the full-resolution bilingual video. |
+| `docs/media/swarm-live.gif`, `docs/media/real-15.gif` | A real read-only review of codex-swarm at 62b4058. The overview shows all 18 sends and their processing results, with compressed timing. The second GIF follows the sampling review with bilingual captions. |
+| `docs/media/real-messages.gif` | The v1.3.1 panel’s named-message view from that review, exported at 2×. |
+| Release downloads `codex-swarm-real.html`, `swarm-live.mp4`, `real-15.mp4`, `real-15-full.gif`, `codex-swarm-real-gifs.zip` | Offline player, two captioned video cuts, full 2× panel export, and five GIFs including worker 09 in focus. See the [run evidence](REAL-RUN.md). The offline player removes private identifiers and simplifies task labels. |
 
-The two recorded replays use shifted timestamps and shortened display text. They omit account, session and workspace details. Playback advances by event. The chart in the video uses elapsed times from the recorded run. See the [demo gallery](DEMOS.md) for the method and sample labels.
+The earlier sorting and community garden replays use shifted timestamps and shortened display text. They omit account, session and workspace details. Playback advances by event. The chart in the video uses elapsed times from the recorded run. See the [demo gallery](DEMOS.md) for the method and sample labels.
 
 These assets are distributed with the project under its [MIT license](../LICENSE), to the extent of the contributors’ rights. The source art was generated for this interface. The redistribution includes no icons or screenshots taken from the Antigravity application. For the provider’s treatment of generated output, see [OpenAI’s terms](https://openai.com/policies/terms-of-use/#content).
