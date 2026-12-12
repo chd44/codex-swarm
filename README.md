@@ -40,7 +40,13 @@ python3 scripts/swarm.py --version
 
 **Check the version without launching workers.** Open a new chat in your project and ask Codex to run only `python3 <skill-directory>/scripts/swarm.py --version` from the installed skill. Expect `codex-swarm 1.3.5`. If the skill is missing, restart Codex and check for duplicate copies. Check `node --version`, `python3 --version`, `codex login status` and `codex app-server --help` in the same environment. On Windows, install and run everything inside WSL.
 
-**Try it.** Enter `$codex-swarm inspect this project’s test coverage and have a second worker review the findings`. Hosts with a slash entry also accept `/codex-swarm`. Real work uses your Codex account. Open the watch link to see assignments and replies.
+**Try it in Codex.** Type `$` in the chat box, select **Codex Swarm**, then add your goal. For example, send the following message.
+
+```text
+$codex-swarm Check this project's test coverage and ask a second worker to review the findings.
+```
+
+Real work uses your Codex account. Open the watch link to see assignments and replies.
 
 The following terminal examples run from a source checkout. For a standalone installation, use the installed skill’s `scripts/swarm.py` path instead.
 
@@ -69,7 +75,7 @@ These screenshots use sample session-refresh data. Inspect the worker’s patch 
 
 The panel is currently in Chinese. **总览** shows progress, **留言板** shows messages, **成员** manages the team, and **蜂巢与回放** opens the replay. Starting a new run or reopening one with the CLI opens the manager in a browser. Sending a follow-up or assigning a goal to an existing hive runs silently by default. In a headless shell, use `--panel` to obtain the local links. Keep the one-time manager URL private.
 
-Start the hive from chat with `/codex-swarm` and a goal. In the management panel, open a running member to send a message to its current turn. A worker can send a progress update on its own line as `发送 @worker-id message` and continue its task. Running recipients receive it in their current turn; queued recipients wait for dispatch. A mention in a final answer goes through the mailbox. If your message fails to send, the member panel keeps the draft so you can edit and retry. The overview shows outstanding messages and worktree changes awaiting review.
+In Codex, start a team with `$codex-swarm` followed by your goal. In the management panel, open a running member to send a message to its current turn. A worker can send a progress update on its own line as `发送 @worker-id message` and continue its task. Running recipients receive it in their current turn; queued recipients wait for dispatch. A mention in a final answer goes through the mailbox. If your message fails to send, the member panel keeps the draft so you can edit and retry. The overview shows outstanding messages and worktree changes awaiting review.
 
 The board groups related messages and replies by default. Switch to chronological order, or select an arrow in the handoff or mention graph to see its source posts.
 

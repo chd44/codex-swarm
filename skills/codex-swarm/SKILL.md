@@ -1,6 +1,6 @@
 ---
 name: codex-swarm
-description: Start a local pixel-art Codex team, manage worktrees, coordinate named agents, and replay their handoffs. Invoke with $codex-swarm or /codex-swarm.
+description: Start a local pixel-art Codex team, manage worktrees, coordinate named agents, and replay their handoffs. In Codex, invoke with $codex-swarm.
 ---
 
 Resolve `scripts/swarm.py` relative to this skill directory and use the user's intended workspace. With an explicit goal, tell the planner the inputs, scope, permission, and acceptance criteria available in the current chat. With only the skill name, open an empty hive or reopen the one already associated with this chat. Use the same directory for subsequent status and resume operations.
@@ -29,6 +29,6 @@ Use the management panel to add or remove members, dispatch a batch, change a co
 
 The launcher reads only the model and reasoning effort indexed for the invoking CODEX_THREAD_ID in the local Codex store. The queen inherits available settings; a missing or unavailable chat model is labeled “使用 Swarm 默认模型” in the panel. The fallback model can be configured with --default-model. The queen assigns a catalog-supported model and effort for each worker. Forward any explicit task-specific choices in the goal.
 
-Start the hive from chat with `/codex-swarm` and a goal. In the management panel, open a running member to send a message to its current turn. A worker can send a progress update on its own line as `发送 @worker-id message` and continue its task. Running recipients receive it in their current turn; queued recipients wait for dispatch. Standard final-answer mentions use the existing mailbox. The overview shows outstanding messages and worktree changes awaiting review.
+In Codex, start the hive with `$codex-swarm` followed by the user's goal. In the management panel, open a running member to send a message to its current turn. A worker can send a progress update on its own line as `发送 @worker-id message` and continue its task. Running recipients receive it in their current turn; queued recipients wait for dispatch. Standard final-answer mentions use the existing mailbox. The overview shows outstanding messages and worktree changes awaiting review.
 
 A resumed swarm retains its original workspace and permissions. Start a new run to authorize writing. Inspect `--chat-status` for a moved binding, automatic pause and member states. If a member’s isolated worktree was discarded, explicitly retry the member to rebuild from the current Git commit before assigning more work to it.
