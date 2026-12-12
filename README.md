@@ -38,7 +38,7 @@ python3 scripts/swarm.py --workspace . --write --goal 'Give a builder an isolate
 
 *Worktree review from the community garden run below.*
 
-The panel is currently in Chinese. **总览** shows progress, **留言板** shows messages, **成员** manages the team, and **关系图** opens the replay. The CLI prints the run directory and opens the manager in a browser. In a headless shell, use `--panel` to obtain the local links. Keep the one-time manager URL private.
+The panel is currently in Chinese. **总览** shows progress, **留言板** shows messages, **成员** manages the team, and **关系图** opens the replay. Starting a new run or reopening one with the CLI opens the manager in a browser. Sending a follow-up or assigning a goal to an existing hive runs silently by default. In a headless shell, use `--panel` to obtain the local links. Keep the one-time manager URL private.
 
 Start the hive from chat with `/codex-swarm` and a goal. In the management panel, open a running member to send a message to its current turn. A worker can send a progress update on its own line as `发送 @worker-id message` and continue its task. Running recipients receive it in their current turn; queued recipients wait for dispatch. A mention in a final answer goes through the mailbox. If your message fails to send, the member panel keeps the draft so you can edit and retry. The overview shows outstanding messages and worktree changes awaiting review.
 
@@ -58,7 +58,7 @@ A follow-up about the same deliverable goes to the existing coordinator or named
 
 ```sh
 python3 scripts/swarm.py --workspace . --chat-status
-python3 scripts/swarm.py --workspace . --resume-chat --continue-file followup.txt --to review --panel
+python3 scripts/swarm.py --workspace . --resume-chat --continue-file followup.txt --to review
 ```
 
 ## Ways to run

@@ -94,3 +94,59 @@ del os.environ['CODEX_THREAD_ID'];launch('--chat-status')
   assert.deepEqual(runs,[null,'first','third','second',null,null]);
   assert.match(r.stdout,/运行目录 .*first/);
 });
+
+test('background dispatch stays silent and an explicit panel can still be opened', ctx => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'swarm-dispatch-'));
+  ctx.after(() => rmSync(dir, {recursive: true, force: true}));
+  const script = `
+import json, os, runpy, sys
+from pathlib import Path
+from unittest.mock import patch
+
+module = runpy.run_path(sys.argv[1])
+main = module['main']
+workspace = Path(sys.argv[2])
+os.environ['CODEX_THREAD_ID'] = 'dispatch'
+run = workspace / 'work' / 'codex-swarm' / 'bound'
+run.mkdir(parents=True)
+(run / 'state.json').write_text(json.dumps({'cwd': str(workspace)}))
+(run / 'session.json').write_text('{"pid":1}')
+module['bind_run'](module['chat_link'](workspace), run)
+message = workspace / 'message.txt'
+message.write_text('check the update')
+actions = []
+tickets = []
+def rpc(session, route, body=None):
+    if route == '/state':
+        return {'connection': 'ready', 'messages': []}
+    if route == '/action':
+        actions.append(body)
+        return {'id': len(actions), 'status': 'queued', 'paused': False}
+    assert route == '/ticket', route
+    tickets.append(route)
+    return {'url': 'http://example.invalid/manager', 'watch': 'http://example.invalid/watch'}
+
+def launch(*args):
+    with patch.object(sys, 'argv', ['swarm', '--workspace', str(workspace), *map(str, args)]):
+        main()
+
+with patch.dict(main.__globals__, request=rpc), patch('subprocess.run') as mac, patch('webbrowser.open') as other:
+    launch('--resume', run, '--begin-file', message)
+    for i in range(10):
+        launch('--resume-chat', '--continue-file', message, '--to', 'worker-' + str(i))
+    assert [action['op'] for action in actions] == ['begin'] + ['followup'] * 10
+    assert [action['id'] for action in actions[1:]] == ['worker-' + str(i) for i in range(10)]
+    assert mac.call_count + other.call_count == 0, 'background dispatch opened a browser'
+    assert not tickets, 'background dispatch requested a management URL'
+
+    launch('--resume-chat', '--continue-file', message, '--panel')
+    assert len(tickets) == 1 and mac.call_count + other.call_count == 0
+    launch('--resume-chat')
+    assert len(tickets) == 2 and mac.call_count + other.call_count == 1
+`;
+  const result = spawnSync('python3', ['-c', script, launcher, dir], {encoding: 'utf8'});
+  assert.equal(result.status, 0, result.stderr);
+  const responses = result.stdout.split('\n').filter(line => line.startsWith('{')).map(line => JSON.parse(line));
+  assert.deepEqual(responses.filter(r => r.message).map(r => r.message), Array.from({length: 11}, (_, i) => i + 2));
+  assert.deepEqual(responses.filter(r => r.url), [{url: 'http://example.invalid/manager', watch: 'http://example.invalid/watch'}]);
+});

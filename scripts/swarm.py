@@ -95,9 +95,9 @@ def main():
     group.add_argument('--status', type=Path)
     group.add_argument('--chat-status', action='store_true', help='Inspect the current chat binding in this workspace')
     group.add_argument('--resume-chat', action='store_true', help='Reopen the swarm bound to this chat and workspace')
-    parser.add_argument('--continue-file', type=Path, help='Send a follow-up to an existing swarm')
+    parser.add_argument('--continue-file', type=Path, help='Send a follow-up silently (use --panel for links)')
     parser.add_argument('--to', help='Existing member for the follow-up (default: coordinator)')
-    parser.add_argument('--begin-file', type=Path, help='Assign a goal to a resumed empty hive')
+    parser.add_argument('--begin-file', type=Path, help='Assign a goal to a resumed empty hive silently (use --panel for links)')
     parser.add_argument('--write', action='store_true', help='Allow workers to edit the selected workspace')
     parser.add_argument('--default-model', help='Preferred available model for a new run (env: CODEX_SWARM_DEFAULT_MODEL)')
     parser.add_argument('--stall-seconds', type=int, help='Inactivity threshold in seconds (default 180)')
@@ -241,7 +241,7 @@ def main():
     if args.panel:
         links=request(session, '/ticket')
         print(json.dumps(links))
-    elif not args.no_open:
+    elif not (args.no_open or args.continue_file or args.begin_file):
         link = request(session, '/ticket')['url']
         if sys.platform == 'darwin':
             subprocess.run(['open', link], check=True)

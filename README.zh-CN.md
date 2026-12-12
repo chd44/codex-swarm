@@ -38,7 +38,7 @@ python3 scripts/swarm.py --workspace . --write --goal '给实现成员分配独�
 
 *截图来自下方的社区花园实跑。*
 
-“总览”看进度，“留言板”看收发，“成员”管理分工，“关系图”可以回放和导出。命令行会打印运行目录并打开管理界面。没有图形浏览器的 shell 可加 `--panel` 获取本机链接。一次性管理链接仅供本人打开。
+“总览”看进度，“留言板”看收发，“成员”管理分工，“关系图”可以回放和导出。从命令行新建或重开蜂群时会打开管理界面。给已有蜂群派单或发送追问时默认静默执行。没有图形浏览器的 shell 可加 `--panel` 获取本机链接。一次性管理链接仅供本人打开。
 
 从聊天使用 `/codex-swarm 任务` 发起蜂群。打开管理面板里的运行中成员，可直接给当前轮次发消息。工蜂可以在执行进度中单独写一行 `发送 @成员ID 消息内容`，然后继续工作。收件方正在执行时会收到本轮追加消息；排队成员等到可调度时接收。最终答复里单独点名的消息会进入收件箱。发送失败时，成员详情会保留你的草稿，可以修改后重发。总览显示未结束的通信和待审阅的工作树改动。
 
@@ -58,7 +58,7 @@ GIF 由面板内置功能导出，MP4 实录了同一场运行在面板里的 1�
 
 ```sh
 python3 scripts/swarm.py --workspace . --chat-status
-python3 scripts/swarm.py --workspace . --resume-chat --continue-file followup.txt --to review --panel
+python3 scripts/swarm.py --workspace . --resume-chat --continue-file followup.txt --to review
 ```
 
 ## 三种入口
