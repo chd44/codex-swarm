@@ -1,24 +1,20 @@
 # Changelog / 更新记录
 
-## v1.5.0 · Unreleased / 未发布
+## v1.5.0 · 2026-12-13
 
-[Shared panels](README.md#shared-panels) · [共享看板](README.zh-CN.md#shared-panels) · [Roadmap](README.md#roadmap) · [后续规划](README.zh-CN.md#后续方向)
+[Shared panels](README.md#shared-panels) · [共享看板](README.zh-CN.md#shared-panels) · [Changes since v1.4.0](https://github.com/chd44/codex-swarm/compare/v1.4.0...v1.5.0) · [Roadmap](README.md#roadmap) · [后续规划](README.zh-CN.md#后续方向)
 
-- Share one local listener per Codex home and release. Each chat and workspace binding selects its own run. Tickets, watch access, execution and shutdown stay scoped to that run.
-- Load completed histories on demand. Keep unchanged polls small. Pause, budget and local Diff checks can run without a model connection.
-- Retire settled execution backends after 30 seconds by default, including when a viewer is reading. A follow-up wakes the selected hive and restores context from saved results and mail. Set `--backend-idle-seconds N` on new runs.
-- The listener exits when its last panel closes. Existing legacy panels keep their original code and links until they exit.
+- Share one panel service per Codex home and version. Each chat and workspace keeps its own binding. Tickets, watch links, task state, budgets and shutdown apply only to the selected run.
+- Open completed histories on demand. Replays, pause, budget changes and local Diff checks work without a Codex backend. Follow-ups restore the selected hive’s context from saved work and messages.
+- Release a settled backend after 30 seconds, even while someone is reading. Close a settled panel after 60 minutes unattended. Configure new runs with `--backend-idle-seconds N` and `--idle-seconds N`. Setting the latter to zero disables panel expiry. Active and queued work, pending mail and checks remain protected.
+- Protect each run with a lifetime lock. Preserve registrations on permission errors or timeouts. Detect an unregistered legacy process even through directory aliases such as `/var` and `/private/var` on macOS.
+- Use the Codex CLI login saved in the selected home. The shared service limits inherited environment variables so later projects do not receive the first project’s temporary credentials.
 
-- 相同 Codex 配置目录和版本的多个看板共用一个服务。聊天和工作区各自绑定运行记录。管理票据、观看权限、执行和关闭操作按运行隔离。
-- 按需打开已完成的记录。刷新时只传变化后的内容。暂停、调整预算和核对 Diff 无需连接模型。
-- 工作结束后默认空闲 30 秒释放执行后端，正在查看看板也可释放。追问只唤醒选中的蜂群，使用保存的结果和通信恢复上下文。新运行可传 `--backend-idle-seconds N`。
-- 最后一个看板关闭后，共享服务退出。升级保留运行中的旧面板，关闭后重新打开即可使用新版。
-
-### Included fixes from the v1.4.1 local build / 包含 v1.4.1 本地版修复
-
-- Reuse the registered panel and preserve it when a probe times out, loses permission or returns invalid data. Check for unregistered legacy services before reopening.
-- Keep one owner per run with a lifetime lock. Verify ownership before saving or removing a registration. Start the Codex backend only after the panel can listen.
-- Close unattended, settled panels after 60 minutes. Visible viewers, active or queued work, pending messages and reviews keep that panel alive. Set `--idle-seconds 0` on a new run to disable idle exit.
+- 同一 Codex 配置目录和版本的看板共用一个本机服务。聊天与工作区各自绑定运行记录。管理票据、观看链接、任务状态、预算和关闭操作只作用于选中的运行。
+- 按需打开已完成的记录。查看回放、暂停调度、调整预算和核对 Diff 无需启动 Codex 执行后端。追问时从保存的目标、结果和通信恢复对应蜂群的上下文。
+- 工作结束后，执行后端默认空闲 30 秒释放，正在看结果也能释放。看板默认无人查看 60 分钟后关闭。新运行可分别传 `--backend-idle-seconds N` 和 `--idle-seconds N`，后者设为 0 可关闭看板超时。运行中或排队的任务、待投递消息及待复验的工作会保留。
+- 每次运行各自持有独占锁。权限不足或连接超时时保留原登记。旧服务即使丢失登记，使用 macOS 上的 `/var` 和 `/private/var` 等不同路径指向同一目录，也能识别。
+- 使用对应配置目录中保存的 Codex CLI 登录。共享服务限制继承的环境变量，避免把首个项目的临时凭据传给其他项目。
 
 ## v1.4.0 · 2026-12-12
 

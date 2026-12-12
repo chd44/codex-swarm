@@ -1,12 +1,12 @@
-# codex-swarm · v1.5.0（未发布）
+# codex-swarm · v1.5.0
 
-[English](README.md) · [快速安装](#快速安装) · [下载独立技能 ZIP](https://github.com/chd44/codex-swarm/releases/download/v1.4.0/codex-swarm-v1.4.0.zip) · [版本说明](https://github.com/chd44/codex-swarm/releases/tag/v1.4.0) · [更新记录](CHANGELOG.md) · [后续规划](#后续方向)
+[English](README.md) · [快速安装](#快速安装) · [下载独立技能 ZIP](https://github.com/chd44/codex-swarm/releases/download/v1.5.0/codex-swarm-v1.5.0.zip) · [版本说明](https://github.com/chd44/codex-swarm/releases/tag/v1.5.0) · [更新记录](CHANGELOG.md) · [后续规划](#后续方向)
 
 **在一个聊天里指挥一组 Codex 工蜂。** 把目标交给蜂后，她会决定派几只工蜂、各做什么。本机的像素蜂巢会显示谁在写代码、谁在测试、谁在等回信。点一只蜂，就能追踪它的交接过程。
 
-**v1.5.0 预览**　聊天各看各的任务，同一个 Codex 配置目录下的同版看板共用一个本机服务。打开已完成的记录时无需启动 Codex。详见[后台与休眠](#shared-panels)。
+**v1.5.0 新功能**　每个聊天有自己的看板，后台服务可以共用。浏览器测试中，同时打开 4 个工作区的 23 份模拟历史记录，只用了 **1 个看板服务，0 个 Codex 执行后端**。继续追问时，只唤醒对应的蜂群。[了解共享看板和休眠](#shared-panels)
 
-v1.4.0 让复核蜂拿到一份独立的代码副本。测出问题后，它们把失败用例交回原实现蜂，等修好再验一遍。**最后由你决定是否把改动合回主目录。**
+下面的演示录制于 v1.4.0。每只复核蜂拿到一份独立的代码副本。测出问题后，它们把失败用例交回原实现蜂，等修好再验一遍。**最后由你决定是否把改动合回主目录。**
 
 ![八只工蜂验收运费和仓储费。六只复核蜂找出四处错误，两只实现蜂返工后互相核对金额，复验 18 项全部通过。](docs/media/review-zh.gif)
 
@@ -25,17 +25,17 @@ v1.4.0 让复核蜂拿到一份独立的代码副本。测出问题后，它们�
 **以下三种方式任选一种。** 已经装过的用户请先[确认安装位置](#三种入口)，避免同时加载多份。
 
 1. **让 Codex 帮你装。** 在支持技能安装器的聊天里直接发这句话。
-   > 请用 $skill-installer 安装 https://github.com/chd44/codex-swarm/tree/v1.4.0/skills/codex-swarm
-2. **下载即用。** 下载[独立技能 ZIP](https://github.com/chd44/codex-swarm/releases/download/v1.4.0/codex-swarm-v1.4.0.zip)，把里面的 `codex-swarm` 文件夹解压到 `~/.agents/skills/`。确认文件位置为 `~/.agents/skills/codex-swarm/SKILL.md`，中间不要多套一层目录。包里已含运行脚本和美术素材。[SHA-256 校验值](https://github.com/chd44/codex-swarm/releases/download/v1.4.0/SHA256SUMS.txt)
+   > 请用 $skill-installer 安装 https://github.com/chd44/codex-swarm/tree/v1.5.0/skills/codex-swarm
+2. **下载即用。** 下载[独立技能 ZIP](https://github.com/chd44/codex-swarm/releases/download/v1.5.0/codex-swarm-v1.5.0.zip)，把里面的 `codex-swarm` 文件夹解压到 `~/.agents/skills/`。确认文件位置为 `~/.agents/skills/codex-swarm/SKILL.md`，中间不要多套一层目录。包里已含运行脚本和美术素材。[SHA-256 校验值](https://github.com/chd44/codex-swarm/releases/download/v1.5.0/SHA256SUMS.txt)
 3. **从源码安装。** 在终端执行下列命令。安装器会链接到这份源码，请保留克隆目录。
 
 ```sh
-git clone --depth 1 --branch v1.4.0 https://github.com/chd44/codex-swarm.git
+git clone --depth 1 --branch v1.5.0 https://github.com/chd44/codex-swarm.git
 cd codex-swarm
 python3 install.py codex
 ```
 
-**核对实际安装的版本。** 上面的发布链接和命令安装 v1.4.0。当前源码为 v1.5.0，含共享看板和后台休眠。根据安装方式选一条命令查看版本，不会启动工蜂。
+**核对实际安装的版本。** 根据安装方式选一条命令，预期输出为 `codex-swarm 1.5.0`。查看版本不会启动工蜂。
 
 ```sh
 # 技能安装器默认路径
@@ -63,7 +63,7 @@ $codex-swarm 找出这个项目缺少哪些测试，再让另一只工蜂核对�
 python3 scripts/swarm.py --workspace . --goal '安排一名成员说明启动器，一名成员检查测试，第三名成员汇总两方的结论。'
 ```
 
-**在 v1.4.0 审阅一次文件改动。** 在已有 HEAD 提交的本仓库运行。进入实现成员的详情，打开“查看改动 / Diff”。确认补丁后，点“合回已审阅的改动”，主工作区才会收到文件。
+**审阅一次文件改动。** 在已有 HEAD 提交的本仓库运行。进入实现成员的详情，打开“查看改动 / Diff”。确认补丁后，点“合回已审阅的改动”，主工作区才会收到文件。
 
 ```sh
 python3 scripts/swarm.py --workspace . --write --max-reworks 1 --turn-budget 4 --goal '请实现蜂在独立 Git 工作树创建 swarm-example.txt，写一行问候。安排一只只读复核蜂，只依赖这只实现蜂，在快照中用只读命令检查实际文件。等我手动合回。'
@@ -86,7 +86,7 @@ python3 scripts/swarm.py --workspace . --write --max-reworks 1 --turn-budget 4 -
 
 留言板默认按通信链展示提问和最近答复，可切换到按时间排列。点击交接图或提及图的箭头，可查看这条连线对应的记录。
 
-## v1.4.0 合回前验收
+## 合回前验收
 
 - 实现蜂使用独立工作树。每只只读复核蜂只依赖一只实现蜂，拿到各自独立的代码快照。可以让多只蜂分别跑测试、审代码、核对文档。普通任务依赖仍传递文字报告。
 - 收齐明确退回意见后，由原实现蜂在原工作树修改，全部复核蜂重新验收。每只实现蜂默认最多自动返工 2 次，设为 0 可关闭。新运行可传 `--max-reworks N`，运行中可在「用量保护」调整。返工和复验均占用总轮数。
@@ -188,7 +188,7 @@ python3 scripts/swarm.py --workspace . --resume-chat --continue-file followup.tx
 
 可见的管理页和观看页会为各自的看板续期，隐藏标签页不会。正在执行或排队的任务、未投递完的消息、待复验的任务会阻止闲置退出。待合回的改动会保留看板，执行后端可以先休眠。重开有待办的运行时，调度仍遵循原暂停、依赖和预算限制。追问会消耗正常的执行轮次，打开历史不会重跑原目标。
 
-**升级与恢复。** 已运行的旧版进程会沿用旧代码。等该看板关闭后，用新版启动器重开原目录即可。旧链接随该看板关闭而失效，其他看板的链接不变。若权限不足或连接超时，请在允许本机回环访问的环境中重试同一运行。旧版登记丢失时还需允许检查本机进程。保留会话和锁文件，清理旧实例前先核对归属并备份，旧进程退出时可能写回旧内容。
+**升级与恢复。** 升级不会替换运行中的旧进程。若用过 v1.5.0 本地预览版，原共享服务会持续到最后一个看板关闭。请先等任务完成，再用新版启动器重开原运行目录。旧链接随该看板关闭而失效，其他看板的链接不变。若权限不足或连接超时，请在允许本机回环访问的环境中重试同一运行。旧版登记丢失时还需允许检查本机进程。保留会话和锁文件，清理旧实例前先核对归属并备份，旧进程退出时可能写回旧内容。
 
 ## 本机数据与权限
 
@@ -213,7 +213,7 @@ python3 scripts/swarm.py --help
 
 ## 后续方向
 
-当前源码已实现 v1.5.0 的共享看板、按需读取和空闲释放。以下是拟定优先级，版本号表示目标，发布日期待定。
+v1.5.0 已支持共享看板、按需读取和空闲释放。以下是拟定优先级，版本号表示目标，发布日期待定。
 
 | 顺序 | 目标 | 怎么判断做到了 |
 | --- | --- | --- |

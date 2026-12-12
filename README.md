@@ -1,12 +1,12 @@
-# codex-swarm · v1.5.0 (unreleased)
+# codex-swarm · v1.5.0
 
-[简体中文](README.zh-CN.md) · [Install](#quick-start) · [Download the skill ZIP](https://github.com/chd44/codex-swarm/releases/download/v1.4.0/codex-swarm-v1.4.0.zip) · [Release notes](https://github.com/chd44/codex-swarm/releases/tag/v1.4.0) · [Changelog](CHANGELOG.md) · [Roadmap](#roadmap)
+[简体中文](README.zh-CN.md) · [Install](#quick-start) · [Download the skill ZIP](https://github.com/chd44/codex-swarm/releases/download/v1.5.0/codex-swarm-v1.5.0.zip) · [Release notes](https://github.com/chd44/codex-swarm/releases/tag/v1.5.0) · [Changelog](CHANGELOG.md) · [Roadmap](#roadmap)
 
 **Run a team of Codex agents from one chat.** Give the queen a goal. She splits the work, and a local pixel-art hive shows who is building, testing or waiting for a reply. Select a bee to follow its handoffs.
 
-**v1.5.0 preview** · Each chat keeps its own view. Panels using the same release and Codex home share a local listener. Opening a completed run leaves Codex asleep. See [shared panels](#shared-panels).
+**New in v1.5.0** · Chats keep separate panels and share one local service. In a browser test, opening 23 simulated histories across four workspaces used **one listener and zero Codex backends**. A follow-up wakes just the selected hive. [How sharing and sleep work](#shared-panels)
 
-In v1.4.0, reviewers can test an isolated copy of a builder’s changes. They return failing cases to the builder, then test the new revision. **You decide whether to apply the patch.**
+In the v1.4.0 demo below, reviewers test an isolated copy of a builder’s changes. They return failing cases to the builder, then test the new revision. **You decide whether to apply the patch.**
 
 ![Eight Codex workers review shipping and storage fees. Six reviewers catch four errors. After the builders exchange totals, all 18 tests pass on recheck.](docs/media/review-en.gif)
 
@@ -25,17 +25,17 @@ You need macOS, Linux or WSL, Node.js 18+, Python 3.10+ and a signed-in Codex CL
 **Choose one installation method.** If Codex already lists this skill, [check the existing installation](#ways-to-run) before upgrading.
 
 1. **From Codex** with the skill installer available, send the following message.
-   > Use $skill-installer to install https://github.com/chd44/codex-swarm/tree/v1.4.0/skills/codex-swarm
-2. **From the [standalone ZIP](https://github.com/chd44/codex-swarm/releases/download/v1.4.0/codex-swarm-v1.4.0.zip)**, extract the single `codex-swarm` folder into `~/.agents/skills/`. The file `~/.agents/skills/codex-swarm/SKILL.md` should exist. The runtime and art are included. [SHA-256 checksums](https://github.com/chd44/codex-swarm/releases/download/v1.4.0/SHA256SUMS.txt)
+   > Use $skill-installer to install https://github.com/chd44/codex-swarm/tree/v1.5.0/skills/codex-swarm
+2. **From the [standalone ZIP](https://github.com/chd44/codex-swarm/releases/download/v1.5.0/codex-swarm-v1.5.0.zip)**, extract the single `codex-swarm` folder into `~/.agents/skills/`. The file `~/.agents/skills/codex-swarm/SKILL.md` should exist. The runtime and art are included. [SHA-256 checksums](https://github.com/chd44/codex-swarm/releases/download/v1.5.0/SHA256SUMS.txt)
 3. **From source**, use the commands below. Keep the checkout in place because the installer links to it.
 
 ```sh
-git clone --depth 1 --branch v1.4.0 https://github.com/chd44/codex-swarm.git
+git clone --depth 1 --branch v1.5.0 https://github.com/chd44/codex-swarm.git
 cd codex-swarm
 python3 install.py codex
 ```
 
-**Verify the installed copy.** The release links and commands above install v1.4.0. This checkout contains the shared panels and backend sleep in v1.5.0. Run the command for your installation method to see the version without starting workers.
+**Verify the installed copy.** Run the command for your installation method. It should print `codex-swarm 1.5.0` without starting workers.
 
 ```sh
 # Skill installer, using its default destination
@@ -63,7 +63,7 @@ The following terminal examples run from a source checkout. For a standalone ins
 python3 scripts/swarm.py --workspace . --goal 'Assign one member to explain the launcher, another to inspect the tests, and a third to summarize both.'
 ```
 
-**Review a file change in v1.4.0.** Run inside this Git checkout with a commit at HEAD. Open the builder’s details, select **查看改动 / Diff**, read the patch, and confirm **合回已审阅的改动** to apply it.
+**Review a file change.** Run inside this Git checkout with a commit at HEAD. Open the builder’s details, select **查看改动 / Diff**, read the patch, and confirm **合回已审阅的改动** to apply it.
 
 ```sh
 python3 scripts/swarm.py --workspace . --write --max-reworks 1 --turn-budget 4 --goal 'Have a builder create swarm-example.txt in a Git worktree with one line of greeting. Give a read-only verifier just that dependency. Check the file directly in the snapshot with a read-only command. Leave the patch for manual review.'
@@ -86,7 +86,7 @@ In Codex, start a team with `$codex-swarm` followed by your goal. In the managem
 
 The board groups related messages and replies by default. Switch to chronological order, or select an arrow in the handoff or mention graph to see its source posts.
 
-## Pre-merge review in v1.4.0
+## Pre-merge review
 
 - Assign an isolated writer and one or more read-only verifiers. Each verifier depends only on that writer and receives a separate snapshot. Other dependencies still pass reports.
 - The builder addresses explicit returns in its original worktree. All assigned verifiers recheck the revised files. Use `--max-reworks N` on a new run or **用量保护** in the panel. The default is two automatic fixes per writer, and zero disables them. Repairs and rechecks share the turn budget.
@@ -188,7 +188,7 @@ Panels opened by the launcher share one listener per release and `CODEX_HOME` (d
 
 Visible manager and watch pages renew their own panel. Hidden tabs do not. Running or queued work, pending delivery and outstanding checks prevent idle exit. Changes awaiting manual application keep the panel available while the backend can sleep. Reopening a run with pending work respects pause, dependency and budget settings. Follow-ups consume normal turns. Reading completed history never replays the original goal.
 
-**Upgrading and recovery.** A running legacy process keeps its original code. After it exits, reopen its directory with the new launcher. Links expire for the closed panel alone. If verification fails, retry that same run with loopback access. Missing legacy registrations may require checking local processes. Keep session and lock files intact. Identify owners and back up records before cleaning up duplicates, since an older instance can write stale data on shutdown.
+**Upgrading and recovery.** An upgrade leaves running panels on their original code. If you have a local v1.5.0 preview, its shared listener keeps serving that version until the last panel closes. Finish active work first, then reopen the original run with the new launcher. Links expire for the closed panel alone. If verification fails, retry that same run with loopback access. Missing legacy registrations may require checking local processes. Keep session and lock files intact. Identify owners and back up records before cleaning up duplicates, since an older instance can write stale data on shutdown.
 
 ## Local data and permissions
 
@@ -213,7 +213,7 @@ Unit tests use disposable Git repositories and simulated Codex events. The CI ma
 
 ## Roadmap
 
-The v1.5.0 checkout implements shared panels, on-demand history and idle release. These next steps are proposed in priority order. Version targets are tentative.
+v1.5.0 ships shared panels, on-demand history and idle release. These next steps are proposed in priority order. Version targets are tentative.
 
 | Target | Work | Acceptance criteria |
 | --- | --- | --- |
