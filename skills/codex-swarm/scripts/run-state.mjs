@@ -52,10 +52,16 @@ export function checkLegacy(dir,state){
   if(state.idleSeconds!=null || !(state.runDir || state.connection || state.swarmVersion))return;
   const ps=spawnSync('ps',['-axww','-o','pid=,command='],{encoding:'utf8',maxBuffer:16*1024*1024});
   if(ps.status!==0)throw Error('无法检查旧版服务，请允许读取本机进程后重试');
+  const current=fs.statSync(dir,{bigint:true});
   for(const line of ps.stdout.split('\n')){
     const match=line.match(/^\s*(\d+)\s+(?:\S+\/)?node\s+.*?server\.mjs (\/.+)$/);
     if(!match||Number(match[1])===process.pid)continue;
-    if(match[2]===dir||match[2]===state.runDir)throw Error('该运行目录仍有旧版服务，请先检查原面板');
+    // ps retains the original spelling (for example /var vs /private/var).
+    // Compare the actual directories too, including symlinks and bind mounts.
+    const other=fs.statSync(match[2],{bigint:true,throwIfNoEntry:false});
+    if(match[2]===dir||match[2]===state.runDir||
+        (other && other.dev===current.dev && other.ino===current.ino))
+      throw Error('该运行目录仍有旧版服务，请先检查原面板');
   }
 }
 

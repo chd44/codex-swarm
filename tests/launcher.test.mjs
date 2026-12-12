@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {spawn,spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {existsSync,mkdirSync,mkdtempSync,readdirSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
+import {existsSync,mkdirSync,mkdtempSync,readdirSync,readFileSync,realpathSync,rmSync,symlinkSync,writeFileSync} from 'node:fs';
 import {setTimeout as delay} from 'node:timers/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
@@ -146,16 +146,21 @@ test('concurrent resumes share one backend and a missing session cannot bypass t
   assert.equal(readFileSync(f.calls,'utf8'),'start\n');
 });
 
-test('an unregistered legacy server blocks a new backend until the old process exits',async ctx=>{
+for(const alias of [false,true])test('an unregistered legacy server blocks a new backend until the old process exits'+
+  (alias?' through a directory symlink':''),async ctx=>{
   const f=runFixture(ctx,{swarmVersion:'1.4.0',connection:'ready'});
   const legacy=path.join(f.cwd,'server.mjs');
   writeFileSync(legacy,'setInterval(()=>{},1000)');
-  const old=spawn(process.execPath,[legacy,f.run],{stdio:'ignore'});
+  const target=alias?path.join(f.cwd,'linked run'):realpathSync(f.run);
+  if(alias)symlinkSync(f.run,target,'dir');
+  const old=spawn(process.execPath,[legacy,target],{stdio:'ignore'});
   ctx.after(()=>{if(old.exitCode===null)old.kill();});
   await new Promise(resolve=>old.once('spawn',resolve));
   const before=readFileSync(f.state,'utf8');
   const result=await f.resume();
   assert.notEqual(result.code,0,'legacy process ignored');
+  assert.match(result.error,/旧版服务/);
+  assert.equal(existsSync(f.session),false);
   assert.equal(existsSync(f.calls),false);
   assert.equal(readFileSync(f.state,'utf8'),before);
   old.kill();
@@ -493,7 +498,7 @@ test('shared history uses one listener across workspaces, never boots Codex and 
     assert.equal(p.read().shared,true);
     const key='view-'+links[i].watch.split('/').pop(),data=await p.view(key);
     assert.equal(data.viewOnly,true);assert.equal(data.connection,'idle');
-    assert.equal(data.goal,'only-'+'abc'[i]);assert.equal(data.runDir,p.run);
+    assert.equal(data.goal,'only-'+'abc'[i]);assert.equal(data.runDir,realpathSync(p.run));
     assert.equal((await p.api('/ticket',null,key)).status,401);
     assert.equal((await p.api('/action',{op:'close'},key)).status,401);
     assert.equal((await p.api('/attach',{run:c.run})).status,401);
@@ -539,7 +544,7 @@ test('watching a shared panel does not pin the backend, a follow-up wakes just t
   assert.equal(turns.length,2);assert.match(turns[1].text,/first question/);
   assert.match(turns[1].text,/answer b/);assert.match(turns[1].text,/second question/);
   for(const call of turns){
-    assert.equal(call.chat,'b');assert.equal(call.cwd,path.join(f.cwd,'project B'));
+    assert.equal(call.chat,'b');assert.equal(call.cwd,realpathSync(path.join(f.cwd,'project B')));
     assert.match(call.text,/only-b/);assert.doesNotMatch(call.text,/only-a/);
   }
   assert.equal(readFileSync(a.state,'utf8'),a.saved);
@@ -567,8 +572,8 @@ test('a fresh binding starts cold, accepts one goal and protects a running turn 
   const f=sharedFixture(ctx),a=f.fixture('alpha'),b=f.fixture('beta');
   const links=await a.cli('--idle-seconds','1','--backend-idle-seconds','1','--panel');
   const binding=await a.cli('--chat-status');
-  assert.notEqual(binding.run,a.run);assert.equal(binding.backendIdleSeconds,1);
-  assert.equal((await b.cli('--chat-status')).run,b.run);
+  assert.notEqual(binding.run,realpathSync(a.run));assert.equal(binding.backendIdleSeconds,1);
+  assert.equal((await b.cli('--chat-status')).run,realpathSync(b.run));
   assert.deepEqual(f.calls(),[]);
   const entry=path.join(binding.run,'session.json'),s=JSON.parse(readFileSync(entry));
   const goal=path.join(f.cwd,'goal');
