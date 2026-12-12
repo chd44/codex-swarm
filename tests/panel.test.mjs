@@ -183,3 +183,38 @@ test('status and overview distinguish a missing receipt from an explicit answer 
   const steps=nextSteps({workers:[member('b','done')],messages,manage:true});
   assert.ok(steps.some(s=>s.id==='b'&&s.action==='open'&&s.text.includes('未回执')));
 });
+
+test('recorded snapshot routes appear in the handoff board without inventing any mail',()=>{
+  const {posts,edges,describe}=hive({state:{messages:[]}});
+  const b=member('b','done'),v=member('v','done',{reviewOf:'b'});
+  const timeline=[{kind:'snapshotSent',agent:v,from:'b',message:'快照 A'},
+    {kind:'reviewReturned',agent:b,from:'v',message:'退回'},
+    {kind:'reviewBlocked',agent:b,from:'v',message:'受阻'},
+    {kind:'reviewPassed',agent:b,from:'v',message:'通过'}];
+  const rows=posts(timeline);
+  assert.deepEqual(plain(edges(rows,'flow')),[{from:'b',to:'v',count:1},{from:'v',to:'b',count:3}]);
+  assert.deepEqual(plain(edges(rows,'mention')),[]);
+  assert.match(describe(timeline[1],[b,v]),/@v.*→.*@b.*退回/);
+});
+test('unaccepted work does not offer a merge or claim final delivery in overview',()=>{
+  const {nextSteps}=hive();
+  const writer=member('b','done',{worktree:{pendingFiles:1},acceptance:{stage:'blocked',reason:'缺少检查'}});
+  const verifier=member('v','done',{reviewOf:'b',dependencies:['b'],result:'uncertain',verdict:{kind:'blocked'}});
+  const before=nextSteps({workers:[writer,verifier],manage:true});
+  assert.ok(before.some(s=>s.text.includes('缺少检查')));
+  assert.ok(!before.some(s=>s.text.includes('合回')||s.text.includes('最终交付')));
+  writer.acceptance.stage='passed';verifier.verdict.kind='pass';
+  const after=nextSteps({workers:[writer,verifier],manage:true});
+  assert.ok(after.some(s=>s.action==='review'&&s.text.includes('合回')));
+});
+
+test('review waits distinguish a discarded delivery and a budget-blocked reply from ordinary mail',()=>{
+  const {waitInfo}=hive();
+  const t=member('qa','queued',{dependencies:['b'],waitingMail:['b'],waiting:{kind:'budget',mailTurns:2,targets:['b']}});
+  const b=member('b','done'),members=[b,t];
+  assert.equal(waitInfo(t,members,false).kind,'budget');
+  assert.match(waitInfo(t,members,false).text,/回信.*2 轮/);
+  assert.equal(waitInfo(t,members,true).kind,'paused');
+  t.waitingMail=[];t.waiting={kind:'discarded',targets:['b']};b.worktreeDiscarded=true;
+  assert.match(waitInfo(t,members,false).text,/丢弃.*重跑/);
+});

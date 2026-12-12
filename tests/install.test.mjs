@@ -72,3 +72,50 @@ with zipfile.ZipFile('skill.zip') as archive:
     assert.ok(readFileSync(path.join(skill, name)).length, name);
   }
 });
+
+test('the release tar can be re-zipped with strict timestamps and matches the standalone ZIP',context=>{
+  const dir=mkdtempSync(path.join(os.tmpdir(),'swarm-release-'));
+  context.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const script=String.raw`
+import json, os, shutil, subprocess, sys, tarfile, zipfile
+from pathlib import Path
+src=Path(sys.argv[1]); project=Path('fixture')
+project.mkdir()
+for name in ['skills/codex-swarm','scripts','package.json','LICENSE','tests/snapshot.test.mjs','docs/REVIEW.md','install.py']:
+    p=project/name
+    p.parent.mkdir(parents=True,exist_ok=True)
+    if (src/name).is_dir(): shutil.copytree(src/name,p)
+    else: shutil.copyfile(src/name,p)
+subprocess.run(['git','init','-q'],cwd=project,check=True)
+# A local preview can have required first-party files that have yet to be staged.
+subprocess.run(['git','add','-f','.',':!scripts/package_release.py',':!skills/codex-swarm/scripts/reviews.mjs'],cwd=project,check=True)
+(project/'untracked.txt').write_text('must not ship')
+prefix='codex-swarm-v'+json.loads((project/'package.json').read_text())['version']
+def build(to,ts):
+    for p in (project/'skills').rglob('*'):
+        if p.is_file(): os.utime(p,(ts,ts))
+    subprocess.run([sys.executable,'scripts/package_release.py',to],cwd=project,check=True)
+    return [project/to/(prefix+s) for s in ('.tar.gz','.zip')]
+tar,skill=build('out 1',0)
+assert [p.read_bytes() for p in [tar,skill]]==[p.read_bytes() for p in build('out 2',1710000000)]
+with tarfile.open(tar) as archive, zipfile.ZipFile(skill) as z:
+    assert z.testzip() is None
+    assert prefix+'/untracked.txt' not in archive.getnames()
+    assert {prefix+'/'+n for n in ['scripts/package_release.py','tests/snapshot.test.mjs','docs/REVIEW.md']}<=set(archive.getnames())
+    source={m.name[len(prefix+'/skills/'):]:m for m in archive if m.name.startswith(prefix+'/skills/')}
+    assert set(source)==set(z.namelist())
+    assert 'codex-swarm/scripts/reviews.mjs' in source
+    with zipfile.ZipFile('strict.zip','w') as rebuilt:
+        for name,m in source.items():
+            data=archive.extractfile(m).read()
+            assert z.read(name)==data and m.uid==m.gid==0 and not m.uname and not m.gname
+            Path('single-file').write_bytes(data)
+            os.utime('single-file',(m.mtime,m.mtime))
+            rebuilt.write('single-file',name)
+(project/'skills/codex-swarm/scripts/reviews.mjs').unlink()
+incomplete=subprocess.run([sys.executable,'scripts/package_release.py','missing'],cwd=project,capture_output=True)
+assert incomplete.returncode and b'reviews.mjs' in incomplete.stderr and not (project/'missing').exists()
+`;
+  const run=spawnSync('python3',['-B','-c',script,root],{cwd:dir,encoding:'utf8'});
+  assert.equal(run.status,0,run.stderr);
+});

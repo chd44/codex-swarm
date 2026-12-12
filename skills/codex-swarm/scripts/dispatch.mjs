@@ -40,13 +40,23 @@ export class Dispatch {
     return ordered;
   }
   // Only new model turns use budget. Inline messages join an already funded turn.
-  remaining(){
+  // A repair promises one new primary turn per reviewer. Only a queued
+  // reviewer can spend its own reservation. Limits lowered by the user still
+  // take precedence, even if that temporarily pauses some rechecks.
+  available(t){
+    const s=this.s;
+    if(s.turnBudget==null)return Infinity;
+    const left=s.turnBudget-s.turnsUsed;
+    if(t?.status==='queued'&&t.recheckReserved)return left;
+    return left-s.tasks.filter(x=>x.status==='queued'&&x.recheckReserved).length;
+  }
+  remaining(t){
     const s=this.s;
     if(s.cooldownUntil>Date.now())return 0;
     const running=s.tasks.filter(t=>['starting','running','stopping'].includes(t.status)).length+this.host.mailroom.jobs.size;
     return Math.max(0,Math.min(
       Math.min(s.parallelLimit??Infinity,s.recoveryLimit??Infinity)-running,
-      (s.turnBudget??Infinity)-s.turnsUsed));
+      this.available(t)));
   }
   shared(t){
     return this.s.mode==='workspace-write'&&t!==this.s.planner&&t.workspace!=='read-only'&&!t.worktree;
@@ -56,14 +66,14 @@ export class Dispatch {
   }
   reason(t){
     const s=this.s;
-    if(s.turnBudget!=null&&s.turnsUsed>=s.turnBudget)return 'budget';
+    if(this.available(t)<=0)return 'budget';
     if(s.cooldownUntil>Date.now())return 'rate';
     if(this.shared(t)&&this.writer())return 'workspace';
-    if(this.remaining()<=0)return s.recoveryLimit?'rate':'limit';
+    if(this.remaining(t)<=0)return s.recoveryLimit?'rate':'limit';
     return null;
   }
   reserve(t){
-    if(this.remaining()<=0)return false;
+    if(this.remaining(t)<=0)return false;
     // A worktree request outside Git falls back to the shared directory. Only
     // release the lock once the new checkout really exists. Never redirect mail
     // on an existing shared thread to a newly created worktree.
@@ -72,6 +82,7 @@ export class Dispatch {
       catch{return false;} // Retry through launch after the writer exits, logging failures there.
     }
     if(this.reason(t))return false;
+    delete t.recheckReserved;
     this.s.turnsUsed++;
     return true;
   }

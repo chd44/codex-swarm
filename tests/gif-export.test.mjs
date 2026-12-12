@@ -79,3 +79,22 @@ test('changing speed after clicking export leaves the original 4× timing intact
   // Four 850 ms steps at 4× last 850 ms in total. GIF delays are in 10 ms units.
   assert.equal(frames.reduce((sum,f)=>sum+f.delay,0),85);
 });
+
+test('GIF summary keeps review milestones that fall between the ordinary stride and respects focus',async()=>{
+  const events=steps(201);
+  const milestones=['snapshotSent','reviewReturned','rework','snapshotSent','reviewPassed','reviewReady'];
+  milestones.forEach((kind,i)=>Object.assign(events[1+3*i],{kind,from:['rework','reviewReady'].includes(kind)?null:'qa'}));
+  const frames=await exportSteps(events);
+  const shown=[...new Set(frames.map(f=>f.step))];
+  for(const n of [1,2,5,8,11,14,17,201])assert.ok(shown.includes(n),'missing event #'+n);
+  assert.deepEqual(shown,[...shown].sort((a,b)=>a-b));
+  assert.ok(shown.length<=101);
+  const QA=await exportSteps(events,{focus:'qa'});
+  checkSteps(QA,[2,5,11,14]);
+});
+test('many review events still have a bounded GIF ending on the latest result',async()=>{
+  const events=steps(500).map(e=>({...e,kind:'reviewHold'}));
+  const frames=await exportSteps(events);
+  assert.ok(new Set(frames.map(f=>f.step)).size<=101);
+  assert.equal(frames.at(-1).step,500);
+});

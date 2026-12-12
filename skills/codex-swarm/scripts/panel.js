@@ -59,7 +59,10 @@ function render(){
   if(state.pendingProgress?.length)text.push('暂存 '+state.pendingProgress.length+' 封，等待确认');
   if(state.cooldownUntil>Date.now())text.push('限流中，暂缓新任务');
   else if(state.recoveryLimit)text.push('逐步恢复 · 并发 '+state.recoveryLimit);
-  if(state.turnBudget&&used>=state.turnBudget)text.push('预算已用完');
+  const reserved=(state.tasks||[]).filter(t=>t.status==='queued'&&t.recheckReserved).length;
+  if(state.turnBudget&&reserved)text.push('复验预留 '+reserved+' 轮');
+  if(state.mailBudget)text.push('处理 '+state.mailBudget.pending+' 封回信还差 '+state.mailBudget.needed+' 轮'+(manage?'，请打开用量保护':'，等待调整预算'));
+  else if(state.turnBudget&&used>=state.turnBudget)text.push('预算已用完');
   $('dispatchText').textContent=text.join(' · ');
   $('pause').hidden=!state.goal||!manage;$('pause').textContent=state.paused?'继续调度':'暂停调度';
   $('pause').classList.toggle('attention',!!state.paused);
@@ -76,11 +79,24 @@ function render(){
 async function openReview(t){
     const delivery=state.messages?.some(m=>m.to===t.id && m.status==='delivering');
     const review=await api('/action',{op:'worktree_diff',id:t.id});
-    const canApply=review.files.length && !delivery && !['running','starting','stopping'].includes(t.status);
+    const canApply=review.canApply!==false && review.files.length && !delivery && !['running','starting','stopping'].includes(t.status);
     dialog(canApply?'审阅并合回主工作区':'工作树改动',()=>{
+      if(review.canApply===false)$('fields').append(element('p','err','当前版本还未通过全部验收。可查看改动，复验通过后再手动合回。'));
+      if(review.revision)$('fields').append(element('p','info','版本 '+review.revision.slice(0,12)));
       $('fields').append(element('p','info',review.files.join('、')||'没有待合回改动'),element('pre','result diff',review.diff));
       $('submit').textContent=canApply?'合回已审阅的改动':'关闭';
     },()=>canApply?action({op:'worktree_apply',id:t.id,revision:review.revision}):undefined);
+}
+
+async function openRecheck(t,count,recover){
+  const review=await api('/action',{op:'worktree_diff',id:t.id});
+  if(!review.files.length)throw Error('工作树没有待验收的改动');
+  dialog(recover?'保留改动并重新验收':'重新验收',()=>{
+    if(recover)$('fields').append(element('p','info','请先检查未完成的返工。确认后按当前文件重新交付，不会重跑上次写入。'));
+    $('fields').append(element('p','info','交给 '+count+' 个只读成员重新检查。复验计入总轮数，已用返工次数保留。退回后仍按剩余额度返工，通过后等待你手动合回。'),
+      element('p','info','版本 '+review.revision.slice(0,12)+' · '+review.files.join('、')),element('pre','result diff',review.diff));
+    $('submit').textContent='确认重新验收';
+  },()=>action({op:'recheck',id:t.id,revision:review.revision}));
 }
 
 // ── Member detail ────────────────────────────────────────────────────────
@@ -163,7 +179,7 @@ function detail(){
   const live=cursor===null;
   const mail=live?(state.messages||[]).filter(m=>m.from===t.id||m.to===t.id):[];
   // Skip identical rebuilds: each poll used to reset focus, open logs and the result's scroll.
-  const key=JSON.stringify([t,live&&state.planner?.streaming,live?null:frame(),mail,state.viewOnly,state.paused,live&&tasks().map(x=>[x.id,x.status,x.title])]);
+  const key=JSON.stringify([t,live&&state.planner?.streaming,live?null:frame(),mail,state.viewOnly,state.paused,live&&state.maxReworks,live&&tasks().map(x=>[x.id,x.status,x.title,x.verdict,x.snapshot?.commands?.length,x.acceptance])]);
   if(key===detailKey)return;detailKey=key;
   const who=$('detailWho');who.replaceChildren(avatar(t),element('b','',handle(t.id)),element('span','role',roleLabel(t)));
   $('detailTitle').textContent=t.title;
@@ -181,6 +197,10 @@ function detail(){
   b.replaceChildren(infoChips(t,true));
   const deps=dependencyChips(t,true);if(deps)b.append(deps);
   const w=waitInfo(t,tasks(),state.paused);if(w)b.append(waitLine(w));
+  const wtask=t.reviewOf?tasks().find(x=>x.id===t.reviewOf):t;
+  const checks=wtask?tasks().filter(x=>x.reviewOf===wtask.id):[];
+  if(checks.length)b.append(reviewCard(wtask,checks,true));
+  if(t.snapshot)b.append(element('p','info','只读快照 '+t.snapshot.revision.slice(0,12)+' · 改动文件 '+t.snapshot.files.join('、')));
   if(t.error)b.append(element('p','err',t.error));
   const delivery=mail.find(m=>m.to===t.id&&m.status==='delivering'&&!m.inline);
   if(t.stalled || delivery?.stalled){
@@ -204,7 +224,9 @@ function detail(){
   }
   if(t.worktree)b.append(element('p','info','独立工作树：'+t.worktree.path));
   if(t.mailThreadEffectiveModel)b.append(element('p','info','实际回信模型：'+t.mailThreadEffectiveModel));
-  if(t.worktreeDiscarded)b.append(element('p','info','工作树已丢弃，选择重跑可从当前 HEAD 重建。'));
+  if(t.worktreeDiscarded)b.append(element('p','info','工作树已丢弃，原交付已作废。重跑可从当前 HEAD 重建。'));
+  if(t.worktree&&t.reviewRequired&&!checks.length&&t.acceptance?.stage!=='applied')
+    b.append(element('p','err','请添加一只只读复核蜂，职责选“独立验证其他成员成果”，只依赖此成员。'));
   if(t.mailModel)b.append(element('p','info','后续回信模型：'+t.mailModel));
   const a=element('div','actions');
   const add=(label,fn,key)=>a.append(keyed(button(label,fn),'act:'+key));
@@ -212,6 +234,10 @@ function detail(){
   if(!state.viewOnly){
     if(delivery)a.append(keyed(stopMailButton(t,delivery),'act:stopmail'));
     if(t.worktree)add('查看改动 / Diff',()=>openReview(t),'diff');
+    const recover=t.reworkCount>0&&t.acceptance?.stage==='blocked'&&['failed','stopped'].includes(t.status);
+    if(t===wtask&&t.worktree&&!delivery&&(t.status==='done'||recover)&&checks.length&&checks.every(x=>['done','failed','stopped'].includes(x.status))&&
+        t.acceptance?.stage!=='applied')
+      add(recover?'保留改动并重新验收':'重新验收当前版本',()=>openRecheck(t,checks.length,recover),'recheck');
     if(!provisional&&['done','stopped','failed'].includes(t.status) && !(t===state.planner&&state.tasks.length&&!t.streaming))
       add('选择模型并重跑',()=>dialog('重新运行任务',()=>{
         modelSelect(t.model,t.effort);
@@ -238,7 +264,7 @@ function detail(){
 
 // ── Dialogs ──────────────────────────────────────────────────────────────
 function field(tag,name,label,val,required){
-  const el=element(tag);el.name=name;el.id='f-'+name;el.value=val||'';el.required=!!required;
+  const el=element(tag);el.name=name;el.id='f-'+name;el.value=val??'';el.required=!!required;
   if(tag==='textarea')el.rows=4;
   const l=element('label','',label);l.htmlFor=el.id;$('fields').append(l,el);return el;
 }
@@ -272,6 +298,7 @@ function openTask(t,batch=false){
     field('textarea','instruction',batch?'按数量分片时的共同要求（留空沿用总目标）':'交给代理的具体要求',t?.instruction,!batch);modelSelect(t?.model,t?.effort);
     const assignment=field('select','assignment','工作分工','',true);assignment.add(new Option('执行任务','worker'));assignment.add(new Option('独立验证其他成员成果','verifier'));assignment.value=t?.assignment||(t?.role==='verifier'?'verifier':'worker');
     const role=field('select','role','像素形象','',true);for(const [key,meta] of Object.entries(ROLES))if(key!=='queen')role.add(new Option(meta[0]+' · '+meta[1],key));role.value=t?.role||'worker';
+    if(state.mode==='workspace-write')$('fields').append(element('p','info','选择只读分析和独立验证，只依赖一个独立工作树，即可验收该成员未合回的实际代码。每个工作树单独设置验收。'));
     const others=state.tasks.filter(x=>x.id!==t?.id);
     if(others.length)$('fields').append(element('label','','等待以下任务完成后再执行'));
     for(const x of others){const l=element('label','check'),c=element('input');c.type='checkbox';c.name='dependency';c.value=x.id;c.checked=!!t?.dependencies.includes(x.id);l.append(c,document.createTextNode(' '+handle(x.id)+' '+x.title));$('fields').append(l);}
@@ -296,9 +323,20 @@ $('limits').onclick=()=>dialog('自动派工 · 用量保护',()=>{
   for(const [key,name] of [['parallelLimit','同时执行上限'],['turnBudget','本次总轮数上限（已用 '+(state.turnsUsed||0)+'）']]){
     const input=field('input',key,name,state[key],false);
     input.type='number';input.min=1;input.placeholder='自动';
+    if(key==='turnBudget'&&state.mailBudget){
+      const {pending,reserved,needed,minimum}=state.mailBudget;
+      $('fields').append(element('p','info','待处理 '+pending+' 封独立回信，已为复验预留 '+reserved+' 轮。处理回信还差 '+needed+' 轮。填入后需确认才会生效。'),
+        button('填入 '+minimum+' 轮',()=>{input.value=minimum;input.focus();}));
+    }
+  }
+  if(state.mode==='workspace-write'){
+    const cap=field('input','maxReworks','每个工作树最多自动返工几次（0 关闭）',state.maxReworks??2,true);
+    cap.type='number';cap.min=0;cap.step=1;
+    $('fields').append(element('p','info','只在收到有效退回时返工。返工和复验都计入总轮数，验收通过后等待手动合回。'));
   }
   $('fields').append(element('p','info','降低上限不打断正在执行的任务。提高或清空上限后，已就绪任务可以继续启动。'));
-},data=>action({op:'limits',parallelLimit:Number(data.parallelLimit)||null,turnBudget:Number(data.turnBudget)||null}));
+},data=>action({op:'limits',parallelLimit:Number(data.parallelLimit)||null,turnBudget:Number(data.turnBudget)||null,
+  ...(data.maxReworks!=null?{maxReworks:Number(data.maxReworks)}:{})}));
 $('batch').onclick=()=>openTask(null,true);
 $('add').onclick=()=>openTask(null);$('pause').onclick=()=>action({op:'pause',value:!state.paused}).catch(e=>problem(e.message));
 function changeView(next){

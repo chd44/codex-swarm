@@ -20,6 +20,16 @@ jobs:
         with:
           python-version: '3.10'
       - run: node --test
+      - name: Verify the two distribution archives
+        run: |
+          out="$RUNNER_TEMP/swarm-packages"
+          python3 scripts/package_release.py "$out"
+          tar -xzf "$out"/codex-swarm-*.tar.gz -C "$out"
+          python3 -m zipfile -e "$out"/codex-swarm-*.zip "$out/standalone"
+          src="$out/codex-swarm-v$(node -p "require('./package.json').version")"
+          diff -r "$src/skills/codex-swarm" "$out/standalone/codex-swarm"
+          cd "$src"
+          node --test tests/install.test.mjs
       - run: python3 scripts/swarm.py --help
       - run: python3 install.py codex --skills-dir "$RUNNER_TEMP/swarm-skills"
       - run: python3 "$RUNNER_TEMP/swarm-skills/codex-swarm/scripts/swarm.py" --help

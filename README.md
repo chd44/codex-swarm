@@ -1,52 +1,57 @@
-# codex-swarm · v1.3.5
+# codex-swarm · v1.4.0
 
-[简体中文](README.zh-CN.md)
+[简体中文](README.zh-CN.md) · [Install](#quick-start) · [Download the skill ZIP](https://github.com/chd44/codex-swarm/releases/download/v1.4.0/codex-swarm-v1.4.0.zip) · [Release notes](https://github.com/chd44/codex-swarm/releases/tag/v1.4.0) · [Changelog](CHANGELOG.md)
 
-Give the queen a goal in Codex or Antigravity. She picks a team. In the local panel you can see who is investigating, building or reviewing, then select one bee to follow its messages.
+**Run a team of Codex agents from one chat.** Give the queen a goal. She splits the work, and a local pixel-art hive shows who is building, testing or waiting for a reply. Select a bee to follow its handoffs.
 
-**[Get v1.3.5](https://github.com/chd44/codex-swarm/releases/tag/v1.3.5)** · [Install the standalone skill](#quick-start) · [What changed](CHANGELOG.md)
+In v1.4.0, reviewers can test an isolated copy of a builder’s changes. They return failing cases to the builder, then test the new revision. **You decide whether to apply the patch.**
 
-In one [15-worker test](docs/HANDOFFS.md), the queen finished planning in **9.70 s**. All 15 workers had started by **9.25 s**. Five reviewers returned **10 matching receipts for 10 messages**. We fixed the team size and let the queen choose the start order.
+![Eight Codex workers review shipping and storage fees. Six reviewers catch four errors. After the builders exchange totals, all 18 tests pass on recheck.](docs/media/review-en.gif)
 
-### Watch an earlier review · v1.3.1
+**Watch bees 01 and 02.** They fix the shipping and storage rules, then ask each other to check the same order. Both replies carry the right code and total **9 yuan**. Six reviewers check the revised files. The result goes from **14/18 to 18/18**.
 
-[Replay this run offline](https://github.com/chd44/codex-swarm/releases/download/v1.3.1/codex-swarm-real.html) · [Watch the video](https://github.com/chd44/codex-swarm/releases/download/v1.3.1/swarm-live.mp4) · [Full GIF](https://github.com/chd44/codex-swarm/releases/download/v1.3.1/real-15-full.gif) · [Run evidence](docs/REAL-RUN.md)
+[Download the interactive replay](https://github.com/chd44/codex-swarm/releases/download/v1.4.0/codex-swarm-review.html) · [Portrait GIF](https://github.com/chd44/codex-swarm/releases/download/v1.4.0/review-mobile-en.gif) · [Check the run data](docs/REVIEW.md#eight-bees) · [More demos](docs/DEMOS.md)
 
-**We asked 15 Codex workers to review codex-swarm itself.** Five groups compared the docs, implementation and tests. They exchanged 18 messages and handled all 18. We specified the team size for this review. All 15 initial turns overlapped for 4.94 seconds.
+Open the downloaded HTML in a browser. Select **Replies** or click a bee, change the speed and save a GIF. This bilingual replay works offline without Codex credits. The live management panel is in Chinese.
 
-![Fifteen Codex workers exchange findings about five features in a recorded review of codex-swarm](docs/media/swarm-live.gif)
-
-*Recorded events with waits shortened. Watch 04 → 09 → 14 in the fourth column. They found a missing test for GIF export. How many steps survive a 200-step replay? [Follow the review](docs/REAL-RUN.md).*
-
-[More recordings and examples](docs/DEMOS.md) · [Separate test with no team size specified](docs/DEMOS.md#measured)
+*Real Codex run on a sandbox project with four seeded boundary errors. Eight workers took part, with up to six active at once. The 30-second GIF condenses 88.01 seconds, including a manual change to the turn limit. The main checkout stayed unchanged.*
 
 ## Quick start
 
-Use macOS, Linux or WSL with Node.js 18+, Python 3.10+ and a signed-in Codex CLI on your PATH. The CLI must support `codex app-server`. Git is required for isolated worktrees. No package installation is required.
+You need macOS, Linux or WSL, Node.js 18+, Python 3.10+ and a signed-in Codex CLI on your PATH with `codex app-server` support. Snapshot review needs Git and at least one commit. No npm or pip dependencies are required.
 
-**Choose one installation method.** If Codex already lists `codex-swarm`, keep your existing copy separate and avoid installing a second one.
+**Choose one installation method.** If Codex already lists this skill, [check the existing installation](#ways-to-run) before upgrading.
 
-1. **From Codex**, send this to a chat with the skill installer available.
-   > Use $skill-installer to install https://github.com/chd44/codex-swarm/tree/v1.3.5/skills/codex-swarm
-2. **From a ZIP**, download the [standalone skill](https://github.com/chd44/codex-swarm/releases/download/v1.3.5/codex-swarm-v1.3.5.zip) and extract the single `codex-swarm` folder into `~/.agents/skills/`. Check that `~/.agents/skills/codex-swarm/SKILL.md` exists. The ZIP includes the runtime and art. You can remove the download.
-3. **From source**, use the following commands. Keep this checkout in place because the installer links to it.
+1. **From Codex** with the skill installer available, send the following message.
+   > Use $skill-installer to install https://github.com/chd44/codex-swarm/tree/v1.4.0/skills/codex-swarm
+2. **From the [standalone ZIP](https://github.com/chd44/codex-swarm/releases/download/v1.4.0/codex-swarm-v1.4.0.zip)**, extract the single `codex-swarm` folder into `~/.agents/skills/`. The file `~/.agents/skills/codex-swarm/SKILL.md` should exist. The runtime and art are included. [SHA-256 checksums](https://github.com/chd44/codex-swarm/releases/download/v1.4.0/SHA256SUMS.txt)
+3. **From source**, use the commands below. Keep the checkout in place because the installer links to it.
 
 ```sh
-git clone --depth 1 --branch v1.3.5 https://github.com/chd44/codex-swarm.git
+git clone --depth 1 --branch v1.4.0 https://github.com/chd44/codex-swarm.git
 cd codex-swarm
 python3 install.py codex
-python3 scripts/swarm.py --version
 ```
 
-**Check the version without launching workers.** Open a new chat in your project and ask Codex to run only `python3 <skill-directory>/scripts/swarm.py --version` from the installed skill. Expect `codex-swarm 1.3.5`. If the skill is missing, restart Codex and check for duplicate copies. Check `node --version`, `python3 --version`, `codex login status` and `codex app-server --help` in the same environment. On Windows, install and run everything inside WSL.
+**Verify the installed copy.** Run the command for your installation method. It should print `codex-swarm 1.4.0` without starting workers.
 
-**Try it in Codex.** Type `$` in the chat box, select **Codex Swarm**, then add your goal. For example, send the following message.
+```sh
+# Skill installer, using its default destination
+python3 "${CODEX_HOME:-$HOME/.codex}/skills/codex-swarm/scripts/swarm.py" --version
+
+# ZIP or the source installer above
+python3 ~/.agents/skills/codex-swarm/scripts/swarm.py --version
+```
+
+If you installed elsewhere, use that skill’s directory. Open a new chat. If the skill is missing, restart Codex and check for duplicate copies. Run `node --version`, `python3 --version`, `codex login status` and `codex app-server --help` in the same environment. On Windows, run all steps inside WSL.
+
+**Start a team in Codex.** Type `$` in the chat box, select **Codex Swarm** and add your goal. For a read-only first run, try this.
 
 ```text
-$codex-swarm Check this project's test coverage and ask a second worker to review the findings.
+$codex-swarm Find gaps in this project's test coverage. Have a second worker check the findings. Keep the project read-only.
 ```
 
-Real work uses your Codex account. Open the watch link to see assignments and replies.
+Real work uses your Codex account. Open the watch link to follow assignments and replies. You can also use [Antigravity or the CLI](#ways-to-run).
 
 The following terminal examples run from a source checkout. For a standalone installation, use the installed skill’s `scripts/swarm.py` path instead.
 
@@ -56,10 +61,10 @@ The following terminal examples run from a source checkout. For a standalone ins
 python3 scripts/swarm.py --workspace . --goal 'Assign one member to explain the launcher, another to inspect the tests, and a third to summarize both.'
 ```
 
-**Review a file change.** Run inside this Git checkout with a commit at HEAD. Open the builder’s details, select **查看改动 / Diff**, read the patch, and confirm **合回已审阅的改动** to apply it.
+**Review a file change in v1.4.0.** Run inside this Git checkout with a commit at HEAD. Open the builder’s details, select **查看改动 / Diff**, read the patch, and confirm **合回已审阅的改动** to apply it.
 
 ```sh
-python3 scripts/swarm.py --workspace . --write --goal 'Give a builder an isolated worktree to create swarm-example.txt with one line of greeting. Ask a separate reader to review the greeting from the builder’s report.'
+python3 scripts/swarm.py --workspace . --write --max-reworks 1 --turn-budget 4 --goal 'Have a builder create swarm-example.txt in a Git worktree with one line of greeting. Give a read-only verifier just that dependency. Check the file directly in the snapshot with a read-only command. Leave the patch for manual review.'
 ```
 
 <details>
@@ -75,23 +80,34 @@ These screenshots use sample session-refresh data. Inspect the worker’s patch 
 
 The panel is currently in Chinese. **总览** shows progress, **留言板** shows messages, **成员** manages the team, and **蜂巢与回放** opens the replay. Starting a new run or reopening one with the CLI opens the manager in a browser. Sending a follow-up or assigning a goal to an existing hive runs silently by default. In a headless shell, use `--panel` to obtain the local links. Keep the one-time manager URL private.
 
-In Codex, start a team with `$codex-swarm` followed by your goal. In the management panel, open a running member to send a message to its current turn. A worker can send a progress update on its own line as `发送 @worker-id message` and continue its task. Running recipients receive it in their current turn; queued recipients wait for dispatch. A mention in a final answer goes through the mailbox. If your message fails to send, the member panel keeps the draft so you can edit and retry. The overview shows outstanding messages and worktree changes awaiting review.
+In Codex, start a team with `$codex-swarm` followed by your goal. In the management panel, open a running member to send a message to its current turn. A worker can send a progress update on its own line as `发送 @worker-id message` and continue its task. Running recipients receive it in their current turn. Queued recipients wait for dispatch. A mention in a final answer goes through the mailbox. If your message fails to send, the member panel keeps the draft so you can edit and retry. The overview shows outstanding messages and worktree changes awaiting review.
 
 The board groups related messages and replies by default. Switch to chronological order, or select an arrow in the handoff or mention graph to see its source posts.
 
+## Pre-merge review in v1.4.0
+
+- Assign an isolated writer and one or more read-only verifiers. Each verifier depends only on that writer and receives a separate snapshot. Other dependencies still pass reports.
+- The builder addresses explicit returns in its original worktree. All assigned verifiers recheck the revised files. Use `--max-reworks N` on a new run or **用量保护** in the panel. The default is two automatic fixes per writer, and zero disables them. Repairs and rechecks share the turn budget.
+- Open **代码验收** to see revision IDs, decisions and command counts. After approval, inspect **查看改动 / Diff** and explicitly apply the reviewed revision. Blue folders, red returns and green approvals appear in replay and downloaded GIFs.
+- After applying a change, a new edit needs a new review. Discarding a worktree invalidates its report and blocks dependent work. After a failed or interrupted repair, inspect the retained changes, then choose **保留改动并重新验收** to request a fresh review.
+- Swarm reserves turns for rechecks. If a separate reply needs more turns, **用量保护** shows the shortfall and suggests a new limit. Increasing it requires confirmation. [Workflow, limits and recovery](docs/REVIEW.md#workflow)
+
 ## Follow a handoff
 
-**Select a worker.** In **蜂巢与回放** (Replay), select 08 and press play. Follow the cart task from 03 to 08 to 13. Select 08 again to restore the full view. This recording uses the [illustrative cart example](https://github.com/chd44/codex-swarm/releases/download/v1.3.1/codex-swarm-demo.html).
+In the [eight-worker replay](https://github.com/chd44/codex-swarm/releases/download/v1.4.0/codex-swarm-review.html), pick **Shipping** (01). Watch 04 send back the failing case for an order of 100, then follow the conversation between 01 and 02. Select 01 again to see the full team. **Save GIF** keeps your selection and speed.
 
-![Selecting 08, replaying its incoming and outgoing messages, and returning to the whole team](docs/media/click-to-follow.gif)
+<details>
+<summary>Earlier runs and examples with 3 or 15 workers</summary>
 
-**Watch a recorded collaboration.** In a community garden demo repo, `@scout` checked Saturday’s schedule, `@builder` wrote an opening-hours card in an isolated worktree and `@review` checked the time and meeting place. Both named messages received replies. The patch was reviewed and applied. Here is the original event sequence replayed in v1.3.1.
+- [v1.3.5 dispatch test](docs/HANDOFFS.md) · All 15 workers started by 9.25 seconds. Five reviewers returned 10 matching receipts for 10 messages.
+- [v1.3.1 project review](docs/REAL-RUN.md) · 15 workers checked codex-swarm and handled 18 messages. [Replay](https://github.com/chd44/codex-swarm/releases/download/v1.3.1/codex-swarm-real.html) · [Video](https://github.com/chd44/codex-swarm/releases/download/v1.3.1/swarm-live.mp4)
+- [Community garden](docs/media/garden.gif) · Three workers checked a schedule, made a card and reviewed the change.
+- [How to follow a bee](docs/media/click-to-follow.gif) · An illustrative cart task goes from 03 to 08 to 13.
+- [Gallery and measurement notes](docs/DEMOS.md) · [A run with no specified team size](docs/DEMOS.md#measured)
 
-![Three workers verify the schedule, make the card and review it](docs/media/garden.gif)
+</details>
 
-[Recorded 15-worker dispatch](docs/media/dispatch-15.gif) · [08 only](docs/media/follow-08.gif) · [Handoffs and mentions](docs/DEMOS.md#graphs) · [Smaller MP4](docs/media/swarm-replay.mp4)
-
-## Dispatch during planning in v1.3.5
+## Dispatch during planning
 
 - The queen can put additional team-wide rules in `common` once. The local scheduler includes them in each assignment. Workers already receive the full original goal. For an independent read-only duty clearly identified there, `instruction: null` refers to its original ID. The engine checks for a whole ID token and never expands ranges to create workers. Writes, dependencies and IDs absent from the goal require explicit instructions.
 - For independent read-only work with progress messages, `handoffs` defines shared sender and receiver instructions. Each entry in `links` connects one or more sender IDs to one receiver. Each complete link is eligible for dispatch after validation. If A and B both send to C, two free slots start A and C first. Under a single-slot limit, A and B can leave their messages before C starts. Scheduling adapts to limits without adding dependency edges.
@@ -112,11 +128,11 @@ The board groups related messages and replies by default. Switch to chronologica
 ## Automatic dispatch and replay
 
 - A simple edit may need one worker. Two independent reviews can start together before a summary, and 15 independent readings can start at once. Actual model throughput depends on the account and service.
-- Read-only workers and separate Git checkouts can run in parallel. Writers and replies sharing one directory take turns. A worktree request outside a Git repo uses the shared directory. Files do not sync automatically between checkouts.
+- Read-only workers and separate Git checkouts can run in parallel. Writers and replies sharing one directory take turns. Outside Git, ordinary worktree requests use the shared directory. A writer with snapshot verification requires a Git commit and stops before falling back to shared writes.
 - A worker may end its delivery with a separate line such as `@coordinator 请求增援 核对数据来源`. The queen can approve one extra read-only verifier for each original worker. Its downstream tasks wait for the review. Verifiers added this way cannot request another helper.
-- Use **用量保护** in the manager or start a run with `--max-parallel N` or `--turn-budget N`. Blank fields restore automatic dispatch. Every attempt to launch a worker, rerun, helper or independent reply counts as a turn. Initial planning and steering an active turn are excluded. This budget measures turns, not billing. Lowering a limit leaves existing work running.
+- Use **用量保护** in the manager or start a run with `--max-parallel N` or `--turn-budget N`. Blank fields restore automatic dispatch. Every attempt to launch a worker, rerun, helper or independent reply counts as a turn. Initial planning and steering an active turn are excluded. The limit counts turns. Billing depends on your Codex account. Lowering a limit leaves existing work running.
 - Rate limits pause new work. Dispatch restarts with one probe and scales up on success. Retry failed work manually. The panel explains waits for dependencies, messages, shared writes, rate limits and budgets.
-- In **蜂巢与回放**, select a bee to follow its tasks and letters. Select it again to restore the full view. **下载 GIF** captures the current view, focus and speed. Playback advances by event. Exports over 100 steps sample the history and include the last step. Check titles and message excerpts before sharing.
+- In **蜂巢与回放**, select a bee to follow its tasks and letters. Select it again to restore the full view. **下载 GIF** captures the current view, focus and speed. Playback advances by event. Exports over 100 steps prioritize review milestones and include the first and last steps. Check titles and message excerpts before sharing.
 
 ## Continue in the same chat
 
@@ -150,16 +166,18 @@ The source installer preserves existing installations. To upgrade a linked check
 
 - Add members by short ID or dispatch a batch by goal or count. The planner supports up to 20 workers. The queen chooses the team size for each goal.
 - A new hive inherits the invoking Codex chat’s indexed model and reasoning effort when available. The panel shows “使用 Swarm 默认模型” when the chat model is missing or unavailable. If only its effort is missing or unsupported, the queen keeps the model and uses its default effort. The queen assigns a supported model and effort per task. You can override both when editing or retrying a member. For the fallback model, `--default-model ID` overrides `CODEX_SWARM_DEFAULT_MODEL`. An unavailable preference falls back to the reported default, then the first available model. A completed member can switch models for future replies.
-- If a verifier needs the writer’s **files**, pause dispatch before it starts, review and apply the changes, then resume. A dependency automatically passes the upstream report. Explicitly discard a worktree only when its remaining files can be deleted.
-- `python3 scripts/swarm.py --status RUN_DIRECTORY` reads saved state. `--resume RUN_DIRECTORY` reopens the run. Closing the service retains state and worktrees. A stall warning appears after 180 seconds without activity by default; `--stall-seconds` changes the threshold for a new run.
+- For a verifier to read the writer’s files, use [snapshot review](docs/REVIEW.md). Uncommitted work in the main checkout and ignored files are excluded. Discard a worktree only when you can delete its remaining files.
+- `python3 scripts/swarm.py --status RUN_DIRECTORY` reads saved state. `--resume RUN_DIRECTORY` reopens the run. Closing the service retains state and worktrees. A stall warning appears after 180 seconds without activity by default. `--stall-seconds` changes the threshold for a new run.
 
 ## Local data and permissions
 
-The service binds to `127.0.0.1` on an ephemeral port. It validates the Host header and any supplied Origin. The manager uses a one-time opening ticket; the separate watch link grants read access to the run, including prompts and results. Treat both as private. The agent project sandbox defaults to read-only; `--write` enables project edits. The launcher stores its own run data under `work/codex-swarm/` in the selected workspace in either mode.
+The service binds to `127.0.0.1` on an ephemeral port. It validates the Host header and any supplied Origin. The manager uses a one-time opening ticket. The separate watch link grants read access to the run, including prompts and results. Treat both as private. The agent project sandbox defaults to read-only. `--write` enables project edits. The launcher stores its own run data under `work/codex-swarm/` in the selected workspace in either mode.
 
 The built-in apply action checks a SHA-256 review revision, file conflicts and `git apply --check`. It applies to the working copy and leaves commits and pushes to the user. Review task instructions before authorizing a writable agent that can run shell commands.
 
 ## Development
+
+In a Git checkout, run `python3 scripts/package_release.py dist` to build the source tarball and standalone skill ZIP. The build reads tracked paths from the working directory and explicitly includes required release files. Both archives use the same skill bytes and ZIP-compatible dates. Review the checkout before sharing.
 
 ```sh
 node --test

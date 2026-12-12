@@ -1,4 +1,25 @@
-# codex-swarm v1.3.1 · Replay gallery / 回放图集
+# Codex Swarm · Replay gallery / 回放图集
+
+## v1.4.0 · Two teams compare notes and recheck fixes / 两组返工与跨组回信
+
+**[Download the bilingual offline player / 下载双语离线回放](https://github.com/chd44/codex-swarm/releases/download/v1.4.0/codex-swarm-review.html)** · [Evidence / 逐项数据](REVIEW.md#eight-bees)
+
+![Six reviewers check fresh snapshots from the two builders / 六只复核蜂检查两份修正版](media/review-en.gif)
+
+| Format / 形式 | English | 中文 |
+| --- | --- | --- |
+| Landscape / 横版 · 790 × 487 · 30 s | [GIF](https://github.com/chd44/codex-swarm/releases/download/v1.4.0/review-en.gif) | [GIF](https://github.com/chd44/codex-swarm/releases/download/v1.4.0/review-zh.gif) |
+| Portrait / 竖版 · 420 × 761 · 15 s | [GIF](https://github.com/chd44/codex-swarm/releases/download/v1.4.0/review-mobile-en.gif) | [GIF](https://github.com/chd44/codex-swarm/releases/download/v1.4.0/review-mobile-zh.gif) |
+
+Download the HTML and open it locally. Choose **Returns** to see the four boundary failures, **Replies** for the two cross-group answers and **Recheck** to watch six reviewers test the revised snapshots. Select a bee or a bar in the timeline, then **Save GIF**. Playback and export use no model credits.
+
+下载 HTML 后在本机打开。点「退回」看四处边界问题，点「回信」看两位实现蜂如何核对同一笔订单，点「复验」看六只复核蜂接收新快照。选择一只工蜂或时间条，再点「下载 GIF」。离线播放和导出都不消耗模型额度。
+
+The same 133 recorded events appear in 30 steps with localized captions and shortened waits. Both groups used intentionally flawed candidates in an isolated project. The full run took 88.01 seconds, including a manual budget adjustment. The main checkout remained unchanged.
+
+两种语言都按同一次实跑的 133 条事件制作，合并为 30 步，精简了等待并配上字幕。示例项目首版预置了错误，测试与返工均实际执行。全程 88.01 秒，含人工调整轮次上限的时间，未修改示例主目录。
+
+## Earlier recordings / 历史实测
 
 [v1.3.5 handoff timings and receipts / v1.3.5 交接耗时与回执](HANDOFFS.md)
 
@@ -8,7 +29,7 @@ The v1.3.1 review includes all 18 recorded messages. The seven earlier GIFs belo
 
 v1.3.1 验收回放保留了 18 条真实消息。下方是此前的 7 段 GIF，分别标明示例数据和独立实跑。
 
-## Earlier gallery / 此前的演示
+## v1.3.1 · Earlier gallery / 此前的演示
 
 [English README](../README.md) · [中文说明](../README.zh-CN.md) · [Offline demo / 离线试玩](https://github.com/chd44/codex-swarm/releases/download/v1.3.1/codex-swarm-demo.html) · [Video / 双语视频](https://github.com/chd44/codex-swarm/releases/download/v1.3.1/codex-swarm-15.mp4)
 
@@ -72,7 +93,7 @@ The exported GIF keeps the selected worker, view and speed. Check task names and
 
 ## 5 · A real handoff / 真实任务交接
 
-**Recorded garden run replayed in v1.3.1 · 历史实跑，新版回放**
+**Recorded garden run replayed in v1.3.1 · 历史实跑，v1.3.1 回放**
 
 Three workers checked a garden schedule, wrote a card in an isolated worktree and reviewed the text. Both named messages received replies. A person reviewed and applied the patch.
 

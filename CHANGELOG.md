@@ -1,5 +1,25 @@
 # Changelog / 更新记录
 
+## v1.4.0 · 2026-12-12
+
+[Review workflow / 验收流程](docs/REVIEW.md) · [Eight-worker run / 八蜂实测](docs/REVIEW.md#eight-bees) · [Bilingual replay / 双语回放](https://github.com/chd44/codex-swarm/releases/download/v1.4.0/codex-swarm-review.html) · [Changes since v1.3.5](https://github.com/chd44/codex-swarm/compare/v1.3.5...v1.4.0)
+
+- Independent read-only verifiers can check the actual Git worktree snapshot before a manual apply. Revision checks stop outdated reports from approving a changed patch.
+- Collect feedback before returning work to the original builder. The default is two automatic fixes per writer, adjustable with `--max-reworks`. Rechecks share the worker budget.
+- Reserve recheck turns per repair, pin each group to one revision and revalidate before downstream tasks start. Failed or incomplete checks cannot approve a patch.
+- Require fresh approval for edits after a manual apply, hold downstream work after discard, and offer a revision-checked recovery for interrupted repairs. Show reply shortfalls without spending recheck reservations.
+- Build the source tarball and standalone ZIP with identical skill files and ZIP-compatible dates.
+- The overview, handoff graph, pixel replay and GIF show code delivery, rejection, repair and approval. Long GIFs prioritize review events.
+- Follow a recorded sandbox run with two builders and six reviewers. Both cross-group messages received matching replies. The reviewers caught four boundary failures and passed all 18 tests after one repair per group.
+
+- 只读复核蜂可在合回前直接检查独立快照。代码变动后，旧结论不能批准新改动。
+- 合并同一版本的退回意见，交给原实现蜂处理，再由全部复核蜂复验。每只实现蜂默认最多返工两次，可通过 `--max-reworks` 调整。返工和复验均计入工蜂预算。
+- 返工时为同组复验预留轮次。同一轮只检查同一版本，下游启动前再核实。检查失败或记录不完整时不能标为通过。
+- 合回后的新改动需要重新验收。丢弃工作树后，下游不再采用旧报告。返工中断可保留改动并确认复验。跨组回信缺少轮次时，会单独显示预算差额和复验预留。
+- 源码包与独立技能 ZIP 采用兼容 ZIP 的固定日期，技能文件内容保持一致。
+- 总览、交接图、像素回放和 GIF 显示快照交付、退回、返工和验收。长回放优先保留验收事件。
+- 新增两只实现蜂、六只复核蜂的双语离线实测回放。两封跨组信都收到匹配答复。首验找出 4 处边界错误，两组各返工一次，复验 18 项全部通过。
+
 ## v1.3.5 · 2026-12-12
 
 [English guide](README.md) · [中文说明](README.zh-CN.md) · [Run data / 实测数据](docs/HANDOFFS.md) · [Changes since v1.3.1](https://github.com/chd44/codex-swarm/compare/v1.3.1...v1.3.5)

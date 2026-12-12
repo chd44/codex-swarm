@@ -34,6 +34,7 @@ function verified(state,t) {
   return dir;
 }
 export function taskCwd(state,t) {
+  if(t.reviewOf)return snapshotCwd(state,t);
   if(t.worktreeDiscarded)throw Error('该工作树已丢弃，请显式重跑成员以从当前 HEAD 重建');
   if(!t.worktree && (state.mode!=='workspace-write' || t.workspace!=='worktree'))return state.cwd;
   let root;
@@ -90,6 +91,69 @@ export function worktreeDiff(state,t) {
   const {revision,files,patch}=review(state,t);
   return {revision,files,diff:patch.toString()};
 }
+// A reviewer runs in a private export of the same Git tree used by Diff.
+// Keep an independent index and never hand the writer's live path to a reviewer.
+export function makeSnapshot(state,source,expectedRevision) {
+  const {revision,tree,files}=review(state,source);
+  if(expectedRevision&&revision!==expectedRevision)throw Error('验收版本已变化，请重新验收');
+  if(!files.length)throw Error('工作树没有待验收的改动');
+  const dir=source.worktree.path;
+  const root=fs.realpathSync(value(state.cwd,['rev-parse','--show-toplevel']));
+  const sub=path.relative(root,fs.realpathSync(state.cwd));
+  if(sub&&files.some(f=>!f.startsWith(sub+'/')))throw Error('快照含授权目录之外的改动');
+  const base=fs.realpathSync(state.runDir);
+  const dest=fs.mkdtempSync(path.join(base,'snapshot-'));
+  const tmp=fs.mkdtempSync(path.join(base,'snapshot-index-'));
+  try{
+    const options={index:path.join(tmp,'index')};
+    const subtree=sub?tree+':'+sub:tree;
+    git(dir,['read-tree',subtree],options);
+    const entries=git(dir,['ls-files','--stage','-z'],options).toString().split('\0').filter(Boolean);
+    if(entries.some(e=>!/^1(?:00644|00755|20000) /.test(e)))throw Error('快照暂不支持子模块');
+    // The original repository may enclose runDir. Stop git discovery at the export.
+    git(dest,['init','--quiet','--template=']);
+    git(dir,['checkout-index','--all','--prefix='+dest+path.sep],options);
+    const digest=snapshotDigest(dest);
+    return {key:path.basename(dest),revision,digest,files:files.map(f=>sub?f.slice(sub.length+1):f)};
+  }catch(e){
+    fs.rmSync(dest,{recursive:true,force:true});
+    throw e;
+  }finally{fs.rmSync(tmp,{recursive:true,force:true});}
+}
+
+function snapshotDigest(root) {
+  const hash=createHash('sha256');
+  function scan(dir) {
+    for(const name of fs.readdirSync(dir).sort()){
+      const file=path.join(dir,name),st=fs.lstatSync(file);
+      if(name==='.git'&&dir===root&&st.isDirectory())continue;
+      hash.update(JSON.stringify([path.relative(root,file),st.mode,st.isFile()?st.size:null]));
+      if(st.isDirectory())scan(file);
+      else if(st.isSymbolicLink()){
+        const link=fs.readlinkSync(file);
+        let target;
+        try{target=fs.realpathSync(file);}catch{throw Error('快照含无效链接');}
+        if(path.isAbsolute(link)||!within(root,path.resolve(dir,link))||!within(root,target)||within(path.join(root,'.git'),target))
+          throw Error('快照链接超出验收目录');
+        hash.update(JSON.stringify(link));
+      }else if(st.isFile())hash.update(fs.readFileSync(file));
+      else throw Error('快照含不支持的文件');
+    }
+  }
+  scan(root);
+  return hash.digest('hex');
+}
+
+export function snapshotCwd(state,t) {
+  const snap=t.snapshot;
+  if(t.workspace!=='read-only'||!snap||!/^snapshot-[a-zA-Z0-9]{6}$/.test(snap.key))
+    throw Error('验收快照不可用，请重新验收');
+  const dir=path.join(fs.realpathSync(state.runDir),snap.key);
+  if(!fs.existsSync(dir)||fs.realpathSync(dir)!==dir||!fs.lstatSync(path.join(dir,'.git'),{throwIfNoEntry:false})?.isDirectory()||
+     snapshotDigest(dir)!==snap.digest)throw Error('快照缺失或已变化，请重新验收');
+  return dir;
+}
+
 // Resolve existing directory components even when the leaf is a new file.
 function canonicalTarget(file){
   if(fs.existsSync(file))return fs.realpathSync.native(file);
@@ -117,7 +181,8 @@ export function restoreCleanWorkspace(state,t,tree){
 }
 export function applyWorktree(state,t,revision) {
   const change=review(state,t);
-  if(!revision || change.revision!==revision)throw Error('改动已变化，请重新查看 Diff');
+  if(!revision || change.revision!==revision)
+    throw Object.assign(Error('改动已变化，请重新查看 Diff'),{code:'REVISION_CHANGED'});
   if(!change.files.length)throw Error('没有待合回的改动');
   const root=fs.realpathSync(value(state.cwd,['rev-parse','--show-toplevel']));
   const run=fs.realpathSync.native(state.runDir);

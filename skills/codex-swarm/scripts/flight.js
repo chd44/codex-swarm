@@ -9,7 +9,7 @@ function flightPaths(events,first,last,focus=''){
     if(i<first)continue;
     let a=from,b=agent.id;
     if(kind==='mailReply'){a=agent.id;b=senders.get(mailId);}
-    else if(!['assign','handoff','mailQueued'].includes(kind))continue;
+    else if(!['assign','handoff','mailQueued','snapshotSent','reviewPassed','reviewReturned','reviewBlocked'].includes(kind))continue;
     if(!a||!b||a===b||a==='@user'||b==='@user'||focus&&a!==focus&&b!==focus)continue;
     paths.push({from:a,to:b,index:i,kind});
   }
@@ -34,7 +34,7 @@ function flightBeats(events,focus){
   const beats=[];
   for(const i of flightSteps(events,focus)){
     const prev=beats.at(-1),e=events[i];
-    if(!focus&&prev&&['assign','handoff','start','mailQueued','mailReply'].includes(e.kind)
+    if(!focus&&prev&&['assign','handoff','snapshotSent','start','mailQueued','mailReply'].includes(e.kind)
       &&e.kind===events[prev.first].kind&&e.at-events[prev.first].at<=300)prev.last=i;
     else beats.push({first:i,last:i});
   }
@@ -67,14 +67,23 @@ function replyIds(events,last){
   return new Set(letters.values());
 }
 function stations(bees,ids,replying,paused){
-  const reasons={paused:'已暂停',task:'等上游',blocked:'受阻',limit:'等并发',budget:'等预算',mail:'等回信',rate:'限流',workspace:'等写入'};
+  const reasons={review:'等验收',paused:'已暂停',task:'等上游',blocked:'受阻',limit:'等并发',budget:'等预算',mail:'等回信',rate:'限流',workspace:'等写入'};
   return bees.map(t=>{
     const role=roleOf(t),status=effectiveStatus(t,bees),n=ids.indexOf(t.id);
     const active=['running','starting'].includes(status)||replying.has(t.id);
     const wait=waitInfo(t,bees,paused);
-    const label=t.stalled?'疑似停滞':replying.has(t.id)?'回信中':reasons[wait?.kind]||
-      (status==='running'?(role==='queen'?'分工中':ROLES[role][1]):status==='queued'?'待启动':statuses[status]||status);
-    return {id:t.id,n,role,title:t.title,active,label,kind:active?'busy':status,reason:wait?.text};
+    const stage=t.acceptance?.stage||t.reviewStage,verdict=t.verdict?.kind||t.verdictKind;
+    const working=t.reviewOf?((t.snapshot?.round||t.reviewRound)?'复验中':'验收中'):
+      stage==='reworking'?'返工 · '+t.reworkCount:role==='queen'?'分工中':ROLES[role][1];
+    const outcome=({pass:'复核通过',return:'已退回',blocked:'验收受阻'})[verdict]||
+      ({checking:'等验收',passed:'待合回',applied:'已合回',blocked:'需处理',reworking:'等复验'})[stage];
+    const label=t.stalled?'疑似停滞':replying.has(t.id)?'回信中':active?working:
+      status==='done'&&outcome||reasons[wait?.kind]|| (status==='queued'?'待启动':statuses[status]||status);
+    const held=stage==='blocked'||verdict==='blocked'||verdict==='return';
+    // A writer's turn can end while its repair still awaits group review.
+    const awaiting=status==='done'&&['checking','reworking'].includes(stage);
+    const kind=active?'busy':held?'blocked':awaiting?'queued':status;
+    return {id:t.id,n,role,title:t.title,active,label,kind,reason:wait?.text,stage,verdict,reviewOf:t.reviewOf};
   });
 }
 function shortText(ctx,str,max){
@@ -183,7 +192,26 @@ function paintFlight(ctx,art,layout,bees,paths,clock,focus,still=false){
   function paper(x,y,type,s,angle){
     at(x,y,s,angle);glow(0,0,26,'#ffce547d');
     if(type==='card'){scroll(0,10,3)}
-    else{
+    else if(type==='snapshotSent'){
+      // Open folder with two pages of code.
+      rect(-13,-7,26,17,'#142637');rect(-12,-10,12,5,'#142637');
+      rect(-11,-9,10,5,'#68ccff');rect(-12,-6,24,15,'#368ac1');
+      rect(-8,-11,13,13,'#fff6ce');rect(-4,-13,13,14,'#c4edff');
+      for(let i=0;i<3;i++)rect(-2,-11+i*3,[8,5,7][i],1,'#386791');
+      rect(-12,-2,24,11,'#7cddff');rect(-12,-2,24,2,'#d0f8ff');
+      for(const side of [-1,1])for(let i=0;i<3;i++){
+        rect(side*(4+i)-1,1+i,2,2,'#195178');rect(side*(6-i)-1,3+i,2,2,'#195178');
+      }
+    }else if(type.startsWith('review')){
+      const pass=type==='reviewPassed',back=type==='reviewReturned';
+      const color=pass?'#4ace90':back?'#ff735f':'#ffc353';
+      rect(-10,-8,20,16,'#302232');rect(-8,-10,16,20,'#302232');
+      rect(-9,-7,18,14,color);rect(-7,-9,14,18,color);rect(-7,-7,14,14,cream);
+      if(pass)tick(-5,0,'#18643e');
+      else if(back)for(let i=0;i<9;i++){
+        rect(i-5,i-5,3,3,'#bb3539');rect(3-i,i-5,3,3,'#bb3539');
+      }else{rect(-1,-5,3,6,'#783e22');rect(-1,3,3,2,'#783e22');}
+    }else{
       const isResponse=type==='ok',face=isResponse?'#ccffd0':'#ffedb8',edge=isResponse?'#4aa474':'#dd823c';
       rect(-11,-6,22,14,'#39212a');rect(-10,-7,20,16,'#39212a');
       rect(-10,-5,20,12,edge);rect(-9,-6,18,13,face);rect(-9,6,18,1,edge);
@@ -204,7 +232,22 @@ function paintFlight(ctx,art,layout,bees,paths,clock,focus,still=false){
     for(const xx of [-20,15]){rect(xx,2,5,9,'#291822');rect(xx+1,3,3,7,'#875133');rect(xx+1,4,1,5,'#cf8450')}
     plank(-24,0,48,6);plank(-27,-3,54,6);
     const j=Math.floor(clock*1.85+bee.n*.543)%4;
-    if(i===1){
+    if(bee.stage==='reworking'&&busy){
+      // The repair bench pulses in time with the builder's tapping motion.
+      const q=(clock*.93+bee.n*.381)%1,down=peak((q-.25)/.44)**2;
+      rect(10,-8,15,5,'#214b62');rect(11,-9,13,3,'#75def4');rect(6,-5,7,2,'#db8e4c');
+      at(12,-9,1,-.95+down*1.25);rect(0,-13,3,13,'#774122');rect(1,-12,1,11,'#ffb64d');
+      rect(-4,-16,12,6,'#152936');rect(-3,-15,10,4,'#96bacc');rect(-3,-15,10,1,'#fff7db');ctx.restore();
+      if(down>.45)sparkle(20,-12,3+down*2,gold);
+      book(-25,-7,'#bc6146');
+    }else if(bee.reviewOf){
+      scroll(18,-3,3,bee.verdict==='pass'?3:busy?j:0);
+      book(-25,-7,'#3580aa');book(-23,-11,'#3eb79b');
+      if(busy){
+        const scan=-21+Math.round(10*wave(clock*.7+bee.n*.12));
+        rect(10,scan,17,1,'#8afff9');glow(18,scan,12,'#a8f7ff75');
+      }else if(bee.verdict)paper(20,-14,bee.verdict==='pass'?'reviewPassed':bee.verdict==='return'?'reviewReturned':'reviewBlocked',.72,0);
+    }else if(i===1){
       book(-25,-7,'#336c83');book(-24,-11,'#e69f4e');
       if(bee.n%2===1)book(-26,-15,'#499282');
       rect(5,-5,19,2,'#ffd599');rect(8,-6,12,1,'#fff5cd');
@@ -252,13 +295,16 @@ function paintFlight(ctx,art,layout,bees,paths,clock,focus,still=false){
       const arc=4*q*(1-q);
       return [mix(a.x+dx,b.x+(vertical?dx:-dx),q)+(vertical?side*13*arc:0),mix(a.y,b.y,q)-(vertical?0:rise*arc)];
     };
-    const color=kind==='mailReply'?'#aff8ad':kind==='mailQueued'?'#88efff':gold;
+    const color=({snapshotSent:'#80ddff',reviewPassed:'#95ffc0',reviewReturned:'#ff927e',
+      reviewBlocked:'#ffd566',mailReply:'#aff8ad',mailQueued:'#88efff'})[kind]||gold;
     ctx.save();ctx.strokeStyle=color;ctx.lineWidth=1.8;ctx.setLineDash([3,5]);ctx.lineDashOffset=-clock*12;
     ctx.beginPath();ctx.moveTo(...point(0));
     for(let j=1;j<=32;j++)ctx.lineTo(...point(j/32));
     ctx.stroke();ctx.restore();
-    touch(from,{face:side,p,color,label:'交给 '+mark(to)});
-    touch(to,{face:vertical?side:-side,p,color,label:'接收 '+mark(from),receive:true});
+    const verbs=({snapshotSent:['代码给','验收'],reviewReturned:['退回','收意见'],
+      reviewPassed:['通过','获通过'],reviewBlocked:['受阻','需核对']})[kind]||['交给','接收'];
+    touch(from,{face:side,p,color,label:verbs[0]+' '+mark(to)});
+    touch(to,{face:vertical?side:-side,p,color,label:verbs[1]+' '+mark(from),receive:true});
     parcels.push({kind,point,p,side,color});
   }
   for(const b of bees){
@@ -305,7 +351,8 @@ function paintFlight(ctx,art,layout,bees,paths,clock,focus,still=false){
     }
     const [x,y]=point(q);
     glow(x,y,23,color+'88');
-    paper(x,y,kind==='handoff'?'card':kind==='mailReply'?'ok':'mail',.9*unit,side*.25*(2*q-1));
+    const type=kind==='handoff'?'card':kind==='mailReply'?'ok':kind;
+    paper(x,y,type,.9*unit,side*.25*(2*q-1));
   }
   for(const draw of plates)draw();
   ctx.restore();

@@ -290,3 +290,12 @@ dialog input:not([type=checkbox]),dialog select,dialog textarea{width:100%;margi
 @media (prefers-reduced-motion:reduce){
   *,*::before,*::after{animation:none!important;transition:none!important}
 }
+
+/* One row per independent snapshot verifier. */
+.reviewCard{display:grid;gap:6px;padding:12px;margin:7px 0;border:1px solid var(--seam-2);border-left:3px solid var(--tone);background:var(--wax);border-radius:var(--radius);overflow-wrap:anywhere}
+.reviewHead,.reviewRow{display:flex;align-items:center;gap:6px 10px;flex-wrap:wrap}
+.reviewHead{justify-content:space-between}
+.reviewWho{font-weight:600;max-width:100%;overflow-wrap:anywhere;white-space:normal;text-align:left;font-size:13px;padding:2px 8px}
+.reviewRow{border-top:1px solid var(--seam);padding-top:7px;font-size:13px}
+.reviewMeta,.reviewRow small{color:var(--soft);font-size:12px;font-variant-numeric:tabular-nums}
+.reviewReason{margin:0;color:var(--ink);font-size:13px;white-space:pre-wrap}

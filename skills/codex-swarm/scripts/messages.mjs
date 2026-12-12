@@ -30,6 +30,18 @@ export class Mailroom {
     }
   }
   member(id){return this.host.all().find(t=>t.id===id);}
+  discarded(t){
+    return t?.worktreeDiscarded||(t?.reviewOf&&this.member(t.reviewOf)?.worktreeDiscarded);
+  }
+  expireDiscarded(){
+    for(const m of this.mail){
+      if(m.status!=='queued')continue;
+      const sender=this.member(m.from),recipient=this.member(m.to);
+      if(!this.discarded(sender)&&!this.discarded(recipient))continue;
+      m.status='failed';m.ended=Date.now();m.error='关联工作树已丢弃，留言未投递';
+      this.host.record(recipient||sender,'mailFailed',m.error,m.from,{mailId:m.id});
+    }
+  }
   roster(t){
     return '你是 '+address(t)+'。成员：'+this.host.all().map(n=>address(n)+'（'+n.title+'）').join('、')+
       '。工作途中可在进度消息中单独写一行“发送 @实际成员名 消息正文”，发完可继续工作。常规交付时仍可在最终答复中写“@实际成员名 具体问题或答复”，用一行写全一条留言。调度器在本轮结束后真实投递。已解决时直接结束，避免反复致谢。引用其他人的提及请使用引用行或代码块。';
@@ -56,8 +68,8 @@ export class Mailroom {
   }
   followup(t,text){
     if(!text?.trim())throw Error('请输入追问内容');
+    if(this.discarded(t))throw Error('成员工作树已丢弃，请显式重跑以重建');
     if(['stopping','stopped','failed'].includes(t.status))throw Error('成员已停止或失败，请先恢复该成员');
-    if(t.worktreeDiscarded)throw Error('成员工作树已丢弃，请显式重跑以重建');
     this.host.thawIdle();
     const id=randomUUID();
     const m={id,chain:id,depth:1,from:'@user',to:t.id,body:text.trim(),status:'queued',created:Date.now()};
@@ -73,7 +85,7 @@ export class Mailroom {
     for(const {index,raw,visible} of recipients.visibleLines(text)){
       // A send or receipt is a single instruction, even when its body
       // mentions a second member. Never reinterpret it as a new letter.
-      if(/^发送 @[a-zA-Z0-9_-]+\s+/.test(raw)||/^回执 [\da-f-]{36}\s+/i.test(raw)){
+      if((t.reviewOf&&/^验收(?:\s|$)/.test(raw))||/^发送 @[a-zA-Z0-9_-]+\s+/.test(raw)||/^回执 [\da-f-]{36}\s+/i.test(raw)){
         skip.add(index);continue;
       }
       if(turn&&this.mail.some(m=>m.sourceTurn===turn&&m.from===t.id&&m.body===raw)){
@@ -257,8 +269,24 @@ export class Mailroom {
   }
   // Ordinary handoffs wait for the recipient's normal task to finish. It can then continue in the same thread.
   // Queued/stopped workers never bypass dependencies or the user's explicit stop.
-  ready(m){return m.status==='queued' && this.member(m.to)?.status==='done';}
+  ready(m){
+    const recipient=this.member(m.to);
+    return m.status==='queued'&&recipient?.status==='done'&&!this.discarded(recipient);
+  }
+  // Count each independent letter once, even when several dependent checks
+  // need its answer. Steering an active turn does not require a new turn.
+  budgetBlock(){
+    const {s,dispatch}=this.host;
+    if(s.turnBudget==null||s.paused||s.connection!=='ready'||s.planner?.streaming||dispatch.available()>0)return;
+    const pending=this.mail.filter(m=>this.ready(m)&&!this.jobs.has(m.to));
+    if(!pending.length)return;
+    const reserved=s.tasks.filter(t=>t.status==='queued'&&t.recheckReserved).length;
+    const minimum=s.turnsUsed+reserved+pending.length;
+    return {pending:pending.length,needed:minimum-s.turnBudget,reserved,minimum,
+      recipients:[...new Set(pending.map(m=>m.to))]};
+  }
   dispatch(){
+    this.expireDiscarded();
     for(const m of this.mail){
       const recipient=this.member(m.to);
       const allowInline=m.sourceTurn || (m.from==='@user' && (recipient!==this.host.s.planner || this.jobs.has(m.to)));
@@ -346,7 +374,7 @@ export class Mailroom {
       if(this.jobs.get(t.id)!==job)return;
       job.thread=thread;m.thread=thread;m.effectiveModel=actualModel;
       const summaries=t===this.host.s.planner&&m.from==='@user'
-        ?this.host.s.tasks.filter(n=>n.result):[];
+        ?this.host.s.tasks.filter(n=>n.result&&!this.discarded(n)):[];
       const included=t===this.host.s.planner?summaries.filter(n=>n.result.length<=2000).map(n=>n.id):[t.id];
       const context=restore?'从保存的任务记录恢复。总目标：'+this.host.s.goal+'\n原分工：'+t.instruction+
         '\n此前交付：'+(t===this.host.s.planner?this.planContext():t.result)+'\n相关通信：'+this.history([t.id],included)+'\n':'';

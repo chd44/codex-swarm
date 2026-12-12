@@ -222,6 +222,79 @@ for (const width of [370, 430, 1100]) await check('no horizontal overflow at ' +
   ok(!bad.length, bad.join(', '));
   return 'all four views fit';
 });
+
+if(!baselineOnly)await check('review cards, Diff and limits respect holds, zero and viewer permissions',async()=>{
+  await browser.open(base+'/#demo',368);
+  const result=await evaluate(`(async()=>{
+    const save=state,oldApi=api;
+    const build={...state.tasks[0],id:'build',dependencies:[],status:'done',worktree:{path:'local',pendingFiles:1},
+      acceptance:{stage:'blocked',reason:'缺少依赖',revision:'abcdef1234567890'},reworkCount:1};
+    const qa={...state.tasks[1],id:'qa',status:'done',dependencies:['build'],reviewOf:'build',
+      snapshot:{revision:build.acceptance.revision,files:['one'],commands:[{exitCode:1}]},verdict:{kind:'blocked',reason:'缺少依赖'}};
+    try{
+      state={...save,mode:'workspace-write',tasks:[build,qa],messages:[],maxReworks:0};
+      render();
+      const card=$('overview').querySelector('.reviewCard');
+      const flags=[card?.textContent.includes('abcdef123456'),card?.textContent.includes('@qa'),card?.textContent.includes('受阻'),
+        document.documentElement.scrollWidth<=innerWidth+1];
+      openDetail('build');
+      flags.push(!!document.querySelector('[data-key="act:recheck"]'));
+      api=async()=>({files:['one'],diff:'one',revision:build.acceptance.revision,canApply:false});
+      await openReview(build);flags.push($('submit').textContent==='关闭',$('fields').textContent.includes('验收'));$('dialog').close();
+      $('limits').click();flags.push($('f-maxReworks')?.value==='0');$('dialog').close();
+      state.viewOnly=true;render();
+      flags.push(!document.querySelector('[data-key="act:recheck"]'),$('limits').hidden);
+      state={...state,turnBudget:4,turnsUsed:3,tasks:[{...build,status:'running',acceptance:{stage:'reworking'}},
+        {...qa,status:'queued',recheckReserved:true,verdict:null,snapshot:null}]};
+      render();
+      flags.push($('dispatchText').textContent.includes('复验预留 1 轮'),$('dispatchText').textContent.includes('已派 3 / 4 轮'),
+        document.documentElement.scrollWidth<=innerWidth+1);
+      state.tasks[0]={...build,reviewStage:'reworking',acceptance:null};
+      render();
+      flags.push($('overview').querySelector('.reviewCard')?.textContent.includes('等待复验'));
+      return flags;
+    }finally{api=oldApi;state=save;closeDetail();render();}
+  })()`);
+  ok(result.every(Boolean),JSON.stringify(result));
+  return '368px, code revision, gated Diff, zero rework cap, no viewer writes';
+});
+
+if(!baselineOnly)await check('review recovery requires confirmation and budget suggestions leave the limit untouched',async()=>{
+  await browser.open(base+'/#demo',368);
+  const result=await evaluate(`(async()=>{
+    const save=state,oldApi=api,oldAction=action,flags=[],sent=[];
+    const build={...state.tasks[0],id:'build',dependencies:[],status:'stopped',worktree:{path:'local',pendingFiles:1},
+      acceptance:{stage:'blocked',reason:'返工未完成'},reworkCount:1,reviewRequired:true};
+    const qa={...state.tasks[1],id:'qa',status:'stopped',dependencies:['build'],reviewOf:'build'};
+    const revision='abcdef1234567890';
+    try{
+      state={...save,mode:'workspace-write',tasks:[build,qa],messages:[],turnBudget:16,turnsUsed:10,
+        mailBudget:{pending:2,reserved:6,needed:2,minimum:18,recipients:['a','b']}};
+      api=async()=>({files:['example.txt'],diff:'+ manual edits',revision,canApply:false});
+      action=async data=>sent.push(data);
+      render();openDetail('build');
+      flags.push($('dispatchText').textContent.includes('回信还差 2 轮'),document.documentElement.scrollWidth<=innerWidth+1);
+      $('limits').click();
+      const suggest=$('fields').querySelector('button');
+      flags.push(!!suggest,$('f-turnBudget').value==='16');suggest?.click();await Promise.resolve();
+      flags.push($('f-turnBudget').value==='18',sent.length===0,state.turnBudget===16);$('cancel').click();
+      const recover=document.querySelector('[data-key="act:recheck"]');
+      flags.push(!!recover,recover?.textContent.includes('保留'));
+      if(recover){
+        await recover.onclick();
+        flags.push($('fields').textContent.includes('manual edits'),$('fields').textContent.includes('abcdef123456'),sent.length===0);
+        $('submit').click();await Promise.resolve();await Promise.resolve();
+        flags.push(sent.length===1,sent[0]?.op==='recheck',sent[0]?.revision===revision);
+      }
+      state.viewOnly=true;render();
+      flags.push(!document.querySelector('[data-key="act:recheck"]'),$('limits').hidden);
+      return flags;
+    }finally{if($('dialog').open)$('dialog').close();action=oldAction;api=oldApi;state=save;closeDetail();render();}
+  })()`);
+  ok(result.every(Boolean),JSON.stringify(result));
+  return 'manual Diff and revision, explicit +2, no automatic writes';
+});
+
 await browser.close();
 for (const [pass, name, detail] of results) console.log((pass ? 'PASS ' : 'FAIL ') + name + (detail ? '  — ' + detail : ''));
 process.exit(results.every(r => r[0]) ? 0 : 1);
