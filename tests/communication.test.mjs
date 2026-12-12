@@ -3,11 +3,11 @@ import { EventEmitter } from 'node:events';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import vm from 'node:vm';
-import { Swarm } from '../scripts/engine.mjs';
-import { recipients } from '../scripts/messages.mjs';
+import { Swarm } from '../skills/codex-swarm/scripts/engine.mjs';
+import { recipients } from '../skills/codex-swarm/scripts/messages.mjs';
 
 const nextTick = () => new Promise(resolve => setImmediate(resolve));
-const script = name => readFileSync(new URL('../scripts/'+name, import.meta.url),'utf8');
+const script = name => readFileSync(new URL('../skills/codex-swarm/scripts/'+name, import.meta.url),'utf8');
 
 function fixture(spec) {
   const api = new EventEmitter();
@@ -251,14 +251,42 @@ test('live send accepts one explicit progress line once and submits to the runni
   assert.equal(steers.length,1);assert.equal(steers[0].expectedTurnId,'b1');
   assert.equal(f.mail.mail.length,1);assert.equal(f.mail.mail[0].accepted,true);
   assert.equal(f.mail.finalText(f.a,'发送 @b 接收口令','a1'),'');
-  f.finish('tb','收到');assert.equal(f.mail.mail[0].status,'handled');
+  f.finish('tb','回执 '+f.mail.mail[0].id+' 收到');assert.equal(f.mail.mail[0].status,'handled');
+});
+test('ordinary mentions only route on sender completion and use a separate reply turn',async()=>{
+  const f=fixture([['a','running'],['b','running']]);
+  Object.assign(f.a,{turn:'a1',thread:'ta'});Object.assign(f.b,{turn:'b1',thread:'tb'});
+  f.api.emit('notice','item/completed',{threadId:'ta',turnId:'a1',item:{type:'agentMessage',text:'@b 核对'}});
+  assert.equal(f.state.messages.length,0);assert.equal(f.calls.length,0);
+  f.api.emit('notice','turn/completed',{threadId:'ta',turn:{id:'a1',status:'completed'}});
+  assert.equal(f.state.messages[0].status,'queued');assert.equal(f.state.turnsUsed,0);
+  f.finish('tb','初次交付');await nextTick();
+  assert.equal(f.state.turnsUsed,1);
+  assert.equal(f.calls.filter(c=>c.method==='turn/start').length,1);
+  assert.equal(f.calls.some(c=>c.method==='turn/steer'),false);
+});
+test('a late rejection of a worker live send cannot claim the original answer or retry silently',async()=>{
+  const f=fixture([['a','running'],['b','running']]);
+  Object.assign(f.a,{turn:'a1',thread:'ta'});Object.assign(f.b,{turn:'b1',thread:'tb'});
+  let reject;
+  const calls=[];
+  f.api.call=(method,p)=>{calls.push([method,p.expectedTurnId]);return new Promise((_,no)=>{reject=no;});};
+  f.api.emit('notice','item/completed',{threadId:'ta',turnId:'a1',item:{type:'agentMessage',text:'发送 @b 交付'}});
+  f.finish('tb','与该消息无关的结果');
+  reject(Error('turn ended'));await nextTick();
+  f.finish('ta','发送 @b 交付');await nextTick();
+  assert.deepEqual(calls,[['turn/steer','b1']]);assert.equal(f.state.turnsUsed,0);
+  assert.equal(f.state.messages.length,1);
+  const [m]=f.state.messages;
+  assert.equal(m.status,'failed');assert.match(m.error,/turn ended/);
+  assert.equal(m.reply,undefined);assert.equal(m.turnResult,undefined);
 });
 test('a late live-send acknowledgement is bound to its original turn',async()=>{
   const f=fixture([['a','running'],['b','running']]);
   Object.assign(f.b,{turn:'b1',thread:'tb'});
   let ack;f.api.call=()=>new Promise(resolve=>{ack=resolve;});
   f.mail.progress(f.a,'发送 @b 交付','a1');
-  f.finish('tb','完成');ack();await nextTick();assert.equal(f.mail.mail[0].status,'handled');
+  f.finish('tb','回执 '+f.mail.mail[0].id+' 完成');ack();await nextTick();assert.equal(f.mail.mail[0].status,'handled');
   f.b.status='running';f.b.turn='b2';await assert.rejects(f.swarm.action({op:'steer',id:'b',turn:'b1',text:'late'}),/已经结束/);
 });
 
@@ -336,12 +364,12 @@ test('coordinator sees current worker deliverables after reopening an automatica
   assert.match(f.calls.at(-1).params.input[0].text,/@a：验收值为 47/);
 });
 
-test('user follow-up injected into an active worker returns the actual turn output',async()=>{
+test('user follow-up injected into an active worker returns only its own explicit reply',async()=>{
   const f=fixture([['a','running']]);
   f.a.thread='original-thread';f.a.turn='original-turn';
   f.api.call=async(method,p)=>{assert.equal(method,'turn/steer');assert.equal(p.expectedTurnId,'original-turn');return {};};
   const receipt=await f.swarm.action({op:'followup',id:'a',text:'请补充来源'});
-  await nextTick();f.finish('original-thread','已补充来源');
+  await nextTick();f.finish('original-thread','任务报告\n回执 '+receipt.id+' 已补充来源');
   const m=f.mail.mail.find(m=>m.id===receipt.id);
   assert.equal(m.reply,'已补充来源');assert.equal(m.status,'handled');
 });

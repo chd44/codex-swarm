@@ -19,6 +19,25 @@ const bump = `fetch('/action',{method:'POST',headers:{Authorization:'Bearer demo
 const click = id => evaluate(`document.getElementById('${id}').click()`);
 const pickApi = `(document.querySelector('[data-member="api"] .memberOpen')||[...document.querySelectorAll('#records button')].find(b=>b.textContent.includes('@api')))?.click()`;
 
+if (!baselineOnly) await check('undelivered content and receipt status stay visible without a resend', async () => {
+  await browser.open(base + '/#demo', 430);
+  const result = await evaluate(`(()=>{
+    const save=state;
+    try {
+      state={...save,unsent:[{from:'api',to:'miss',body:'@miss 核对修订',error:'发件轮次未确认'}],
+        pendingProgress:[{from:'api',to:'ui',body:'@ui 暂存测试'}],
+        messages:[{id:'test',from:'api',to:'ui',status:'delivered',inline:true,body:'请核对'}]};
+      render();
+      const view=document.getElementById('overview');
+      return [view.textContent.includes('@miss 核对修订'),view.textContent.includes('未回执'),
+        document.getElementById('dispatchText').textContent.includes('暂存'),
+        [...view.querySelectorAll('button')].some(b=>b.textContent.includes('复制原文'))];
+    } finally {state=save;render();}
+  })()`);
+  ok(result.every(Boolean),JSON.stringify(result));
+  return 'review, copy, pending and missing receipt';
+});
+
 // Rebuilding a list on every poll used to throw keyboard focus back to <body>.
 await check('overview keeps keyboard focus while new activity arrives', async () => {
   await browser.open(base + '/#demo', 430);
@@ -148,6 +167,38 @@ if (!baselineOnly) {
     const acts = await evaluate(`[document.getElementById('memberChat').hidden,[...document.querySelectorAll('#detailBody .actions button')].map(b=>b.textContent)]`);
     ok(acts[0] && acts[1].every(t => t === '复制结果'), String(acts));
     return o[3] + '; detail actions ' + JSON.stringify(acts[1]);
+  });
+  await check('GIF export samples 200 steps, keeps the last step and freezes the selected speed', async () => {
+    await browser.open(base + '/#demo', 430);
+    await click('mapTab'); await click('hiveMode');
+    const info = await evaluate(`(async () => {
+      const agent = {id:'@plan', title:'Review', role:'queen', status:'done', dependencies:[]};
+      const timeline = Array.from({length:200}, (_, i) => ({
+        kind:'done', agent, at:1000 * i, message:'sample#' + (i + 1)
+      }));
+      state = {...state, planner:agent, tasks:[], messages:[], timeline};
+      const speed = document.getElementById('speed');
+      speed.value = '4×';
+      let blob;
+      URL.createObjectURL = file => { blob = file; return 'blob:test'; };
+      HTMLAnchorElement.prototype.click = function () {};
+      const pending = exportReplay();
+      speed.value = '0.5×';
+      speed.dispatchEvent(new Event('change'));
+      await pending;
+      const decoder = new ImageDecoder({data:await blob.arrayBuffer(), type:'image/gif'});
+      await decoder.tracks.ready;
+      const frames = decoder.tracks.selectedTrack.frameCount;
+      const {image} = await decoder.decode({frameIndex:frames - 1});
+      const durationMs = (image.timestamp + image.duration) / 1000;
+      image.close();
+      decoder.close();
+      return {frames,durationMs};
+    })()`);
+    // 100 odd steps plus step 200. At 4×, each has 3 frames and lasts 212.5 ms
+    // before rounding the accumulated GIF time to the nearest 10 ms.
+    ok(info.frames === 303 && info.durationMs === 21460, JSON.stringify(info));
+    return info.frames + ' decoded frames, ' + info.durationMs + ' ms';
   });
   for (const mode of ['flowMode', 'hiveMode']) await check('GIF export produces a well-formed file (' + mode + ')', async () => {
     await browser.open(base + '/#demo', 430);

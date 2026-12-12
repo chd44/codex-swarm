@@ -4,7 +4,7 @@ import {readFileSync,existsSync} from 'node:fs';
 import vm from 'node:vm';
 const ctx=vm.createContext({Blob,atob});
 for(const f of ['flight.js','hive.js']){
-  const file=new URL('../scripts/'+f,import.meta.url);
+  const file=new URL('../skills/codex-swarm/scripts/'+f,import.meta.url);
   if(existsSync(file))vm.runInContext(readFileSync(file,'utf8'),ctx);
 }
 const event=(kind,id,from,at,extra={})=>({kind,agent:{id,title:id,status:'running'},from,at,...extra});
@@ -63,9 +63,23 @@ test('burst replay coalesces only adjacent matching events, while tracking retai
   assert.deepEqual(Array.from(ctx.flightBeats(events,''),b=>b.last),[1,2,4,5]);
   assert.deepEqual(Array.from(ctx.flightBeats(events,'a'),b=>b.last),[0,3,4,5]);
 });
+test('hive groups transfers up to 300 ms from the first one, but tracking keeps each transfer',()=>{
+  const events=[0,300,301].map(at=>event('mailQueued','a','b',at));
+  const ranges=focus=>Array.from(ctx.flightBeats(events,focus),b=>[b.first,b.last]);
+  assert.deepEqual(ranges(''),[[0,1],[2,2]]);
+  assert.deepEqual(ranges('a'),[[0,0],[1,1],[2,2]]);
+});
 test('tracked caption selects the last related event up to the visible frame',()=>{
   const events=[event('assign','a','@plan',0),event('done','b',null,100),event('done','a',null,300)];
   assert.equal(ctx.flightCaption?.(events,1,'a'),events[0]);
   assert.equal(ctx.flightCaption(events,2,'a'),events[2]);
   assert.equal(ctx.flightCaption(events,1,''),events[1]);
+});
+
+test('a turn ending without a receipt stops the reply animation without inventing a return flight',()=>{
+  const events=[event('mailQueued','b','a',10,{mailId:'x'}),event('mailRead','b','a',11,{mailId:'x'}),
+    event('mailUnconfirmed','b',null,20,{mailId:'x'})];
+  assert.equal(ctx.replyIds(events,1).has('b'),true);
+  assert.equal(ctx.replyIds(events,2).size,0);
+  assert.equal(ctx.flightPaths(events,2,2).length,0);
 });

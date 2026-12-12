@@ -56,6 +56,7 @@ function render(){
     text.push(['failed','stopped'].includes(state.planner.status)?'分工中断，已保留只读记录':
       '蜂后仍在分工 · 已确认 '+state.tasks.length+' 项独立只读任务');
   }
+  if(state.pendingProgress?.length)text.push('暂存 '+state.pendingProgress.length+' 封，等待确认');
   if(state.cooldownUntil>Date.now())text.push('限流中，暂缓新任务');
   else if(state.recoveryLimit)text.push('逐步恢复 · 并发 '+state.recoveryLimit);
   if(state.turnBudget&&used>=state.turnBudget)text.push('预算已用完');
@@ -196,7 +197,7 @@ function detail(){
     const box=log('mail','成员通信（'+mail.length+'）');
     for(const m of mail.slice().reverse()){
       const item=element('div','mailItem tone-'+mailTone(m));
-      item.append(element('small','',(m.from==='@user'?'你':handle(m.from))+' → '+handle(m.to)+'　'+mailStatus(m.id)),element('p','event',m.body+(m.reply?'\n对方处理：'+m.reply:'')+(m.error?'\n'+m.error:'')));
+      item.append(element('small','',(m.from==='@user'?'你':handle(m.from))+' → '+handle(m.to)+'　'+mailStatus(m.id)),element('p','event',m.body+(m.reply?'\n'+(m.inline&&!m.receipt?'旧版轮次结果：':'答复：')+m.reply:'')+(m.error?'\n'+m.error:'')));
       box.append(item);
     }
     b.append(box);

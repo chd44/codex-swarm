@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 
-const launcher=fileURLToPath(new URL('../scripts/swarm.py',import.meta.url));
+const launcher=fileURLToPath(new URL('../skills/codex-swarm/scripts/swarm.py',import.meta.url));
 test('native platform without flock gets an actionable error before creating run data',ctx=>{
   const dir=mkdtempSync(path.join(tmpdir(),'swarm-platform-'));
   ctx.after(()=>rmSync(dir,{recursive:true,force:true}));
@@ -141,12 +141,18 @@ with patch.dict(main.__globals__, request=rpc), patch('subprocess.run') as mac, 
 
     launch('--resume-chat', '--continue-file', message, '--panel')
     assert len(tickets) == 1 and mac.call_count + other.call_count == 0
+    launch('--resume', run, '--begin-file', message, '--panel')
+    assert actions[-1]['op'] == 'begin' and actions[-1]['goal'] == message.read_text()
+    assert len(tickets) == 2 and mac.call_count + other.call_count == 0
+    launch('--resume-chat', '--panel')
+    assert len(actions) == 13 and len(tickets) == 3 and mac.call_count + other.call_count == 0
     launch('--resume-chat')
-    assert len(tickets) == 2 and mac.call_count + other.call_count == 1
+    assert len(tickets) == 4 and mac.call_count + other.call_count == 1
 `;
   const result = spawnSync('python3', ['-c', script, launcher, dir], {encoding: 'utf8'});
   assert.equal(result.status, 0, result.stderr);
   const responses = result.stdout.split('\n').filter(line => line.startsWith('{')).map(line => JSON.parse(line));
   assert.deepEqual(responses.filter(r => r.message).map(r => r.message), Array.from({length: 11}, (_, i) => i + 2));
-  assert.deepEqual(responses.filter(r => r.url), [{url: 'http://example.invalid/manager', watch: 'http://example.invalid/watch'}]);
+  const links = {url: 'http://example.invalid/manager', watch: 'http://example.invalid/watch'};
+  assert.deepEqual(responses.filter(r => r.url), [links, links, links]);
 });

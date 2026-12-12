@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
-import {Swarm} from '../scripts/engine.mjs';
+import {Swarm} from '../skills/codex-swarm/scripts/engine.mjs';
 
 const settle=()=>new Promise(done=>setImmediate(done));
 function hive(fields={}){
@@ -77,6 +77,25 @@ test('custom simultaneous limit and total attempt budget cover workers and repli
   assert.equal(s.turnBudget,3);
   await engine.action({op:'limits',parallelLimit:null,turnBudget:4});await settle();
   assert.equal(c.status,'running');assert.equal(s.turnsUsed,4);
+});
+test('a worker retry spends one more attempt only when it can launch',async()=>{
+  const {add,s,engine,finish,rpc}=hive({turnBudget:1});
+  const a=add('a');
+  engine.tick();await settle();
+  const first=a.turn;
+  await finish(a);
+  assert.equal(s.turnsUsed,1);
+  await engine.action({op:'retry',id:a.id});await settle();
+  assert.equal(a.status,'queued');assert.equal(a.waiting.kind,'budget');
+  assert.equal(s.turnsUsed,1);
+  assert.equal(rpc.filter(c=>c.method==='turn/start').length,1);
+  await engine.action({op:'limits',turnBudget:2});await settle();
+  assert.equal(a.status,'running');assert.notEqual(a.turn,first);
+  assert.equal(s.turnsUsed,2);
+  await engine.action({op:'limits',turnBudget:1});await settle();
+  assert.equal(a.status,'running');assert.equal(s.turnsUsed,2);
+  await finish(a);assert.equal(a.status,'done');
+  assert.equal(rpc.filter(c=>c.method==='turn/start').length,2);
 });
 test('429 pauses new dispatch then probes with one turn; no failed turn is silently retried',async()=>{
   const {engine,add,s,finish}=hive({parallelLimit:2});

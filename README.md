@@ -1,8 +1,14 @@
-# codex-swarm · v1.3.1
+# codex-swarm · v1.3.5
 
 [简体中文](README.zh-CN.md)
 
 Give the queen a goal in Codex or Antigravity. She picks a team. In the local panel you can see who is investigating, building or reviewing, then select one bee to follow its messages.
+
+**[Get v1.3.5](https://github.com/chd44/codex-swarm/releases/tag/v1.3.5)** · [Install the standalone skill](#quick-start) · [What changed](CHANGELOG.md)
+
+In one [15-worker test](docs/HANDOFFS.md), the queen finished planning in **9.70 s**. All 15 workers had started by **9.25 s**. Five reviewers returned **10 matching receipts for 10 messages**. We fixed the team size and let the queen choose the start order.
+
+### Watch an earlier review · v1.3.1
 
 [Replay this run offline](https://github.com/chd44/codex-swarm/releases/download/v1.3.1/codex-swarm-real.html) · [Watch the video](https://github.com/chd44/codex-swarm/releases/download/v1.3.1/swarm-live.mp4) · [Full GIF](https://github.com/chd44/codex-swarm/releases/download/v1.3.1/real-15-full.gif) · [Run evidence](docs/REAL-RUN.md)
 
@@ -18,15 +24,25 @@ Give the queen a goal in Codex or Antigravity. She picks a team. In the local pa
 
 Use macOS, Linux or WSL with Node.js 18+, Python 3.10+ and a signed-in Codex CLI on your PATH. The CLI must support `codex app-server`. Git is required for isolated worktrees. No package installation is required.
 
-**Start from a Codex chat.** For a fresh install of [v1.3.1](https://github.com/chd44/codex-swarm/releases/tag/v1.3.1), run these commands.
+**Choose one installation method.** If Codex already lists `codex-swarm`, keep your existing copy separate and avoid installing a second one.
+
+1. **From Codex**, send this to a chat with the skill installer available.
+   > Use $skill-installer to install https://github.com/chd44/codex-swarm/tree/v1.3.5/skills/codex-swarm
+2. **From a ZIP**, download the [standalone skill](https://github.com/chd44/codex-swarm/releases/download/v1.3.5/codex-swarm-v1.3.5.zip) and extract the single `codex-swarm` folder into `~/.agents/skills/`. Check that `~/.agents/skills/codex-swarm/SKILL.md` exists. The ZIP includes the runtime and art. You can remove the download.
+3. **From source**, use the following commands. Keep this checkout in place because the installer links to it.
 
 ```sh
-git clone --branch v1.3.1 https://github.com/chd44/codex-swarm.git
+git clone --depth 1 --branch v1.3.5 https://github.com/chd44/codex-swarm.git
 cd codex-swarm
 python3 install.py codex
+python3 scripts/swarm.py --version
 ```
 
-Open a new Codex chat and enter `$codex-swarm inspect this project’s test coverage and have a second worker review the findings`. Hosts with a slash entry also accept `/codex-swarm`. Open the panel link in the reply to see the assignments and messages.
+**Check the version without launching workers.** Open a new chat in your project and ask Codex to run only `python3 <skill-directory>/scripts/swarm.py --version` from the installed skill. Expect `codex-swarm 1.3.5`. If the skill is missing, restart Codex and check for duplicate copies. Check `node --version`, `python3 --version`, `codex login status` and `codex app-server --help` in the same environment. On Windows, install and run everything inside WSL.
+
+**Try it.** Enter `$codex-swarm inspect this project’s test coverage and have a second worker review the findings`. Hosts with a slash entry also accept `/codex-swarm`. Real work uses your Codex account. Open the watch link to see assignments and replies.
+
+The following terminal examples run from a source checkout. For a standalone installation, use the installed skill’s `scripts/swarm.py` path instead.
 
 **Read-only tour.** Two members inspect the checkout and a third collects their findings.
 
@@ -69,11 +85,23 @@ The board groups related messages and replies by default. Switch to chronologica
 
 [Recorded 15-worker dispatch](docs/media/dispatch-15.gif) · [08 only](docs/media/follow-08.gif) · [Handoffs and mentions](docs/DEMOS.md#graphs) · [Smaller MP4](docs/media/swarm-replay.mp4)
 
-## Dispatch during planning in v1.3.1
+## Dispatch during planning in v1.3.5
 
+- The queen can put additional team-wide rules in `common` once. The local scheduler includes them in each assignment. Workers already receive the full original goal. For an independent read-only duty clearly identified there, `instruction: null` refers to its original ID. The engine checks for a whole ID token and never expands ranges to create workers. Writes, dependencies and IDs absent from the goal require explicit instructions.
+- For independent read-only work with progress messages, `handoffs` defines shared sender and receiver instructions. Each entry in `links` connects one or more sender IDs to one receiver. Each complete link is eligible for dispatch after validation. If A and B both send to C, two free slots start A and C first. Under a single-slot limit, A and B can leave their messages before C starts. Scheduling adapts to limits without adding dependency edges.
+- Each ID is assigned once across the entire plan. A link helps peers find one another. Only an actual send creates a letter. Work that needs an upstream result belongs in `tasks` with explicit dependencies. Existing batch and individual plans remain supported.
 - Validated, explicitly read-only assignments without dependencies can start as the queen streams the final plan. For repeated inputs the queen can choose named IDs that share one instruction. Each ID launches once, subject to pause, budget, rate and concurrency limits.
-- Writes, dependent tasks and message delivery wait for the complete plan. Clients without a streaming final answer fall back to full-plan validation. The panel indicates when the roster is still growing.
+- The queen can list individual tasks or batches first. Once the shared instructions are complete, each delimited batch ID can start independently.
+- To send progress, put `发送 @review Please check` on its own line. Once both independent read-only assignments and the sending turn are confirmed, the engine can deliver to the recipient’s active turn before the queen finishes. If the recipient starts later, the saved message can still reach it after the sender finishes. Matching sends to the same recipient in one turn are deduplicated.
+- The panel shows **定稿前送达** only when the service confirms delivery while the queen is still planning (`acceptedDuringPlanning: true`). Check `receipt` separately for an answer. Pausing stops new deliveries. Messages to the queen, ordinary final-answer mentions and any new reply turns wait for full validation. If the plan fails, early deliveries remain in history and cannot be recalled. Pending letters are retained for review and never forwarded to a replacement team.
+- Writes and dependent tasks wait for the complete plan. Clients without a streaming final answer fall back to full-plan validation. The panel indicates when the roster is still growing.
 - Early reads count toward usage. An interrupted or inconsistent plan stops pending work and keeps earlier deliveries in the timeline. Let active reads finish or stop them before explicitly retrying the queen. Replanning can consume additional turns.
+
+## Message delivery and recovery
+
+- **Inline messages.** The service supplies a unique ID with each message added to an active turn. The recipient can reply on a separate final line using `回执 <id> <answer>`, with the supplied ID. A confirmed injection and matching reply produce `handled` and `receipt: true`. The main task report stays separate. A finished turn without a matching reply shows `delivered` (已送达 · 未回执). This state ends the wait without spending another turn. A dedicated reply turn can answer its own letter directly.
+- **After a restart.** Check `python3 scripts/swarm.py --status <run-directory>`. Entries in `pendingProgress` await validation. Validated, queued messages follow the usual pause, dependency and budget rules. Messages to unknown recipients and pending sends from an interrupted plan appear in `unsent`. Review or copy the original in 总览. A delivery with an uncertain outcome is flagged for review. The engine never automatically resends it or forwards provisional mail into a new plan.
+- **Context.** Downstream and restored tasks keep the questions, participants and distinct replies. Each member’s identical report appears once. Old inline results are identified as whole-turn output and carry no per-letter confirmation. Receipts identify the responding message but cannot establish factual correctness.
 
 ## Automatic dispatch and replay
 
@@ -101,7 +129,7 @@ python3 scripts/swarm.py --workspace . --resume-chat --continue-file followup.tx
 | Google Antigravity skill | `python3 install.py antigravity` | Enter `/codex-swarm` and a goal. The name leaves the native `/swarm` command available. |
 | Standalone CLI | `python3 scripts/swarm.py --help` | Use either quick-start command above. |
 
-The installer links the skill to this checkout, so keep the checkout in place. It preserves existing installations. For project scope, pass `--skills-dir .agents/skills` in the desired workspace and invoke the installer by its path. All three entry points use your local Codex CLI. Host discovery details are in the [Codex skill guide](https://developers.openai.com/codex/skills/) and [Antigravity skill guide](https://antigravity.google/docs/skills/).
+The source installer preserves existing installations. To upgrade a linked checkout, first check for local edits and verify which checkout the link targets. For a copied skill, move the old folder outside the discovery directories before installing the new one. For project scope, pass `--skills-dir .agents/skills` in the desired workspace and invoke the installer by its path. All three entry points use your local Codex CLI. Host discovery details are in the [Codex skill guide](https://developers.openai.com/codex/skills/) and [Antigravity skill guide](https://antigravity.google/docs/skills/).
 
 ## What each feature gives you
 
@@ -131,6 +159,8 @@ The built-in apply action checks a SHA-256 review revision, file conflicts and `
 node --test
 python3 scripts/swarm.py --help
 ```
+
+The complete runtime lives in [skills/codex-swarm](skills/codex-swarm). The root `scripts/swarm.py` forwards to the same launcher.
 
 Unit tests use disposable Git repositories and simulated Codex events. The CI matrix runs on macOS and Ubuntu with Node 18 and 22 and Python 3.10. The repository is distributed under the [MIT License](LICENSE). See [asset provenance](docs/ASSETS.md) for the pixel art and recorded media.
 

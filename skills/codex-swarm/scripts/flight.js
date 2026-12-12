@@ -62,7 +62,7 @@ function replyIds(events,last){
   for(let i=0;i<=last;i++){
     const e=events[i];
     if(e.kind==='mailRead')letters.set(e.mailId,e.agent.id);
-    if(e.kind==='mailReply'||e.kind==='mailFailed')letters.delete(e.mailId);
+    if(['mailReply','mailFailed','mailUnconfirmed'].includes(e.kind))letters.delete(e.mailId);
   }
   return new Set(letters.values());
 }

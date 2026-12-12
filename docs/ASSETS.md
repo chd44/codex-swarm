@@ -2,9 +2,9 @@
 
 | Paths | Source and preparation |
 | --- | --- |
-| `scripts/art/{queen,scout,builder,verifier,scribe,worker}.png` | Six roles from an image atlas generated for this project with OpenAI image generation. The atlas was split into cells, color-quantized, and centered on transparent canvases. |
-| `scripts/art/meadow.png` | A separate woodland apiary background generated for this project with OpenAI image generation, then resized and quantized. |
-| `scripts/art/flight.json` | A curated community-garden activity example. The public fixture uses illustrative timestamps, a generic model label, and newly written sample messages. |
+| `skills/codex-swarm/scripts/art/{queen,scout,builder,verifier,scribe,worker}.png` | Six roles from an image atlas generated for this project with OpenAI image generation. The atlas was split into cells, color-quantized, and centered on transparent canvases. |
+| `skills/codex-swarm/scripts/art/meadow.png` | A separate woodland apiary background generated for this project with OpenAI image generation, then resized and quantized. |
+| `skills/codex-swarm/scripts/art/flight.json` | A curated community-garden activity example. The public fixture uses illustrative timestamps, a generic model label, and newly written sample messages. |
 | `docs/media/swarm-replay.gif`, `docs/media/follow-08.gif` | v1.3.1 panel exports at 1× from an illustrative 15-worker app review. The second export follows the cart builder. |
 | `docs/media/click-to-follow.gif` | Screen capture of selection and playback in the offline v1.3.1 demo with a pointer highlight. |
 | `docs/media/dispatch-15.gif` | v1.3.1 export at 2× from a recorded run of 15 independent read-only tasks. No worker messages were part of this test. |

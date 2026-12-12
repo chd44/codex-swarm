@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import vm from 'node:vm';
 import { demoState } from './fixtures/demo-state.mjs';
 
-const script = name => readFileSync(new URL('../scripts/' + name, import.meta.url), 'utf8');
+const script = name => readFileSync(new URL('../skills/codex-swarm/scripts/' + name, import.meta.url), 'utf8');
 const plain = value => JSON.parse(JSON.stringify(value));
 function hive(globals = {}) {
   const context = vm.createContext({ ...globals });
@@ -153,4 +153,33 @@ test('partial deliveries while the queen is drafting are not shown as final resu
   assert.deepEqual(plain(nextSteps({workers,planner:{status:'running',streaming:true}})),[]);
   assert.equal(nextSteps({workers,planner:{id:'@plan',status:'stopped',streaming:true},manage:true})[0].id,'@plan');
   assert.equal(nextSteps({workers,planner:{status:'done'}})[0].id,'a');
+});
+
+test('only a confirmed pre-commit delivery carries the early label, separate from its receipt',()=>{
+  const messages=[
+    {id:'pending',inline:true,sentDuringPlanning:true,status:'delivering'},
+    {id:'late',inline:true,sentDuringPlanning:true,acceptedDuringPlanning:false,status:'delivered'},
+    {id:'early',inline:true,sentDuringPlanning:true,accepted:true,acceptedDuringPlanning:true,status:'delivering'},
+    {id:'answered',inline:true,accepted:true,acceptedDuringPlanning:true,receipt:true,status:'handled'}
+  ];
+  const {mailStatus}=hive({state:{messages}});
+  assert.doesNotMatch(mailStatus('pending'),/定稿前/);
+  assert.doesNotMatch(mailStatus('late'),/定稿前/);
+  assert.match(mailStatus('early'),/定稿前.*送达/);
+  assert.doesNotMatch(mailStatus('early'),/已回执/);
+  assert.match(mailStatus('answered'),/定稿前.*已回执/);
+});
+
+test('status and overview distinguish a missing receipt from an explicit answer and older turn summaries',()=>{
+  const messages=[
+    {id:'m',from:'a',to:'b',inline:true,status:'delivered'},
+    {id:'yes',from:'a',to:'b',inline:true,status:'handled',receipt:true},
+    {id:'old',from:'a',to:'b',inline:true,status:'handled'}
+  ];
+  const {mailStatus,nextSteps}=hive({state:{messages}});
+  assert.match(mailStatus('m'),/未回执/);
+  assert.match(mailStatus('yes'),/已回执/);
+  assert.match(mailStatus('old'),/旧版|未逐信确认/);
+  const steps=nextSteps({workers:[member('b','done')],messages,manage:true});
+  assert.ok(steps.some(s=>s.id==='b'&&s.action==='open'&&s.text.includes('未回执')));
 });

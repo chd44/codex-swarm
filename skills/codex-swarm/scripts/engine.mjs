@@ -102,13 +102,16 @@ export class Swarm {
     this.startedTurns=new Map();
     this.mailroom=new Mailroom(this);
     this.early=new Map();
+    this.earlyNotices=new WeakMap();
+    this.commentary=new WeakSet();
+    this.mailroom.resolvePending();
     this.stopPending();
     api.on('notice',(m,p)=>this.notice(m,p));
     api.on('disconnect',msg=>{
       clearTimeout(this.dispatch.timer);
       this.s.connection=msg;this.mailroom.disconnect(msg);
       for(const t of this.all().filter(active)) { t.status='failed';t.stalled=false;t.error=msg;this.record(t,'error',msg); }
-      this.changed();
+      this.mailroom.resolvePending();this.changed();this.checkpoint();
     });
   }
   thawIdle(){
@@ -207,12 +210,12 @@ export class Swarm {
   }
   prompt(t) {
     if(t===this.s.planner)return [
-      '你是 Codex Swarm 调度员。根据用户目标返回合乎 schema 的 JSON 计划，使用用户的语言。顶层 title 给整场任务起一个简洁具体的名称。选择必要数量的独立任务，可并行的任务不加依赖。任务 id 使用仅由英文小写字母、数字、连字符构成的简短可点名名称，保留 coordinator。复杂任务最后安排一个依赖各分支的汇总交付节点，简单任务可只有一个节点。每项要求要能独立执行，写入工作按不同文件分开。根据每项任务难度选择模型和推理强度，尊重用户点名的配置。普通任务优先基础模型和较低推理，复杂分析或验收按需提高。仅选择该型号支持的 effort；没有列出档位时填 null。标题写成简短具体的职责（不超过12个汉字）。assignment 表示是否承担独立验收：负责复查其他成员成果时用 verifier，其余用 worker。role 只选适合工作的像素形象：scout 调研或勘察，builder 构建或实现，verifier 验证或审校，scribe 写作或汇总，worker 其他。需要验证时分配明确验收职责。只能选择下列可用 ID。此轮只制定计划。',
-      '按目标自动确定最少必要分工。小任务只派一只，不凑人数。各分支独立且并行有收益时一次派出，无需分批。最多 20 名工蜂，汇总只依赖必要的上游。不要为轮次上限虚构依赖。',
-      '计划按 title、batches、tasks 顺序输出。独立只读分工写在前面，写完即会按记录启动。已派出的职责不能修改。工蜂都能看到原始用户目标，分工不要重复抄写输入或通用要求。',
-      '同一操作用于多个有简短编号的独立只读输入时，优先用 batches。每个批次只写一份共用标题、指令、角色、模型和强度，再在 ids 列出要分别处理的原始编号。每个编号独立交付，系统自动把当前编号和原始目标交给对应成员。不要把这些编号重复写进 tasks。批次只用于无需依赖、无需修改的独立任务。',
-      '其余分工和必要的汇总用 tasks，依赖可引用上述编号。没有内容的数组填 []。用户只需各项独立结果时无需再做汇总。',
-      'workspace 调研、分析和验收选 read-only。要改本机当前文件选 inherit，共享目录写任务会依次执行。独立实现可选 worktree，从 Git HEAD 开始，改动由用户审阅合回。不要同时修改同一文件。',
+      '你是 Codex Swarm 调度员。只返回用户语言的 JSON 计划。按目标自动决定必要人数（1–20），不凑数、不额外汇总。仅用英文小写字母、数字、连字符作短编号，禁用 all 和 coordinator。每个编号在整份计划只派一次。',
+      '按 title、common、handoffs、batches、tasks 输出。标题简短。空数组填 []。写完的独立只读分工立即启动，不能改动。每只工蜂会收到完整原目标，不要重抄目标和示例。common 只写全员额外共用规则一次，已在目标中写明或无需补充时填 null。',
+      '精简 instruction：若目标已逐一明确编号和职责，独立只读岗直接填 null，本机会按本岗编号提示查阅原目标。必须所有相关编号在原文逐个出现，不能用范围推算引用。其余情况给独立可执行的短指令，写入和依赖岗必须写明。',
+      '独立只读工蜂间有明确的进度交接时优先用 handoffs，先安排互相通信的成员。每组只写一次 sender 和 receiver 模板，先写两侧，再按合作关系尽早输出 links。每项 from 是一个或多个发件编号，to 是唯一收件编号。多个发件岗给同一收件岗需合并为一项。系统逐项同时派出收发双方，补入对应编号、交接对象和回执要求。原目标已经指定各编号职责时同侧可以共用模板，即使检查内容不同。不要重复列入其他数组。',
+      '其余同类独立只读岗用 batches，共用一份说明，ids 放末尾。需要上游结果、写入、交接关系重叠或其他个别分工用 tasks。只为真实前置条件填 dependencies，可引用其他数组的编号。调研和验收选 read-only，共享目录修改选 inherit，独立写入可选 worktree（从 Git HEAD 开始，需审阅合回）。写入分开文件。',
+      'assignment 独立验收用 verifier，否则 worker。role 选对应形象。尊重用户指定的模型和推理强度，仅用可用 ID 和支持的档位，无档位填 null。简单工作优先基础模型和低强度，复杂工作按需提高。',
       this.s.turnBudget?'剩余工蜂与回信轮数预算 '+(this.s.turnBudget-this.s.turnsUsed):'',
       '默认模型 '+this.defaultModel(),'当前模式 '+this.s.mode,'可用模型 '+JSON.stringify(this.s.models.map(m=>({model:m.id,label:m.label,efforts:m.efforts||[],defaultEffort:m.defaultEffort}))),'用户目标 '+this.s.goal
     ].join('\n');
@@ -220,12 +223,12 @@ export class Swarm {
       '若在执行中发现确实需要额外的独立只读复核，先完成本项，在最终答复末尾另起一行写“@coordinator 请求增援 需要复核的具体事项”。不需要时不要写。';
     return [this.mailroom.roster(t),help,'总目标\n'+this.s.goal,'本项职责\n'+t.instruction,...t.dependencies.map(id=>{
       const d=this.s.tasks.find(n=>n.id===id);return '上游任务 '+d.title+' 的结果\n'+d.result;
-    }),'上游已处理的成员留言\n'+this.mailroom.history(t.dependencies)].join('\n\n');
+    }),'上游成员通信记录\n'+this.mailroom.history(t.dependencies)].join('\n\n');
   }
   // Validate each record before exposing it. Only the final validation can
   // authorize dependent work or writes. In-flight task objects own the RPC state.
   planTasks(plan,partial){
-    const specs=expandPlan(plan,partial);
+    const specs=expandPlan(plan,partial,this.s.goal);
     if(!partial)validatePlan(specs);
     if(specs.length>maxTasks||new Set(specs.map(x=>x.id)).size!==specs.length)
       throw Error('成员重复或超出上限');
@@ -270,7 +273,9 @@ export class Swarm {
     delete q.streaming;
     this.log(q,'分工完成','done');
     for(const t of this.s.tasks)if(!live.has(t.id))this.log(t,t.instruction,'assign',q.id);
-    // An early delivery can address someone named later in the plan.
+    // Resolve against the complete roster. Queue all sends before routing final
+    // answers (which deduplicate them) and before tick releases downstream work.
+    this.mailroom.resolvePending();
     for(const t of live.values())if(t.status==='done')this.routeResult(t);
     this.early.clear();
     this.reader=null;
@@ -281,6 +286,7 @@ export class Swarm {
   stopPending(){
     const q=this.s.planner;
     if(!q?.streaming||!['failed','stopped'].includes(q.status))return;
+    this.mailroom.resolvePending();
     for(const t of this.s.tasks)if(t.status==='queued'){
       t.status='stopped';t.error='蜂后分工未完成，未启动该任务';
       this.log(t,t.error,'stopped');
@@ -296,7 +302,16 @@ export class Swarm {
     this.s.tasks=[];
     delete this.s.planner.streaming;
   }
+  replayStart(t){
+    const buffer=this.earlyNotices.get(t);
+    if(!buffer)return;
+    this.earlyNotices.delete(t);
+    this.mailroom.resolvePending();
+    for(const [method,p] of buffer.get(t.turn)||[])this.notice(method,p);
+    this.checkpoint();
+  }
   async launch(t) {
+    this.earlyNotices.delete(t);this.commentary.delete(t);
     this.startedTurns.delete(t.id);
     t.lastActivityAt=Date.now();t.stalled=false;t.status='starting';t.error='';t.result='';t.thread=null;t.turn=null;
     this.log(t,'正在连接 Codex');this.changed();
@@ -310,16 +325,24 @@ export class Swarm {
       t.thread=r.thread.id;t.mailThread=null;this.mailroom.threads.add(t.thread);t.effectiveModel=r.model;
       t.effort=this.effort(r.model||t.model,t.effort,t.model);
       const start=await this.api.call('turn/start',{threadId:t.thread,...(t.effort?{effort:t.effort}:{}),input:textInput(this.prompt(t)),...(planner?{outputSchema:planSchema}:{})});
-      if(t.status==='starting'){ t.turn=start.turn.id;t.status='running';this.changed();this.tick(); }
-    } catch(e){this.dispatch.throttle(e);t.stalled=false;t.status='failed';t.error=e.message;this.log(t,e.message,'failed');this.changed();queueMicrotask(()=>this.tick());}
+      if(t.status==='starting'&&t.thread===r.thread.id){
+        t.turn=start.turn.id;t.status='running';this.replayStart(t);this.changed();this.tick();
+      }
+    } catch(e){
+      if(t.status!=='starting')return;
+      this.dispatch.throttle(e);t.stalled=false;t.status='failed';t.error=e.message;
+      this.log(t,e.message,'failed');this.earlyNotices.delete(t);this.mailroom.resolvePending();
+      this.changed();this.checkpoint();queueMicrotask(()=>this.tick());
+    }
   }
   tick(){
     if(this.s.paused || this.s.connection!=='ready')return;
     if(this.s.planner?.streaming){
       if(this.s.planner.status!=='running'||this.planFault)return;
+      this.mailroom.dispatchEarly(this.early);
     }else this.mailroom.dispatch();
     const waits=new Map(this.s.tasks.map(t=>[t.id,new Set(t.dependencies)]));
-    for(const t of this.s.tasks){
+    for(const t of this.dispatch.launchOrder()){
       if(t.status!=='queued')continue;
       const ready=t.dependencies.every(id=>this.s.tasks.some(d=>d.id===id&&d.status==='done'));
       const blockers=new Set();
@@ -337,7 +360,19 @@ export class Swarm {
     if(this.mailroom.notice(method,p))return;
     const t=this.all().find(x=>x.thread && x.thread===p.threadId);
     if(!t||!active(t))return;
-    if(t===this.s.planner&&p.turnId&&t.turn&&p.turnId!==t.turn)return;
+    const id=p.turnId||p.turn?.id;
+    if(id&&t.turn&&id!==t.turn)return;
+    // Notifications can precede both the RPC response and turn/started.
+    // An event's ID alone must never authorize a delivery or complete a task.
+    if(t.status==='starting'&&!t.turn&&id&&(method.startsWith('item/')||method==='turn/completed')){
+      let buffer=this.earlyNotices.get(t);
+      if(!buffer)this.earlyNotices.set(t,buffer=new Map());
+      if(!buffer.has(id))buffer.set(id,[]);
+      buffer.get(id).push([method,p]);
+      if(t!==this.s.planner&&method==='item/completed'&&p.item?.type==='agentMessage')
+        this.mailroom.progress(t,p.item.text,id,null,true);
+      return;
+    }
     if(t===this.s.planner&&this.planItem){
       const id=method==='item/agentMessage/delta'?p.itemId:
         method==='item/completed'&&p.item?.type==='agentMessage'?p.item.id:null;
@@ -347,18 +382,30 @@ export class Swarm {
     if(method==='turn/started'){
       if(this.startedTurns.get(t.id)===p.turn.id)return;
       this.startedTurns.set(t.id,p.turn.id);
-      t.turn=p.turn.id;t.status='running';this.log(t,'开始执行','start');this.tick();
-      for(const id of t.dependencies)this.record(t,'handoff','接收上游结果',id);}
+      t.turn=p.turn.id;t.status='running';this.log(t,'开始执行','start');
+      for(const id of t.dependencies)this.record(t,'handoff','接收上游结果',id);
+      this.replayStart(t);this.tick();
+    }
     else if(method==='model/rerouted'){t.effectiveModel=p.toModel||t.effectiveModel;this.log(t,'实际模型 '+t.effectiveModel);}
     else if(method==='item/agentMessage/delta'){
       t.result+=p.delta;
       if(t===this.s.planner&&this.reader)this.previewPlan(t);
     }
-    else if(method==='item/completed' && p.item.type==='agentMessage'){t.result=p.item.text || t.result;if(t!==this.s.planner&&!this.s.planner?.streaming)this.mailroom.progress(t,t.result,t.turn);}
+    else if(method==='item/completed' && p.item.type==='agentMessage'){
+      // A replaced draft is no longer evidence for new deliveries. Reconcile it
+      // against the launched assignments only when this planner turn finishes.
+      if(t===this.s.planner&&t.streaming&&p.item.text&&!p.item.text.startsWith(t.result))this.planFault=true;
+      t.result=p.item.text || t.result;
+      if(p.item.phase)(p.item.phase==='commentary'?this.commentary.add(t):this.commentary.delete(t));
+      const q=this.s.planner;
+      if(t!==q)this.mailroom.progress(t,t.result,t.turn,null,!!q?.streaming);
+    }
     else if(method==='item/started'){
       if(p.item.type==='agentMessage'){
         t.result='';
+        if(p.item.phase==='commentary')this.commentary.add(t);else this.commentary.delete(t);
         if(t===this.s.planner){
+          if(t.streaming)this.planFault=true;
           this.planItem=p.item.id;
           this.reader=p.item.phase==='final_answer'?new PlanReader():null;
         }
@@ -369,8 +416,12 @@ export class Swarm {
       if(p.turn.error)this.dispatch.throttle(p.turn.error);
       if(t.status==='done'&&t!==this.s.planner)this.dispatch.success();
       t.error=p.turn.error?.message || '';
+      if(t!==this.s.planner)t.result=this.mailroom.receipts(t,t.thread,t.turn,t.result,this.commentary.has(t));
       if(t!==this.s.planner)this.log(t,t.status==='done'?(t.result.trim()||'已完成'):(t.error||'已停止'),t.status);
-      this.mailroom.endTurn(t,t.turn,p.turn.status,t.result);
+      this.mailroom.endTurn(t,t.turn,p.turn.status);
+      // A delta-only transport can finish a worker before the roster is complete.
+      if(t!==this.s.planner && t.status==='done'&&this.s.planner?.streaming)
+        this.mailroom.queueProgress(t,t.result,t.turn,null,true);
       // A handoff after a letter injected into this turn continues that letter's chain.
       if(t!==this.s.planner && t.status==='done'&&!this.s.planner?.streaming)this.routeResult(t);
       if(t===this.s.planner && t.status==='done'){
@@ -379,6 +430,8 @@ export class Swarm {
         } catch(e){t.status='failed';t.error='拆分结果无效：'+e.message;this.log(t,t.error,'failed');}
       }
       if(t===this.s.planner && p.turn.status!=='completed')this.log(t,t.error||'已停止',t.status);
+      this.stopPending();
+      this.checkpoint();
       this.tick();
     } else return;
     this.changed();
@@ -552,7 +605,7 @@ export class Swarm {
         Object.assign(t,this.s.queenSettings);
       }else Object.assign(t,settings);
       for(const m of this.s.messages){
-        if(!['queued','handled','failed'].includes(m.status))continue;
+        if(!['queued','handled','delivered','failed'].includes(m.status))continue;
         // Letters a newer, unrelated chain addressed to a rerun member stay queued for its new run.
         const staleReply=downstream.has(m.to) && m.status!=='queued';
         if(staleChains.has(chainOf(m)) || staleReply)m.status='superseded';

@@ -14,7 +14,7 @@ const roleOf=t=>t.id==='@plan'?'queen':(Object.hasOwn(ROLES,t.role)?t.role:'work
 const statuses={queued:'等待调度',starting:'启动中',running:'运行中',stopping:'正在停止',stopped:'已停止',failed:'失败',done:'完成',blocked:'等上游重跑'};
 // One tone per status; CSS maps tones to colours so status reads the same everywhere.
 const TONE={done:'done',running:'busy',starting:'busy',stopping:'busy',queued:'wait',blocked:'bad',failed:'bad',stopped:'idle'};
-const kinds={userMessage:'你发的消息',removed:'移除成员',stalled:'可能停滞',workspace:'工作树',mailQueued:'工蜂寄信',mailRead:'已送达',mailReply:'工蜂回信',mailFailed:'投递失败',mailLimited:'通信已收束',assign:'派发任务',handoff:'成果交接',start:'开始工作',done:'交付完成',failed:'任务失败',stopped:'任务停止',stopping:'正在停止',activity:'工作动态',retry:'重新调度',edit:'分工调整',snapshot:'已有进度',error:'连接异常'};
+const kinds={userMessage:'你发的消息',removed:'移除成员',stalled:'可能停滞',workspace:'工作树',mailQueued:'工蜂寄信',mailRead:'已送达',mailReply:'工蜂回信',mailUnconfirmed:'已送达 · 未回执',mailFailed:'投递失败',mailLimited:'通信已收束',assign:'派发任务',handoff:'成果交接',start:'开始工作',done:'交付完成',failed:'任务失败',stopped:'任务停止',stopping:'正在停止',activity:'工作动态',retry:'重新调度',edit:'分工调整',snapshot:'已有进度',error:'连接异常'};
 const WAIT_ICON={blocked:'!',paused:'Ⅱ',task:'⧗',mail:'✉',schedule:'…',stalled:'?',replying:'✉'};
 const timeLabel=t=>new Date(t).toLocaleTimeString('zh-CN',{hour12:false});
 const handle=id=>id==='@plan'?'@coordinator':id==='@user'?'你':'@'+id;
@@ -75,7 +75,7 @@ function schedule(){
 function posts(data){
   const out=[];
   data.forEach((e,i)=>{
-    if(!['assign','handoff','done','mailQueued','mailReply','mailFailed','mailLimited','userMessage'].includes(e.kind) || e.kind==='done' && e.agent.id==='@plan')return;
+    if(!['assign','handoff','done','mailQueued','mailReply','mailUnconfirmed','mailFailed','mailLimited','userMessage'].includes(e.kind) || e.kind==='done' && e.agent.id==='@plan')return;
     // A message typed into a running member's turn is logged against that member.
     const fromUser=e.kind==='userMessage';
     const sender=fromUser?'@user':addressed(e)&&e.from?e.from:e.agent.id;
@@ -207,6 +207,12 @@ function nextSteps({workers,planner,messages=[],paused,manage}){
     if(t.worktree&&(files>0||files===null))
       add(t,'review',files===null?'工作树状态待核对':files+' 个文件待审阅合回',manage&&'review',manage&&'查看改动');
   }
+  for(const t of [planner,...workers].filter(Boolean)){
+    const unconfirmed=messages.filter(m=>m.to===t.id&&m.status==='delivered');
+    if(unconfirmed.length)add(t,'warn',unconfirmed.length+' 封已送达，未回执','open','查看来信');
+    const failed=messages.filter(m=>m.to===t.id&&m.status==='failed');
+    if(failed.length)add(t,'bad',failed.length+' 封通信失败或送达结果未知','open','查看详情');
+  }
   const done=workers.filter(t=>t.status==='done').length;
   if((!planner||planner.status==='done')&&workers.length&&done===workers.length&&!messages.some(m=>['queued','delivering'].includes(m.status))){
     const upstream=new Set(workers.flatMap(t=>t.dependencies||[]));
@@ -258,15 +264,17 @@ function waitLine(w){
   const line=element('span','wait wait-'+w.kind);
   line.append(element('i','',WAIT_ICON[w.kind]),element('span','',w.text));return line;
 }
-function mailTone(m){return ({queued:'wait',delivering:'busy',handled:'done',failed:'bad',superseded:'idle'})[m?.status]||'info';}
+function mailTone(m){return ({queued:'wait',delivering:'busy',handled:'done',delivered:'warn',failed:'bad',superseded:'idle'})[m?.status]||'info';}
 function taskBrief(t,rows){
   return t.instruction||rows.find(p=>p.e.kind==='assign'&&p.to===t.id)?.e.message||t.title;
 }
 function mailStatus(id){
   const mail=(state.messages||[]).find(m=>m.id===id);
   if(!mail)return '工蜂寄信';
-  if(mail.inline && mail.status==='handled')return '已送达 · 轮次已结束';
-  if(mail.inline && mail.status==='delivering')return mail.accepted?'已送入当前轮次':'正在送达';
+  const early=mail.acceptedDuringPlanning?'定稿前送达':'';
+  if(mail.status==='delivered')return (early||'已送达')+' · 未回执';
+  if(mail.inline && mail.status==='handled')return mail.receipt?(early?early+' · 已回执':'已回执'):'旧版轮次结果 · 未逐信确认';
+  if(mail.inline && mail.status==='delivering')return early||(mail.accepted?'已送入当前轮次':'正在送达');
   if(mail.status==='queued'){
     const target=tasks().find(t=>t.id===mail.to);
     return ['stopped','failed'].includes(target?.status)?'待收件人恢复':'待投递';
@@ -363,7 +371,9 @@ function stepRow(s,bees){
 function drawOverview(bees,rows){
   const root=$('overview');
   rebuild(root,()=>{
-    const goalOpen=root.querySelector('.overviewGoal')?.open;root.replaceChildren();
+    const goalOpen=root.querySelector('[data-key="goal"]')?.parentElement.open;
+    const unsentOpen=root.querySelector('[data-key="unsent"]')?.parentElement.open;
+    root.replaceChildren();
     const goal=state.goal;
     if(goal && goal!==$('heading').textContent){
       const card=element('details','overviewGoal');
@@ -377,6 +387,16 @@ function drawOverview(bees,rows){
       if(steps.length){
         root.append(sectionHead(manage?'需要你处理':'需要关注',steps.length));
         const list=element('div','steps');for(const s of steps)list.append(stepRow(s,bees));root.append(list);
+      }
+      if(state.unsent?.length){
+        const box=element('details','overviewGoal');
+        box.open=!!unsentOpen;
+        box.append(keyed(element('summary','',state.unsent.length+' 封未投递记录 · 仅供核对'),'unsent'));
+        for(const [i,m] of state.unsent.entries()){
+          box.append(element('p','instruction',handle(m.from)+' → '+handle(m.to)+' · '+m.error+'\n'+m.body),
+            keyed(button('复制原文',async()=>{await navigator.clipboard.writeText(m.body);toast('已复制');}),'unsent:'+i));
+        }
+        root.append(box);
       }
       const mail=mailActivity(state.messages||[],tasks());
       if(mail.length){
@@ -422,12 +442,14 @@ function chainCard(group,byId,letters){
     const active=envelopes.filter(p=>['queued','delivering'].includes(letters.get(p.e.mailId)?.status));
     if(active.length)head.append(pill(active.some(p=>letters.get(p.e.mailId).status==='delivering')?'running':'queued',active.length+' 封待处理'));
     else if(envelopes.length&&envelopes.every(p=>letters.get(p.e.mailId)?.status==='superseded'))head.append(pill('idle','旧任务通信'));
+    else if(envelopes.some(p=>letters.get(p.e.mailId)?.status==='delivered'))head.append(pill('warn','有信件未回执'));
+    else if(lastReply&&letters.get(lastReply.e.mailId)?.inline&&!letters.get(lastReply.e.mailId)?.receipt&&lastReply.e.kind==='mailReply')head.append(pill('idle','旧版轮次结果'));
     else if(lastReply)head.append(pill(lastReply.e.kind==='mailFailed'?'bad':'done',lastReply.e.kind==='mailFailed'?'投递失败':'已答复'));
   }
   card.append(head,element('p','message',first.e.message));
   if(lastReply){
     const reply=element('div','chainReply'+(lastReply.e.kind==='mailFailed'?' failed':''));
-    reply.append(element('small','',(lastReply.e.kind==='mailFailed'?'投递失败':letters.get(lastReply.e.mailId)?.inline?'轮次结果':'最近答复')+' · '+handle(lastReply.sender)),
+    reply.append(element('small','',(lastReply.e.kind==='mailFailed'?'投递失败':letters.get(lastReply.e.mailId)?.receipt?'逐信回执':letters.get(lastReply.e.mailId)?.inline?'旧版轮次结果':'最近答复')+' · '+handle(lastReply.sender)),
       element('p','message',lastReply.e.message));
     card.append(reply);
   }

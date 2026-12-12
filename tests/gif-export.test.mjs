@@ -1,0 +1,81 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {test} from 'node:test';
+import vm from 'node:vm';
+
+const script=name=>readFileSync(new URL('../skills/codex-swarm/scripts/'+name,import.meta.url),'utf8');
+const agent={id:'a',title:'review',status:'done',dependencies:[]};
+const steps=n=>Array.from({length:n},(_,i)=>({at:1000*i,agent,kind:'done',message:'step#'+(i+1)}));
+
+// Run the panel's export loop. Record its caption and timing at the frame
+// boundary instead of rasterizing pixels in Node. Browser checks decode the GIF.
+async function exportSteps(timeline,{focus='',changeSpeed=false}={}){
+  const controls={export:{},heading:{textContent:'Test'},stage:{clientWidth:400},speed:{value:'4×'}};
+  const frames=[];
+  let caption;
+  const canvas={
+    measureText:text=>({width:text.length*6}),fillRect(){},
+    fillText(text){if(text.includes('step#'))caption=Number(text.split('step#')[1]);},
+    getImageData(){return {data:caption};}
+  };
+  const context=vm.createContext({
+    state:{timeline},$:id=>controls[id],render(){},toast(){},setTimeout:fn=>fn(),clearTimeout(){},
+    document:{body:{append(){}},createElement:tag=>tag==='canvas'?{getContext:()=>canvas}:{click(){},remove(){}}},
+    URL:{createObjectURL:()=>'',revokeObjectURL(){}}
+  });
+  for(const name of ['flight.js','hive.js'])vm.runInContext(script(name),context,{filename:name});
+  context.loadFlightArt=async()=>({});
+  context.paintFlight=()=>{};
+  context.flightGif=()=>({
+    frame(step,delay){frames.push({step,delay});caption=undefined;},
+    finish(){}
+  });
+  if(focus)context.followBee(focus);
+  const pending=context.exportReplay();
+  if(changeSpeed)controls.speed.value='0.5×';
+  await pending;
+  return frames;
+}
+
+const range=(length,start=1,by=1)=>Array.from({length},(_,i)=>start+by*i);
+function checkSteps(frames,expected){
+  // Combine the animation frames belonging to each playback step. A 4×
+  // step lasts 212.5 ms, rounded to 21 or 22 hundredths in the GIF.
+  const spans=[];
+  for(const {step,delay} of frames){
+    if(!spans.length||spans.at(-1).step!==step)spans.push({step,delay:0});
+    spans.at(-1).delay+=delay;
+  }
+  assert.deepEqual(spans.map(s=>s.step),expected);
+  for(const {step,delay} of spans)assert.ok(delay===21||delay===22,'unexpected duration for step '+step+': '+delay);
+}
+
+for(const [count,expected] of [
+  [99,range(99)],
+  [100,range(100)],
+  [101,range(51,1,2)],
+  [199,range(100,1,2)],
+  [200,[...range(100,1,2),200]],
+  [201,[...range(67,1,3),201]]
+]){
+  test('GIF sampling keeps the last step exactly once for '+count+' steps',async()=>{
+    checkSteps(await exportSteps(steps(count)),expected);
+  });
+}
+
+test('GIF samples playback steps, excluding activity between milestones',async()=>{
+  const timeline=steps(100).flatMap(e=>[e,{...e,kind:'activity',message:'noise'}]);
+  checkSteps(await exportSteps(timeline),range(100));
+});
+
+test('GIF export filters to the tracked worker before testing the 100-step threshold',async()=>{
+  const other={...agent,id:'b'};
+  const timeline=steps(200).map((e,i)=>i%2===0?{...e,agent:other}:e);
+  checkSteps(await exportSteps(timeline,{focus:'a'}),range(100,2,2));
+});
+
+test('changing speed after clicking export leaves the original 4× timing intact',async()=>{
+  const frames=await exportSteps(steps(4),{changeSpeed:true});
+  // Four 850 ms steps at 4× last 850 ms in total. GIF delays are in 10 ms units.
+  assert.equal(frames.reduce((sum,f)=>sum+f.delay,0),85);
+});

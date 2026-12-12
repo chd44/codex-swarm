@@ -1,4 +1,4 @@
-# 15 workers review codex-swarm / 15 蜂真实协作
+# v1.3.1 · 15 workers review codex-swarm / 15 蜂真实协作
 
 [Open the offline replay / 下载离线回放](https://github.com/chd44/codex-swarm/releases/download/v1.3.1/codex-swarm-real.html) · [Full panel GIF / 面板完整导出](https://github.com/chd44/codex-swarm/releases/download/v1.3.1/real-15-full.gif) · [All five GIFs / 5 段 GIF](https://github.com/chd44/codex-swarm/releases/download/v1.3.1/codex-swarm-real-gifs.zip)
 
@@ -26,6 +26,10 @@ We asked 15 Codex workers to review a read-only copy of [codex-swarm at 62b4058]
 **Separate verification / 独立核验** · After the static review we exercised the exporter in a browser with three controlled inputs. Given 100, 101 and 200 replay steps, it kept 100, 51 and 101 respectively, including the last step each time. These are replay steps. Each step can contain multiple animation frames.
 
 工蜂做的是静态检查。验收结束后，另用三组独立输入调用浏览器中的导出功能，核对保留步数和末步。这些测试数据没有进入协作回放。一个回放步骤可以包含多帧动画。
+
+**Follow-up in v1.3.5 / 后续修复** · [Regression tests](../tests/gif-export.test.mjs) now cover 99, 100, 101, 199, 200 and 201 steps. The [browser check](../tests/fixtures/browser-check.mjs) decodes a 4× export with 101 steps and 303 frames. See the [separate v1.3.5 handoff test](HANDOFFS.md).
+
+这次验收发现的 GIF 抽样边界已补上自动化测试。浏览器检查还会解码 4 倍速导出的 GIF，确认 200 步输入保留 101 步、生成 303 帧。新版 10 封信的回执数据来自[另一次实测](HANDOFFS.md)。
 
 ## Run evidence / 实跑记录
 

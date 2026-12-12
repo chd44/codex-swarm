@@ -11,7 +11,7 @@ import { demoState } from './demo-state.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const port = Number(process.argv[2] || 4317);
-const assets = path.resolve(process.argv[3] || path.join(here, '../../scripts'));
+const assets = path.resolve(process.argv[3] || path.join(here, '../../skills/codex-swarm/scripts'));
 const state = process.argv[4] ? JSON.parse(fs.readFileSync(process.argv[4], 'utf8')) : demoState();
 state.connection = 'ready'; state.models ||= [];
 const types = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'text/javascript', '.cjs': 'text/javascript', '.png': 'image/png', '.json': 'application/json' };

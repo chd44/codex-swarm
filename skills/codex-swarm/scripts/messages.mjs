@@ -13,10 +13,20 @@ export class Mailroom {
     // Turns already finished in this process. A reused thread can still deliver their late notices.
     this.endedTurns=new Set();
     this.mail=swarm.s.messages??=[];
+    this.pending=swarm.s.pendingProgress??=[];
+    this.unsent=swarm.s.unsent??=[];
     // A process restart can leave an unconfirmed turn. Do not replay its side effects automatically.
     for(const m of this.mail)if(m.status==='delivering'){
-      m.status='failed';m.stalled=false;delete m.stopRequested;m.error='服务重开，上一轮送达结果未知';m.ended=Date.now();
-      const t=this.member(m.to);if(t)this.host.record(t,'mailFailed',m.error,m.from,{mailId:m.id});
+      delete m.turnResult;delete m.reply;
+      m.stalled=false;delete m.stopRequested;m.ended=Date.now();
+      const t=this.member(m.to);
+      if(m.inline&&m.accepted){
+        m.status='delivered';
+        if(t)this.host.record(t,'mailUnconfirmed','服务重开，已送达但未确认回执',null,{mailId:m.id});
+      }else{
+        m.status='failed';m.error='服务重开，上一轮送达结果未知';
+        if(t)this.host.record(t,'mailFailed',m.error,m.from,{mailId:m.id});
+      }
     }
   }
   member(id){return this.host.all().find(t=>t.id===id);}
@@ -41,6 +51,7 @@ export class Mailroom {
       const m={id:randomUUID(),chain,depth,from:sender.id,to,body,status:'queued',created:Date.now()};
       if(liveTurn)m.sourceTurn=liveTurn;
       this.mail.push(m);this.host.record(this.member(to),'mailQueued',body,sender.id,{mailId:m.id});
+      if(onlyTo)return m;
     }
   }
   followup(t,text){
@@ -54,10 +65,29 @@ export class Mailroom {
     this.host.changed();this.host.checkpoint();this.host.tick();
     return {id,status:m.status,paused:this.host.s.paused};
   }
-  finalText(t,text,turn){
-    if(!turn)return text;
-    return text.split('\n').filter(line=>!this.mail.some(m=>m.sourceTurn===turn && m.from===t.id &&
-      (line.trim()===m.body || line.trim()==='发送 '+m.body))).join('\n');
+  finalText(t,text,turn,parent){
+    // Some transports provide deltas and turn/completed but no item/completed.
+    // Queue any missing send without starting work mid-reconciliation.
+    this.queueProgress(t,text,turn,parent);
+    const skip=new Set();
+    for(const {index,raw,visible} of recipients.visibleLines(text)){
+      // A send or receipt is a single instruction, even when its body
+      // mentions a second member. Never reinterpret it as a new letter.
+      if(/^发送 @[a-zA-Z0-9_-]+\s+/.test(raw)||/^回执 [\da-f-]{36}\s+/i.test(raw)){
+        skip.add(index);continue;
+      }
+      if(turn&&this.mail.some(m=>m.sourceTurn===turn&&m.from===t.id&&m.body===raw)){
+        skip.add(index);continue;
+      }
+      const handle=/^@([a-zA-Z0-9_-]+)\s+/.exec(raw);
+      if(!handle||!visible.startsWith('@'+handle[1]))continue;
+      const to=handle[1]==='coordinator'?'@plan':handle[1];
+      if(!this.member(to)){
+        this.undelivered({from:t.id,to,sourceTurn:turn,body:raw},'收件人不存在，未投递');
+        skip.add(index);
+      }
+    }
+    return text.split(/\r\n?|\n/).filter((_,i)=>!skip.has(i)).join('\n');
   }
   activeTurn(t){
     const job=this.jobs.get(t.id);
@@ -72,28 +102,103 @@ export class Mailroom {
     const live=this.mail.filter(m=>m.to===t.id && m.inline && m.turn===turn && !['failed','superseded'].includes(m.status));
     return live.findLast(m=>m.from===to) || live.at(-1) || null;
   }
-  progress(sender,text,turn,parent){
-    if(!turn || !text)return;
-    // An explicit send line opts in. Quoted text, code blocks and ordinary mentions stay inert.
-    for(const {to,body} of recipients(text,this.host.all(),sender.id)){
-      const lines=body.split('\n').filter(line=>line.trimStart().startsWith('发送 '+address({id:to})+' '));
-      for(const line of lines){
-        const prior=parent||this.inbound(sender,turn,to);
-        this.route(sender,line.trimStart().slice(3),prior,turn,to);
+  // Persist only explicit sends, with stable IDs rather than live task references.
+  progress(sender,text,turn,parent,hold=false){
+    if(this.queueProgress(sender,text,turn,parent,hold)){
+      this.host.checkpoint();
+      if(!hold||(!parent&&sender.turn===turn))this.host.tick();
+    }
+  }
+  queueProgress(sender,text,turn,parent,hold=false){
+    if(!turn||!text?.includes('发送 @'))return;
+    let changed=false;
+    for(const {visible,raw} of recipients.visibleLines(text)){
+      const match=/^发送 @([a-zA-Z0-9_-]+)\s+/.exec(raw);
+      if(!match||!visible.startsWith('发送 @'+match[1]))continue;
+      const to=match[1]==='coordinator'?'@plan':match[1];
+      const line={from:sender.id,to,body:raw.slice(3),sourceTurn:turn};
+      const same=m=>m.sourceTurn===turn&&m.from===sender.id&&m.to===to&&m.body===line.body;
+      if(this.pending.some(same)||this.mail.some(same)||this.unsent.some(same))continue;
+      if(hold){
+        if(parent)line.parentId=parent.id;
+        this.pending.push(line);
+      }
+      else this.sendLine(sender,line,parent);
+      changed=true;
+    }
+    return changed;
+  }
+  undelivered(line,error){
+    const item={...line,error,at:Date.now()};
+    this.unsent.push(item);
+    const t=this.member(line.from)||this.host.s.planner;
+    if(t)this.host.record(t,'mailFailed',error+' · '+line.body,null,{to:line.to});
+  }
+  sendLine(sender,line,parent){
+    const {to,body,sourceTurn}=line;
+    if(!this.member(to)||to===sender.id){
+      this.undelivered(line,'收件人不存在或指向自己，未投递');return;
+    }
+    return this.route(sender,body,parent||this.inbound(sender,sourceTurn,to),sourceTurn,to);
+  }
+  // Only explicit progress can join a confirmed read-only turn during planning.
+  // Leave every other line on disk, including the next letter to a busy peer.
+  dispatchEarly(early){
+    for(let i=0;i<this.pending.length;){
+      const line=this.pending[i];
+      const sender=this.member(line.from),peer=this.member(line.to);
+      if(line.parentId||line.from===line.to||!early.has(line.from)||!early.has(line.to)||
+         !sender?.turn||sender.turn!==line.sourceTurn||!['running','done'].includes(sender.status)||
+         peer?.status!=='running'||!peer.thread||!peer.turn||this.injections.has(peer.id)){
+        i++;continue;
+      }
+      // inject checkpoints synchronously. Remove only this line before that save.
+      this.pending.splice(i,1);
+      const m=this.sendLine(sender,line);
+      if(m){
+        m.sentDuringPlanning=true;
+        this.inject(m,peer,peer);
       }
     }
-    this.host.tick();
+  }
+  // Never carry unvalidated work across plans. A start still waiting for
+  // confirmation keeps its own entries until the matching turn is known.
+  resolvePending(){
+    const q=this.host.s.planner;
+    for(const line of this.pending.splice(0)){
+      const sender=this.member(line.from);
+      if(line.parentId){
+        const job=this.jobs.get(line.from);
+        if(!job||job.m.id!==line.parentId||job.m.stopRequested||job.turn&&job.turn!==line.sourceTurn)
+          this.undelivered(line,'回信轮次未确认，未投递');
+        else if(!job.turn)this.pending.push(line);
+        else this.sendLine(job.t,line,job.m);
+        continue;
+      }
+      if(q?.streaming&&['failed','stopped'].includes(q.status))
+        this.undelivered(line,'分工中断或校验失败，未投递');
+      else if(sender?.status==='starting'&&!sender.turn)this.pending.push(line);
+      else if(!sender||sender.turn!==line.sourceTurn)
+        this.undelivered(line,'发件轮次未确认，未投递');
+      else if(q?.streaming)this.pending.push(line);
+      else this.sendLine(sender,line);
+    }
   }
   inject(m,t,active){
     // Reserve the letter before sending. An ended turn and its RPC response can cross.
     this.injections.set(t.id,m);m.inline=true;m.thread=active.thread;m.turn=active.turn;
     m.status='delivering';m.started=Date.now();this.host.checkpoint();
-    const text='来自 '+address({id:m.from})+' 的工作留言：'+m.body;
+    const text='来自 '+address({id:m.from})+' 的工作留言：'+m.body+
+      '\n请处理此信，在最终答复中另起一行写「回执 '+m.id+' 具体答复」，原样保留编号，替换具体答复，不加引号。多封信请逐封回执。';
     this.host.api.call('turn/steer',{threadId:m.thread,expectedTurnId:m.turn,input:[{type:'text',text}]})
       .then(()=>{
         if(m.status!=='delivering')return;
         if(this.member(t.id)!==t){m.status='failed';m.error='收件成员已移除';m.ended=Date.now();return;}
         m.accepted=true;
+        if(m.sentDuringPlanning){
+          const q=this.host.s.planner;
+          m.acceptedDuringPlanning=!!q?.streaming&&q.status==='running';
+        }
         this.host.record(t,'mailRead',m.body,m.from,{mailId:m.id});
         if(m.turnOutcome)this.completeInline(m,t);
       }).catch(error=>{
@@ -107,21 +212,48 @@ export class Mailroom {
         this.host.changed();this.host.checkpoint();this.host.tick();
       });
   }
-  endTurn(t,turn,status,result){
+  // These are per-letter protocol lines, never task output or new @mentions.
+  // Keep only evidence from the receiving thread and turn. Conflicting
+  // acknowledgements are ambiguous and cannot promote a letter to handled.
+  receipts(t,thread,turn,text,commentary=false){
+    if(!turn||!text?.includes('回执 '))return text;
+    const inbox=new Map(this.mail.filter(m=>m.inline&&m.to===t.id&&m.thread===thread&&m.turn===turn)
+      .map(m=>[m.id,m]));
+    const lines=text.split(/\r\n?|\n/),remove=new Set(),answers=new Map();
+    for(const {visible,raw,index} of recipients.visibleLines(text)){
+      const match=/^回执 ([\w-]+)[ \t]+(.+)$/.exec(raw);
+      if(!match||!visible.startsWith('回执 '+match[1]))continue;
+      const m=inbox.get(match[1]);
+      if(!m)continue;
+      remove.add(index);
+      if(commentary||m.status!=='delivering')continue;
+      const reply=match[2].trim();
+      if(answers.has(m)&&answers.get(m)!==reply)answers.set(m,null);
+      else answers.set(m,reply);
+    }
+    for(const [m,reply] of answers)if(reply)m.turnResult=reply;
+    return remove.size?lines.filter((_,i)=>!remove.has(i)).join('\n').trim():text;
+  }
+  endTurn(t,turn,status){
     if(turn)this.endedTurns.add(turn);
     for(const m of this.mail)if(m.inline && m.to===t.id && m.turn===turn && m.status==='delivering'){
       m.turnOutcome=status;
-      // Held until the steer is confirmed; an unaccepted letter must not show this output as its reply.
-      if(status==='completed')m.turnResult=result?.trim();
       if(m.accepted)this.completeInline(m,t);
     }
   }
   completeInline(m,t){
-    m.status=m.turnOutcome==='completed'?'handled':'failed';m.ended=Date.now();
-    if(m.status==='handled')m.reply=m.turnResult||'收件人的执行轮次已结束';
-    else m.error='收件人的执行轮次中断或失败';
-    delete m.turnResult;
-    if(this.member(t.id)===t)this.host.record(t,m.status==='handled'?'mailReply':'mailFailed',m.reply||m.error,null,{mailId:m.id});
+    const reply=m.turnResult;delete m.turnResult;
+    m.ended=Date.now();
+    if(m.turnOutcome!=='completed'){
+      m.status='failed';m.error='收件人的执行轮次中断或失败';
+      if(this.member(t.id)===t)this.host.record(t,'mailFailed',m.error,m.from,{mailId:m.id});
+    }else this.recordAnswer(m,t,reply);
+  }
+  recordAnswer(m,t,reply){
+    m.status=reply?'handled':'delivered';
+    if(reply){m.reply=reply;if(m.inline)m.receipt=true;}
+    if(this.member(t.id)===t)this.host.record(t,reply?'mailReply':'mailUnconfirmed',
+      reply||'已送达，未收到对应回执',null,{mailId:m.id});
   }
   // Ordinary handoffs wait for the recipient's normal task to finish. It can then continue in the same thread.
   // Queued/stopped workers never bypass dependencies or the user's explicit stop.
@@ -171,11 +303,25 @@ export class Mailroom {
     }
     return pending;
   }
-  history(ids){
-    if (!ids.length) return '';
-    const related = this.relatedChains(ids);
-    return this.mail.filter(m=>m.status==='handled' && related.has(m.chain || m.id))
-      .map(m=>address({id:m.from})+' → '+address({id:m.to})+'：'+m.body+'\n处理结果：'+m.reply).join('\n');
+  history(ids,included=ids){
+    if(!ids.length)return '';
+    const related=this.relatedChains(ids),seen=new Map(),lines=[];
+    const remember=(id,text)=>{
+      if(!text)return false;
+      if(!seen.has(id))seen.set(id,new Set());
+      const values=seen.get(id),value=text.trim();
+      if(values.has(value))return false;
+      values.add(value);return true;
+    };
+    for(const id of included)remember(id,this.member(id)?.result);
+    for(const m of this.mail){
+      if(!['handled','delivered'].includes(m.status)||!related.has(m.chain||m.id))continue;
+      const header=address({id:m.from})+' → '+address({id:m.to})+'：'+m.body;
+      if(m.status==='delivered'||!m.reply)lines.push(header+'（已送达，未回执）');
+      else if(!remember(m.to,m.reply))lines.push(header+'（结果见同一成员的已有内容）');
+      else lines.push(header+'\n'+(m.inline&&!m.receipt?'旧版轮次结果（未逐信确认）':'处理结果')+'：'+m.reply);
+    }
+    return lines.join('\n');
   }
   async deliver(m){
     const t=this.member(m.to);
@@ -199,11 +345,13 @@ export class Mailroom {
       }
       if(this.jobs.get(t.id)!==job)return;
       job.thread=thread;m.thread=thread;m.effectiveModel=actualModel;
+      const summaries=t===this.host.s.planner&&m.from==='@user'
+        ?this.host.s.tasks.filter(n=>n.result):[];
+      const included=t===this.host.s.planner?summaries.filter(n=>n.result.length<=2000).map(n=>n.id):[t.id];
       const context=restore?'从保存的任务记录恢复。总目标：'+this.host.s.goal+'\n原分工：'+t.instruction+
-        '\n此前交付：'+(t===this.host.s.planner?this.planContext():t.result)+'\n相关通信：'+this.history([t.id])+'\n':'';
+        '\n此前交付：'+(t===this.host.s.planner?this.planContext():t.result)+'\n相关通信：'+this.history([t.id],included)+'\n':'';
       const replyInstruction=m.from==='@user'?'这是当前聊天的追问。直接给用户答复；需要协作时可点名具体成员。':'请在原授权范围内处理。如果对方问了问题，请另起一行用对方的 @名字 回复具体答案。仅知会、无需回信时直接结束。';
-      const deliveries=t===this.host.s.planner && m.from==='@user'
-        ?this.host.s.tasks.filter(n=>n.result).map(n=>address(n)+'：'+n.result.slice(0,2000)).join('\n'):'';
+      const deliveries=summaries.map(n=>address(n)+'：'+n.result.slice(0,2000)).join('\n');
       const review=t===this.host.s.planner&&!m.sourceTurn&&/^@coordinator\s+请求增援\s+\S/.test(m.body)
         ?'成员请求增援。判断原目标范围内是否确需独立只读复核。批准时只输出一行“增援 具体复核任务”，不要带引号或点名。否则说明无需增援的原因。没有执行代码或写入文件的权限。\n':'';
       const msg=review+context+(deliveries?'成员当前交付摘要：\n'+deliveries+'\n':'')+this.roster(t)+'\n收到来自 '+address({id:m.from})+' 的工作留言：\n'+m.body+
@@ -275,6 +423,8 @@ export class Mailroom {
           const q=(job.early??=new Map()).get(id)||[];
           q.push([method,p]);
           job.early.set(id,q);
+          if(method==='item/completed'&&p.item?.type==='agentMessage')
+            this.progress(job.t,p.item.text,id,job.m,true);
         }
         return true;
       }
@@ -284,6 +434,7 @@ export class Mailroom {
     return true;
   }
   replayEarly(job){
+    if(job.early)this.resolvePending();
     const early=job.early?.get(job.turn);
     delete job.early;
     if(!early)return;
@@ -302,9 +453,10 @@ export class Mailroom {
       if(this.jobs.get(job.t.id)!==job)return;
       if(job.m.stopRequested)void this.interrupt(job).catch(()=>{});
       this.host.tick();
-    }else if(method==='item/started' && p.item?.type==='agentMessage')job.result='';
+    }else if(method==='item/started' && p.item?.type==='agentMessage'){job.result='';job.commentary=p.item.phase==='commentary';}
     else if(method==='item/agentMessage/delta')job.result+=p.delta||'';
     else if(method==='item/completed' && p.item?.type==='agentMessage'){
+      if(p.item.phase)job.commentary=p.item.phase==='commentary';
       job.result=p.item.text||job.result;this.progress(job.t,job.result,job.turn,job.m);
     }
     else if(method==='turn/completed')this.completeTurn(job,p);
@@ -318,16 +470,19 @@ export class Mailroom {
     const {m,t}=job;
     // A stop request decides the outcome first, so letters injected into this turn fail with it.
     if(m.stopRequested){status='failed';error='用户手动停止本次通信';}
-    this.endTurn(t,job.turn,status==='handled'?'completed':'failed',job.result);
+    job.result=this.receipts(t,job.thread,job.turn,job.result,job.commentary);
+    this.endTurn(t,job.turn,status==='handled'?'completed':'failed');
     // Stopped, failed after a fresh restore, or a turn/start with no confirmed turn: the session is not reusable.
     if(status!=='handled' && (m.stopRequested || job.restoring || job.restored || (job.startRequested && !job.turn)))this.dropThread(job);
     m.stalled=false;delete m.stopRequested;this.jobs.delete(t.id);m.status=status;m.ended=Date.now();
+    if(job.early)this.resolvePending();
     const present=this.member(t.id)===t;
     if(status==='handled'){
-      this.acceptThread(job);m.reply=job.result.trim();if(present)this.host.record(t,'mailReply',m.reply||'已处理',null,{mailId:m.id});
+      this.acceptThread(job);
+      this.recordAnswer(m,t,job.commentary?'':job.result.trim());
       this.host.dispatch.success();
-      if(present&&t===this.host.s.planner)this.host.addReview(m,m.reply);
-      this.route(t,this.finalText(t,m.reply,job.turn),m);
+      if(m.reply&&present&&t===this.host.s.planner)this.host.addReview(m,m.reply);
+      if(m.reply)this.route(t,this.finalText(t,m.reply,job.turn,m),m);
     }else{
       m.error=error;if(present)this.host.record(t,'mailFailed',error,m.from,{mailId:m.id});
     }

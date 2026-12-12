@@ -23,6 +23,22 @@ export class Dispatch {
     s.turnsUsed??=0;
     if(s.cooldownUntil)this.scheduleRecovery();
   }
+  // Single-slot groups can collect all of their senders' progress first.
+  // Re-evaluate on each tick; never add dependency edges or wait on stopped work.
+  launchOrder(){
+    const {tasks,parallelLimit,recoveryLimit}=this.s;
+    if(parallelLimit!==1&&recoveryLimit!==1)return tasks;
+    const byId=new Map(tasks.map(t=>[t.id,t]));
+    const ordered=new Set();
+    for(const t of tasks){
+      if(t.status==='queued')for(const id of t.handoffFrom||[]){
+        const sender=byId.get(id);
+        if(sender?.status==='queued'&&!sender.dependencies.length)ordered.add(sender);
+      }
+      ordered.add(t);
+    }
+    return ordered;
+  }
   // Only new model turns use budget. Inline messages join an already funded turn.
   remaining(){
     const s=this.s;

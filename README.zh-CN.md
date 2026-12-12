@@ -1,8 +1,14 @@
-# codex-swarm · v1.3.1
+# codex-swarm · v1.3.5
 
 [English](README.md)
 
 让蜂后按任务决定派几只工蜂。在本机面板里，你可以看谁在调查、谁在改代码、谁在复核，还能点一只工蜂追踪它发出和收到的消息。支持从 Codex 或 Antigravity 聊天启动。
+
+**[下载 v1.3.5](https://github.com/chd44/codex-swarm/releases/tag/v1.3.5)** · [安装独立技能](#快速安装) · [更新记录](CHANGELOG.md)
+
+[本次 15 蜂实测](docs/HANDOFFS.md)中，蜂后用 **9.70 秒**完成规划，15 只工蜂在 **9.25 秒**内全部启动。5 只收件蜂对 10 封信给出 **10 条匹配的编号回执**。本次指定人数，启动顺序由蜂后决定。
+
+### 看一次早期真实验收 · v1.3.1
 
 [离线回放真实记录](https://github.com/chd44/codex-swarm/releases/download/v1.3.1/codex-swarm-real.html) · [全景视频](https://github.com/chd44/codex-swarm/releases/download/v1.3.1/swarm-live.mp4) · [完整 GIF](https://github.com/chd44/codex-swarm/releases/download/v1.3.1/real-15-full.gif) · [核验记录](docs/REAL-RUN.md)
 
@@ -14,19 +20,29 @@
 
 [其他演示和示例](docs/DEMOS.md) · [另一次未指定人数的只读实测](docs/DEMOS.md#measured)
 
-## 30 秒开始
+## 快速安装
 
 准备 macOS、Linux 或 WSL，安装 Node.js 18+、Python 3.10+，并确保终端能找到已登录且支持 `codex app-server` 的 Codex CLI。独立工作树还需 Git。无需安装 npm 或 pip 依赖。
 
-**从 Codex 聊天开始。** 首次安装 [v1.3.1](https://github.com/chd44/codex-swarm/releases/tag/v1.3.1) 时，依次运行下面三条命令。
+**以下三种方式任选一种。** 如果 Codex 已经能找到 `codex-swarm`，请先核对原安装位置，避免重复安装。
+
+1. **让 Codex 帮你装。** 在支持技能安装器的聊天里直接发这句话。
+   > 请用 $skill-installer 安装 https://github.com/chd44/codex-swarm/tree/v1.3.5/skills/codex-swarm
+2. **下载即用。** 下载[独立技能 ZIP](https://github.com/chd44/codex-swarm/releases/download/v1.3.5/codex-swarm-v1.3.5.zip)，把里面的 `codex-swarm` 文件夹解压到 `~/.agents/skills/`。确认文件位置为 `~/.agents/skills/codex-swarm/SKILL.md`，中间不要多套一层目录。脚本和素材都在里面，装好后可以删除压缩包。
+3. **从源码安装。** 在终端执行下列命令。安装器会链接到这份源码，请保留克隆目录。
 
 ```sh
-git clone --branch v1.3.1 https://github.com/chd44/codex-swarm.git
+git clone --depth 1 --branch v1.3.5 https://github.com/chd44/codex-swarm.git
 cd codex-swarm
 python3 install.py codex
+python3 scripts/swarm.py --version
 ```
 
-打开新的 Codex 聊天，输入 `$codex-swarm 检查这个项目的测试覆盖，并让另一名成员复核`。支持斜杠入口的客户端也可以用 `/codex-swarm`。打开聊天返回的面板链接即可看分工和回信。
+**先验版本，不启动工蜂。** 在目标项目新开一个聊天，让 Codex 找到已安装的技能目录，只运行 `python3 <技能目录>/scripts/swarm.py --version`。应显示 `codex-swarm 1.3.5`。找不到技能时，重启 Codex 并排查重复安装。遇到环境问题，请在同一终端检查 `node --version`、`python3 --version`、`codex login status` 和 `codex app-server --help`。Windows 用户请在 WSL 内完成安装和运行。
+
+**第一次派工。** 输入 `$codex-swarm 检查这个项目的测试覆盖，并让另一名成员复核`。支持斜杠入口的客户端也可用 `/codex-swarm`。真实任务会消耗 Codex 额度。打开聊天返回的观看链接即可看分工和回信。
+
+下方终端命令以源码目录为例。单独安装技能时，请换成技能目录中 `scripts/swarm.py` 的实际路径。
 
 **只读体验。** 两只工蜂分别查看启动器和测试，再由第三只汇总。
 
@@ -69,11 +85,23 @@ python3 scripts/swarm.py --workspace . --write --goal '给实现成员分配独�
 
 [查看真实 15 蜂派工](docs/media/dispatch-15.gif) · [只看 08 号](docs/media/follow-08.gif) · [查看交接图和提及图](docs/DEMOS.md#graphs) · [下载精简视频](docs/media/swarm-replay.mp4)
 
-## v1.3.1 边规划边派工
+## v1.3.5 边规划边派工
 
+- 蜂后把全员共用的新要求写在 `common`，本机为每份分工补上同一份要求。工蜂都会收到完整的原始目标。对于目标里已明确列出编号和职责的独立只读任务，`instruction: null` 表示按原编号查阅原文。系统检查编号是否完整出现，不会根据编号范围擅自增加成员。写入、有依赖或没有对应编号的分工需要明确指令。
+- 需要边工作边交接的独立只读任务可以用 `handoffs`。发件和收件岗位各写一份模板，`links` 里每个收件编号对应一个或多个发件编号。一组关系完整且通过校验，双方就可以启动。比如 A 和 B 都要给 C 寄信，有两个并发位置时优先启动 A 和 C，只有一个位置时先让 A 和 B 留信。调度器会随并发限制调整顺序，暂停或停止某个成员不会给队友增加依赖。
+- 每个编号在整份计划中只派一次。交接关系只用于安排启动顺序和提示工蜂联系谁。真实寄信仍需工蜂发出消息。需等上游成果才能执行的工作应写在 `tasks` 并声明依赖。没有交接关系的旧版分工仍然可用。
 - 蜂后逐项输出分工时，已校验、明确标记只读且无依赖的任务可以先启动。同类输入可共用一份说明，蜂后选择编号，每个编号只派一次。并发、轮数、暂停和限流设置仍生效。
-- 所有写入、依赖任务和工蜂之间的投递等完整计划校验通过。若模型没有分段返回最终计划，则自动使用整份计划。面板会标出蜂后尚在分工的阶段。
+- 单项任务和批次谁先输出都可以。只要批次说明齐全，每读到一个完整编号就能校验并派工，无需等待其余编号。
+- 工蜂在进度中单独写一行 `发送 @review 请核对`。双方的独立只读分工和发件轮次确认后，消息可直接送入收件蜂正在执行的轮次。收件蜂还没启动时，消息先保存在本地。即使发件蜂已经完成任务，收件蜂启动后也能收到。同一轮发给同一人的相同内容只投一次。
+- 只有投递接口在蜂后规划期间确认接收，面板才会标出「定稿前送达」（`acceptedDuringPlanning: true`）。是否答复另看回执。暂停调度后不再发起新投递。发给蜂后的消息、最终答复里的普通点名和需要新开回信轮次的消息，都等整份计划校验后再处理。分工中断或变更时，已送出的信无法撤回，保留在历史记录中。仍在暂存的信留给用户核对，不会自动发给新名单。
+- 写入和依赖任务都等完整计划校验通过。若模型没有分段返回最终计划，则自动使用整份计划。面板会标出蜂后尚在分工的阶段。
 - 已开始的只读轮次会消耗额度。计划中断或最终职责不一致时，未开始的任务停止，已启动的只读轮次可结束，结果留在历史记录。需要重新分工时，先等待或停止运行中的工蜂，再手动重跑蜂后。重新分工可能再次产生费用。
+
+## 逐信回执与异常恢复
+
+- **运行中收到的留言**会附带唯一编号。收件工蜂可在最终答复单独写一行 `回执 <编号> <具体答复>`，保留实际编号。系统确认投递并匹配编号后，才标为已回执（`handled` 且 `receipt: true`）。只有轮次结束、没有对应回执时显示「已送达 · 未回执」（`delivered`），结束等待，不自动开新轮追问。单独启动的回信轮次仍可直接回答本封来信。回执可确认答复指向哪封信，内容是否正确仍需核对。
+- **服务重开后**可用 `python3 scripts/swarm.py --status <运行目录>` 查看。待确认的信在 `pendingProgress`，已通过校验的队列遵守原有暂停、依赖和预算限制。地址无效、发件轮次无法确认或分工中断时仍未投出的消息，连同原因保留在 `unsent`，总览可查看和复制。系统不会把旧计划的信自动转给新名单，投递结果未知的信也不会自动重发。
+- **下游汇总与恢复会话**保留问题、参与人和不同答复。同一成员反复出现的相同报告只放一份。旧版插话保存的整轮输出会标注来源，不能作为逐封回执。
 
 ## 自动派工与蜂巢回放
 
@@ -101,7 +129,7 @@ python3 scripts/swarm.py --workspace . --resume-chat --continue-file followup.tx
 | Google Antigravity Skill | `python3 install.py antigravity` | 输入 `/codex-swarm` 加目标，与原生 `/swarm` 可同时使用。 |
 | 独立 CLI | `python3 scripts/swarm.py --help` | 复制上面的只读或可写命令即可发起任务。 |
 
-安装器把技能目录链接到当前克隆，请保留克隆位置。若目标位置已有安装，安装器会保留并提示检查。要只在单个项目启用，可在目标项目内用安装器的完整路径执行，并加 `--skills-dir .agents/skills`。三种入口都通过本机 Codex CLI 执行模型任务。宿主如何发现技能见 [Codex 官方说明](https://developers.openai.com/codex/skills/) 和 [Antigravity 官方说明](https://antigravity.google/docs/skills/)。
+源码安装器会保留已有安装。升级链接版时先确认链接指向和本地改动。升级独立版时先将旧目录移到技能扫描范围外备份，再装新版。要只在单个项目启用，可在目标项目内用安装器的完整路径执行，并加 `--skills-dir .agents/skills`。三种入口都通过本机 Codex CLI 执行模型任务。宿主如何发现技能见 [Codex 官方说明](https://developers.openai.com/codex/skills/) 和 [Antigravity 官方说明](https://antigravity.google/docs/skills/)。
 
 ## 功能对照
 
@@ -131,6 +159,8 @@ python3 scripts/swarm.py --workspace . --resume-chat --continue-file followup.tx
 node --test
 python3 scripts/swarm.py --help
 ```
+
+[技能目录](skills/codex-swarm)包含运行所需的全部项目文件，根目录的 `scripts/swarm.py` 仍可启动同一份程序。
 
 单测使用临时 Git 仓库和模拟 Codex 事件。CI 配置覆盖 macOS、Ubuntu、Node 18/22 和 Python 3.10。项目采用 [MIT 许可证](LICENSE)，素材制作及实录来源见[素材说明](docs/ASSETS.md)。
 

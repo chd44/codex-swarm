@@ -5,7 +5,7 @@ import {execFileSync} from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {Swarm} from '../scripts/engine.mjs';
+import {Swarm} from '../skills/codex-swarm/scripts/engine.mjs';
 
 const settle=()=>new Promise(r=>setImmediate(r));
 function fixture(fields={}){

@@ -14,7 +14,7 @@ def main():
     parent = (args.skills_dir or Path.home() / defaults[args.host]).expanduser()
     target = parent / source.name
     if not (source / 'scripts' / 'swarm.py').is_file():
-        parser.exit(1, 'Missing launcher. Use a complete checkout with symlink support.\n')
+        parser.exit(1, 'Missing launcher. Extract the complete repository before installing.\n')
     parent.mkdir(parents=True, exist_ok=True)
     if target.is_symlink() and target.resolve() == source:
         print(f'Already installed: {target}')

@@ -91,6 +91,8 @@ function shutdown(){
 }
 process.on('SIGTERM',shutdown);process.on('SIGINT',shutdown);
 server.listen(0,'127.0.0.1',async()=>{
+  // CLI status reads state.json as soon as the launcher sees session.json.
+  flush();
   atomic('session.json',{url:'http://127.0.0.1:'+server.address().port,token:secret,pid:process.pid});
   try{
     state.models=await api.initialize();

@@ -8,14 +8,14 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
-import { Swarm } from '../scripts/engine.mjs';
-import { applyWorktree, discardWorktree, taskCwd, worktreeDiff } from '../scripts/worktrees.mjs';
+import { Swarm } from '../skills/codex-swarm/scripts/engine.mjs';
+import { applyWorktree, discardWorktree, taskCwd, worktreeDiff } from '../skills/codex-swarm/scripts/worktrees.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const LAUNCHER = path.join(REPO_ROOT, 'scripts', 'swarm.py');
-const SERVER = path.join(REPO_ROOT, 'scripts', 'server.mjs');
+const LAUNCHER = path.join(REPO_ROOT, 'skills', 'codex-swarm', 'scripts', 'swarm.py');
+const SERVER = path.join(REPO_ROOT, 'skills', 'codex-swarm', 'scripts', 'server.mjs');
 const nextTick = () => new Promise(resolve => setImmediate(resolve));
-const readScript = name => fs.readFileSync(path.join(REPO_ROOT, 'scripts', name), 'utf8');
+const readScript = name => fs.readFileSync(path.join(REPO_ROOT, 'skills', 'codex-swarm', 'scripts', name), 'utf8');
 
 function withTmpDir(prefix, fn) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -136,6 +136,7 @@ rl.on('line', line => {
     await new Promise(r => setTimeout(r, 30));
   }
   const session = JSON.parse(fs.readFileSync(sessionFile, 'utf8'));
+  const initialState = JSON.parse(fs.readFileSync(path.join(runDir, 'state.json'), 'utf8'));
   const readyDeadline = Date.now() + 5000;
   while (Date.now() < readyDeadline) {
     const res = await fetch(session.url + '/state', { headers: { Authorization: 'Bearer ' + session.token } });
@@ -149,7 +150,7 @@ rl.on('line', line => {
       await new Promise(r => { proc.once('exit', r); setTimeout(r, 500); });
     }
   };
-  return { proc, runDir, session, stop };
+  return { proc, runDir, session, stop, initialState };
 }
 
 // ============================================================================
@@ -532,7 +533,7 @@ test('[REPRO #5] A->B->D keeps one chain across live sends and inline mail, and 
   f2.finish(jobB.thread, '已问 d');
   await nextTick();
   assert.equal(f2.c.status, 'queued');
-  f2.finish('th-d', '真实尾跳结论=42');
+  f2.finish('th-d', '回执 '+f2.mail.mail[1].id+' 真实尾跳结论=42');
   await nextTick();
   const mBD2 = f2.mail.mail[1];
   assert.equal(mBD2.chain, f2.mail.mail[0].chain);
@@ -566,7 +567,8 @@ test('[REPRO #6] in-flight inline turn/steer blocks remove, retry and worktree a
   assert.equal(f1.state.timeline.some(e => e.kind === 'removed'), false);
   resolveSteer({});
   await nextTick();
-  assert.equal(f1.mail.mail[0].status, 'handled');
+  assert.equal(f1.mail.mail[0].status, 'delivered');
+  assert.equal(f1.mail.mail[0].reply, undefined);
   assert.equal(f1.swarm.busy(f1.b), false);
   await f1.swarm.action({ op: 'remove', id: 'b' });
   const removedAt = f1.state.timeline.findIndex(e => e.kind === 'removed');
@@ -587,7 +589,8 @@ test('[REPRO #6] in-flight inline turn/steer blocks remove, retry and worktree a
   assert.equal(f2.b.status, 'done');
   resolveSteer2({});
   await nextTick();
-  assert.equal(f2.mail.mail[0].status, 'handled');
+  assert.equal(f2.mail.mail[0].status, 'delivered');
+  assert.equal(f2.mail.mail[0].reply, undefined);
   await f2.swarm.action({ op: 'retry', id: 'b' });
   assert.equal(f2.mail.mail[0].status, 'superseded');
 });
@@ -935,10 +938,11 @@ test('[REPRO #14] a letter queued while the reply turn starts joins it as soon a
   const steers = f.calls.filter(c => c.method === 'turn/steer');
   assert.equal(steers.length, 1);
   assert.equal(steers[0].params.expectedTurnId, job.turn);
-  f.finish('th-b', '两封都已回答', 'completed', job.turn);
+  f.finish('th-b', '第一封答复\n回执 '+m2.id+' 第二封答复', 'completed', job.turn);
   assert.equal(f.mail.mail[0].status, 'handled');
   assert.equal(m2.status, 'handled');
-  assert.equal(m2.reply, '两封都已回答');
+  assert.equal(m2.reply, '第二封答复');
+  assert.equal(f.mail.mail[0].reply,'第一封答复');
 
   // Order B: turn/start still pending -> followup queued -> turn/started notice sets job.turn
   //   -> tick() -> followup steered; the later turn/start response does not steer it again.
@@ -965,7 +969,7 @@ test('[REPRO #14] a letter queued while the reply turn starts joins it as soon a
   const steersG = g.calls.filter(c => c.method === 'turn/steer');
   assert.equal(steersG.length, 1);
   assert.equal(steersG[0].params.expectedTurnId, 'mail-turn');
-  g.finish(jobG.thread, '已回答', 'completed', 'mail-turn');
+  g.finish(jobG.thread, '已回答\n回执 '+m3.id+' 单独回答', 'completed', 'mail-turn');
   assert.equal(m3.status, 'handled');
 });
 
@@ -1112,7 +1116,7 @@ test('[REPRO #21] record communication outcomes in timeline order', async () => 
   f2.a.thread = 'th-a2'; f2.a.turn = 't-a2';
   f2.mail.followup(f2.a, '追问');
   await nextTick();
-  f2.finish('th-a2', '已回答');
+  f2.finish('th-a2', '回执 '+f2.mail.mail[0].id+' 已回答');
   const idxReply = f2.state.timeline.findIndex(e => e.kind === 'mailReply');
   const idxDone = f2.state.timeline.findIndex(e => e.kind === 'done');
   assert.ok(idxDone>=0 && idxReply>idxDone);
@@ -1328,6 +1332,41 @@ test('[REPRO #29] independent single-use management tickets', async () => {
       assert.equal(r2.status, 302);
     } finally {
       await srv.stop();
+    }
+  });
+});
+
+test('server reopening an interrupted plan retains staged mail for review, never replaying it on a new roster',async()=>{
+  await withTmpDir('swarm-recovery-',async dir=>{
+    const job=(id,status)=>({id,title:id,status,dependencies:[],events:[],instruction:'审核',result:'',model:'m1'});
+    const f=await startFakeServer(dir,{
+      planner:{...job('@plan','running'),streaming:true},
+      tasks:[{...job('a','running'),turn:'t-a'},job('b','queued')],
+      pendingProgress:[{from:'a',to:'b',sourceTurn:'t-a',body:'@b 待确认'}],messages:[]
+    });
+    try{
+      const res=await fetch(f.session.url+'/state',{headers:{Authorization:'Bearer '+f.session.token}});
+      const s=await res.json();
+      assert.equal(s.planner.status,'stopped');
+      assert.deepEqual(s.tasks.map(t=>t.status),['stopped','stopped']);
+      assert.deepEqual(s.pendingProgress,[]);assert.deepEqual(s.messages,[]);
+      assert.equal(s.unsent.length,1);assert.equal(s.unsent[0].body,'@b 待确认');
+      assert.equal(s.turnsUsed,0);
+    }finally{await f.stop();}
+    const saved=JSON.parse(fs.readFileSync(path.join(f.runDir,'state.json'),'utf8'));
+    assert.equal(saved.unsent.length,1);
+    assert.equal(saved.timeline.filter(e=>e.kind==='mailFailed').length,1);
+  });
+});
+
+test('status on disk identifies the loaded version as soon as a panel session exists', async () => {
+  await withTmpDir('swarm-version-', async dir => {
+    const server = await startFakeServer(dir, {swarmVersion: '0.0.0'});
+    try {
+      const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8'));
+      assert.equal(server.initialState.swarmVersion, pkg.version);
+    } finally {
+      await server.stop();
     }
   });
 });
