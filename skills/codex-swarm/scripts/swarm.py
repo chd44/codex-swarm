@@ -8,7 +8,7 @@ import os
 import re
 import shutil
 import sqlite3
-from contextlib import closing
+from contextlib import ExitStack, closing
 import subprocess
 import sys
 import time
@@ -106,20 +106,26 @@ def wait_for_service_exit(run, name='service'):
     sys.exit('该运行仍有服务持锁，未启动新服务。请检查原面板，勿删除锁文件。')
 
 
-def shared_hub(home, node):
+def live_hub(home):
     file = home / 'hub.json'
-    if file.exists():
+    try:
         hub = read(file)
-        pid = hub['pid']
-        if type(pid) is not int or not 0 < pid <= 2**31-1:
-            raise ValueError('无效的进程号')
-        try:
-            os.kill(pid, 0)
-            return hub
-        except ProcessLookupError:
-            pass
-        except PermissionError:
-            return hub  # The authenticated attach may still succeed.
+    except FileNotFoundError:
+        return None
+    pid = hub['pid']
+    if type(pid) is not int or not 0 < pid <= 2**31-1:
+        raise ValueError('无效的进程号')
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return None
+    except PermissionError:
+        pass  # The authenticated attach may still succeed.
+    return hub
+
+
+def start_hub(home, node):
+    file = home / 'hub.json'
     wait_for_service_exit(home, 'hub')
     # A listener can outlive its first caller. Do not carry project secrets,
     # Git overrides or shell startup hooks into other workspaces. Workers use
@@ -143,19 +149,37 @@ def shared_hub(home, node):
     sys.exit('共享面板启动失败，见 ' + str(home / 'server.log'))
 
 
-def attach(run, node, version, browse=False):
+def lock_hub(stack, home):
     import fcntl
+    info = home.stat()
+    if home != home.resolve() or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        sys.exit('共享面板目录必须由当前用户独占，请检查 ' + str(home))
+    lock = stack.enter_context((home / 'launch.lock').open('a'))
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    return live_hub(home)
+
+
+def attach(run, node, version, browse=False):
     base = Path(os.getenv('CODEX_HOME') or Path.home() / '.codex').expanduser().resolve()
     home = base / 'codex-swarm' / ('panel-v' + version)
     try:
         home.mkdir(mode=0o700, parents=True, exist_ok=True)
-        info = home.stat()
-        if home != home.resolve() or info.st_uid != os.getuid() or info.st_mode & 0o077:
-            sys.exit('共享面板目录必须由当前用户独占，请检查 ' + str(home))
-        # Lock order is always run then hub, including concurrent first opens.
-        with (home / 'launch.lock').open('a') as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
-            hub = shared_hub(home, node)
+        # Lock order is run, current hub, compatible predecessor. Never start
+        # an old version or retry a failed attach against another listener.
+        with ExitStack() as locks:
+            hub = lock_hub(locks, home)
+            previous = home.with_name('panel-v1.6.0-preview.3')
+            if not hub and version == '1.6.0':
+                try:
+                    (previous / 'hub.json').stat()
+                except FileNotFoundError:
+                    pass
+                else:
+                    hub = lock_hub(locks, previous)
+                    if hub:
+                        home = previous
+            if not hub:
+                hub = start_hub(home, node)
             request(hub, '/attach', {'run': str(run), 'thread': os.getenv('CODEX_THREAD_ID'),
                                      'path': os.environ.get('PATH', os.defpath), 'browse': browse})
             session = read(run / 'session.json')

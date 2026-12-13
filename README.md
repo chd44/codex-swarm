@@ -1,10 +1,12 @@
-# codex-swarm · v1.5.0
+# codex-swarm · v1.6.0
 
 [简体中文](README.zh-CN.md) · [Install](#quick-start) · [Download the skill ZIP](https://github.com/chd44/codex-swarm/releases/download/v1.5.0/codex-swarm-v1.5.0.zip) · [Release notes](https://github.com/chd44/codex-swarm/releases/tag/v1.5.0) · [Changelog](CHANGELOG.md) · [Roadmap](#roadmap)
 
 **Run a team of Codex agents from one chat.** Give the queen a goal. She splits the work, and a local pixel-art hive shows who is building, testing or waiting for a reply. Select a bee to follow its handoffs.
 
-**New in v1.5.0** · Chats keep separate panels and share one local service. In a browser test, opening 23 simulated histories across four workspaces used **one listener and zero Codex backends**. A follow-up wakes just the selected hive. [How sharing and sleep work](#shared-panels)
+**New in v1.6.0** · Send `$codex-swarm 打开` to reopen the current hive or `$codex-swarm 历史` to find an earlier one. The usage tab shows tokens and estimated credits by member.
+
+**Shared panels** · Chats keep separate panels and share one local service. In a browser test, opening 23 simulated histories across four workspaces used **one listener and zero Codex backends**. A follow-up wakes just the selected hive. [How sharing and sleep work](#shared-panels)
 
 In the v1.4.0 demo below, reviewers test an isolated copy of a builder’s changes. They return failing cases to the builder, then test the new revision. **You decide whether to apply the patch.**
 
@@ -35,7 +37,7 @@ cd codex-swarm
 python3 install.py codex
 ```
 
-**Verify the installed copy.** Run the command for your installation method. It should print `codex-swarm 1.5.0` without starting workers.
+**Verify the installed copy.** Run the command for your installation method. The local build prints `codex-swarm 1.6.0` without starting workers. The download links above still point to the published v1.5.0.
 
 ```sh
 # Skill installer, using its default destination
@@ -186,7 +188,7 @@ The source installer preserves existing installations. To upgrade a linked check
 - For a verifier to read the writer’s files, use [snapshot review](docs/REVIEW.md). Uncommitted work in the main checkout and ignored files are excluded. Discard a worktree only when you can delete its remaining files.
 - `python3 scripts/swarm.py --status RUN_DIRECTORY` reads saved state. `--resume RUN_DIRECTORY` reopens the run. Closing the service retains state and worktrees. A stall warning appears after 180 seconds without activity by default. `--stall-seconds` changes the threshold for a new run.
 
-### Usage tracking (local preview)
+### Usage tracking (v1.6.0)
 
 Open **用量** for estimated credits and each member’s share. Switch to **Token** to compare token volumes. Expand **积分怎么算？** for an example or open a member row to check rates and subtotals by model. The overview and member detail also refresh as Codex reports usage. Total tokens are input plus output. Cached input and reasoning are already included in input and output respectively. Reruns and replies accumulate by member ID, with a separate line for each model. Removed members stay in the totals.
 
@@ -211,7 +213,7 @@ Panels opened by the launcher share one listener per release and `CODEX_HOME` (d
 
 Visible manager and watch pages renew their own panel. Hidden tabs do not. Running or queued work, pending delivery and outstanding checks prevent idle exit. Changes awaiting manual application keep the panel available while the backend can sleep. Reopening a run with pending work respects pause, dependency and budget settings. Follow-ups consume normal turns. Reading completed history never replays the original goal.
 
-**Upgrading and recovery.** An upgrade leaves running panels on their original code. If you have a local v1.5.0 preview, its shared listener keeps serving that version until the last panel closes. Finish active work first, then reopen the original run with the new launcher. Links expire for the closed panel alone. If verification fails, retry that same run with loopback access. Missing legacy registrations may require checking local processes. Keep session and lock files intact. Identify owners and back up records before cleaning up duplicates, since an older instance can write stale data on shutdown.
+**Upgrading and recovery.** An upgrade leaves running panels on their original code. If a compatible v1.6.0-preview.3 listener is still running and no v1.6.0 listener exists, the launcher reuses it. Panels show the loaded version until the last panel closes and the listener exits. The next launch uses v1.6.0. Finish active work first, then reopen the original run with the new launcher. Links expire for the closed panel alone. If verification fails, retry that same run with loopback access. Missing legacy registrations may require checking local processes. Keep session and lock files intact. Identify owners and back up records before cleaning up duplicates, since an older instance can write stale data on shutdown.
 
 ## Local data and permissions
 
@@ -236,12 +238,12 @@ Unit tests use disposable Git repositories and simulated Codex events. The CI ma
 
 ## Roadmap
 
-v1.5.0 ships shared panels, on-demand history and idle release. These next steps are proposed in priority order. Version targets are tentative.
+These next steps are proposed in priority order.
 
 | Target | Work | Acceptance criteria |
 | --- | --- | --- |
-| **v1.5.x · Background diagnostics** | Explain whether this hive is connected, why it is still running and which items prevent sleep. | Inspection leaves sleeping backends alone and reveals no other chat’s content or links. Verify process counts and recovery across multiple panels, disconnects, upgrades and repeated opens. |
-| **v1.6 · Mail and recovery** | Reduce queue time for ordinary messages. Offer opt-in recovery for stalled work. | Compare queue, delivery and reply times using the same 15 roles. Check for duplicate dispatch and verify individual receipts. Show the expected turns before recovery and never automatically resend mail with uncertain delivery. |
+| **Background diagnostics** | Explain whether this hive is connected, why it is still running and which items prevent sleep. | Inspection leaves sleeping backends alone and reveals no other chat’s content or links. Verify process counts and recovery across multiple panels, disconnects, upgrades and repeated opens. |
+| **Mail and recovery** | Reduce queue time for ordinary messages. Offer opt-in recovery for stalled work. | Compare queue, delivery and reply times using the same 15 roles. Check for duplicate dispatch and verify individual receipts. Show the expected turns before recovery and never automatically resend mail with uncertain delivery. |
 | **Later experiments · Collaboration and replay** | Evaluate `thread/fork`, an opt-in board and `@all` within a hive, grouped timelines and screenshots. | Fall back to saved context if branching fails. Preview recipients and budget impact before a broadcast. Support export preview and redaction. |
 
 Issues and pull requests with a concrete use case or a reproducible test are welcome.

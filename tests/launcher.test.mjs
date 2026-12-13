@@ -830,3 +830,39 @@ test('a failed new launch can bind exactly its saved directory on retry without 
   assert.equal((await a.cli('--history')).runs.length,1);
   assert.deepEqual(f.calls(),[]);
 });
+
+test('1.6.0 joins a live preview.3 without interrupting work and starts stable after it exits',async ctx=>{
+  const {cpSync}=await import('node:fs');
+  const f=sharedFixture(ctx),a=f.fixture('active'),b=f.fixture('new'),c=f.fixture('second');
+  const prior=path.join(f.cwd,'preview');
+  cpSync(path.dirname(path.dirname(launcher)),prior,{recursive:true});
+  writeFileSync(path.join(prior,'package.json'),JSON.stringify({version:'1.6.0-preview.3'}));
+  const start=spawnSync('python3',[path.join(prior,'scripts/swarm.py'),'--workspace',f.cwd,
+    '--resume-chat','--no-open'],{env:a.env,encoding:'utf8'});
+  assert.equal(start.status,0,start.stderr);
+  const pid=a.read().pid;f.pids.add(pid);
+  assert.equal((await a.view()).panelVersion,'1.6.0-preview.3');
+  await a.follow('KEEP_RUNNING');
+  await until(()=>f.calls().some(e=>e.event==='turn'),'mock work did not begin');
+  const backend=f.calls().find(e=>e.event==='start').pid;
+  const dir=path.join(f.cwd,'codex-swarm'),stable=path.join(dir,'panel-v1.6.0','hub.json');
+  const old=path.join(dir,'panel-v1.6.0-preview.3','hub.json'),saved=readFileSync(old);
+  writeFileSync(old,JSON.stringify({...JSON.parse(saved),token:'invalid'}));
+  await assert.rejects(b.open());
+  assert.equal(existsSync(stable),false);
+  writeFileSync(old,saved);
+  await Promise.all([b.open(),c.open()]);
+  assert.equal(b.read().pid,pid);assert.equal(c.read().pid,pid);
+  assert.equal(existsSync(stable),false);
+  await b.close();await c.close();
+  assert.ok(f.alive(backend));
+  assert.equal((await a.view()).messages[0].status,'delivering');
+  assert.equal(f.calls().filter(e=>e.event==='turn').length,1);
+  await a.close();
+  await until(()=>!f.alive(pid),'old listener did not exit');
+  await b.open();
+  assert.equal((await b.view()).panelVersion,'1.6.0');
+  assert.equal(JSON.parse(readFileSync(stable)).pid,b.read().pid);
+  assert.equal(existsSync(old),false);
+  await b.close();
+});

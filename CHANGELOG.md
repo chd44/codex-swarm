@@ -1,5 +1,15 @@
 # Changelog / 更新记录
 
+## v1.6.0 · 2026-12-14
+
+- Reopen a hive by ID or browse the current workspace’s history from chat. View a past run without switching the current team or dispatching new work.
+- Show token totals and estimated purchased credits by model and member. Flag missing or unpriced usage.
+- Keep a compatible v1.6.0-preview.3 listener serving active sessions during the upgrade. Start v1.6.0 after it exits.
+
+- 在聊天里用编号找回蜂巢，或查看当前项目的历史。查看旧任务不会切换团队或重新派工。
+- 按模型和成员展示 token 总量和估算积分，标记缺失数据和未知单价。
+- 升级时可复用仍在运行的 v1.6.0-preview.3 兼容服务。原服务退出后，下次启动使用 v1.6.0。
+
 ## v1.5.0 · 2026-12-13
 
 [Shared panels](README.md#shared-panels) · [共享看板](README.zh-CN.md#shared-panels) · [Changes since v1.4.0](https://github.com/chd44/codex-swarm/compare/v1.4.0...v1.5.0) · [Roadmap](README.md#roadmap) · [后续规划](README.zh-CN.md#后续方向)
