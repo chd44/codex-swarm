@@ -289,7 +289,7 @@ def main():
             summary = {'run': None}
             if run:
                 state = read(run / 'state.json')
-                summary = dict(run=str(run), goal=state.get('goal') or state.get('initialGoal'),
+                summary = dict(run=str(run), usage=state.get('usage'), goal=state.get('goal') or state.get('initialGoal'),
                                mode=state['mode'], swarmVersion=state.get('swarmVersion'), idleSeconds=state.get('idleSeconds'),
                                backendIdleSeconds=state.get('backendIdleSeconds', 30),
                                turnsUsed=state.get('turnsUsed', 0), turnBudget=state.get('turnBudget'),
@@ -312,7 +312,7 @@ def main():
         parser.error('--begin-file requires --resume')
     if args.status:
         s = read(args.status / 'state.json')
-        print(json.dumps({**review_status(s), **{k: s.get(k) for k in ('goal','paused','planner','tasks','swarmVersion','turnsUsed','parallelLimit','turnBudget','maxReworks','cooldownUntil','recoveryLimit')}, 'connection':s.get('connection','正在连接'), 'queenSettings':s.get('queenSettings'), 'stallSeconds':s.get('stallSeconds',180), 'messages':s.get('messages',[]),
+        print(json.dumps({**review_status(s), **{k: s.get(k) for k in ('goal','paused','planner','tasks','usage','swarmVersion','turnsUsed','parallelLimit','turnBudget','maxReworks','cooldownUntil','recoveryLimit')}, 'connection':s.get('connection','正在连接'), 'queenSettings':s.get('queenSettings'), 'stallSeconds':s.get('stallSeconds',180), 'messages':s.get('messages',[]),
                           'idleSeconds':s.get('idleSeconds'), 'backendIdleSeconds':s.get('backendIdleSeconds',30), 'pendingProgress':s.get('pendingProgress',[]), 'unsent':s.get('unsent',[])}, ensure_ascii=False))
         return
     try:

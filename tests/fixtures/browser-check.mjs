@@ -214,13 +214,13 @@ if (!baselineOnly) {
 for (const width of [370, 430, 1100]) await check('no horizontal overflow at ' + width + 'px', async () => {
   await browser.open(base + '/#demo', width);
   const bad = [];
-  for (const tab of ['overviewTab', 'boardTab', 'listTab', 'mapTab']) {
+  for (const tab of ['overviewTab', 'boardTab', 'listTab', 'mapTab', ...(baselineOnly?[]:['usageTab'])]) {
     await click(tab); await sleep(400);
     const over = await evaluate(`document.documentElement.scrollWidth-innerWidth`);
     if (over > 0) bad.push(tab + ' +' + over + 'px');
   }
   ok(!bad.length, bad.join(', '));
-  return 'all four views fit';
+  return 'all views fit';
 });
 
 if(!baselineOnly)await check('review cards, Diff and limits respect holds, zero and viewer permissions',async()=>{
@@ -293,6 +293,48 @@ if(!baselineOnly)await check('review recovery requires confirmation and budget s
   })()`);
   ok(result.every(Boolean),JSON.stringify(result));
   return 'manual Diff and revision, explicit +2, no automatic writes';
+});
+
+if(!baselineOnly)await check('usage refreshes totals, keeps member details and isolates history',async()=>{
+  await browser.open(base+'/#demo',370);
+  const checks=await evaluate(`(async()=>{
+    const old=state,oldApi=api,flags=[];
+    try{
+      state={...old};
+      changeView('usage');
+      flags.push($('usageReport').textContent.includes('暂无用量'));
+      const metric={inputTokens:1000,cachedInputTokens:500,outputTokens:200,reasoningOutputTokens:100,totalTokens:1200,credits:.305,unpricedTokens:0};
+      state.usage={total:metric,members:[{id:'api',...metric,models:[{model:'gpt-6.3-astra',rates:[200,10,1000],...metric}]}]};
+      render();
+      flags.push($('usageReport').textContent.includes('1,200'),$('usageReport').textContent.includes('0.305 积分'),
+        $('usageReport').textContent.includes('其中推理100'),$('usageReport').textContent.includes('其中缓存命中500'),
+        document.documentElement.scrollWidth<=innerWidth);
+      const report=$('usageReport');
+      const toggle=()=>report.querySelectorAll('.usageToggle button');
+      const row=()=>report.querySelector('[data-key="member:api"]');
+      row().querySelector('summary').click();
+      report.querySelector('.usageExplain summary').click();
+      flags.push(row().open,row().querySelectorAll('tbody tr').length===3,
+        row().querySelector('tbody tr:nth-child(2) td:last-child').textContent==='0.005');
+      toggle()[1].focus();toggle()[1].click();await Promise.resolve();
+      flags.push(toggle()[1].getAttribute('aria-pressed')==='true',row().open,
+        report.querySelector('.usageExplain').open,document.activeElement===toggle()[1],
+        report.querySelector('.usageColumns').textContent.includes('Token 占比'));
+      toggle()[0].click();await Promise.resolve();
+      flags.push(report.dataset.metric==='credits',row().open);
+      api=async()=>[{name:'20261213-160000-aabbcc',title:'previous',total:metric}];
+      $('usageHistory').open=true;await $('usageHistory').ontoggle();
+      flags.push($('pastUsage').textContent.includes('previous'));
+      state.viewOnly=true;render();flags.push($('usageHistory').hidden);
+      changeView('list');
+      flags.push(document.querySelector('[data-member="api"] .usageLine').textContent.includes('1,200'));
+      choose(tasks().find(t=>t.id==='api'));
+      flags.push($('detailBody').textContent.includes('0.305 积分'));
+      return flags;
+    }finally{state=old;api=oldApi;changeView('overview');}
+  })()`);
+  ok(checks.every(Boolean),JSON.stringify(checks));
+  return 'usage, cache, reasoning, credits and viewer isolation';
 });
 
 await browser.close();

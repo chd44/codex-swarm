@@ -74,3 +74,29 @@ export function needsExecution(s){
 export function needsPanel(s){
   return needsExecution(s)||s.tasks.some(t=>t.worktree?.pendingFiles>0);
 }
+
+// Only the manager can request workspace summaries. Do not include prompts,
+// deliveries, credentials, thread IDs or paths from sibling runs.
+export async function usageHistory(cwd,dir){
+  const root=path.join(cwd,'work','codex-swarm');
+  const io=fs.promises;
+  if(path.dirname(dir)!==root || await io.realpath(root)!==root)return [];
+  const entries=await io.readdir(root,{withFileTypes:true});
+  const rows=[];
+  for(const name of entries.filter(e=>e.isDirectory()&&/^\d{8}-\d{6}-[a-f0-9]{6}$/.test(e.name))
+      .map(e=>e.name).sort().reverse()){
+    if(name===path.basename(dir))continue;
+    const file=path.join(root,name,'state.json');
+    try{
+      if(!(await io.lstat(file)).isFile()||await io.realpath(file)!==file)continue;
+      const s=JSON.parse(await io.readFile(file,'utf8'));
+      if(s.cwd!==cwd||!Array.isArray(s.tasks))continue;
+      const u=s.usage,t=u?.total;
+      rows.push({name,title:typeof s.title==='string'?s.title.slice(0,100):'',
+        partial:!!(u?.legacy||u?.missing),total:t?{
+          totalTokens:t.totalTokens,credits:t.credits,unpricedTokens:t.unpricedTokens
+        }:null});
+    }catch{ /* Removed or unreadable runs must not block the current panel. */ }
+  }
+  return rows;
+}

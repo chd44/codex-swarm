@@ -1,5 +1,5 @@
 'use strict';
-// hive.js — vocabulary, pure state derivation, and the four views.
+// hive.js — vocabulary, pure state derivation, and the panel views.
 // Everything from "Pure derivation" down to "Rendering" is DOM-free so the
 // tests can load this file into an empty vm context and call it directly.
 // Keep those helpers as function declarations: the tests read them as globals.
@@ -328,6 +328,8 @@ function memberCard(t,rows,full){
   main.append(head,element('span','memberTitle',t.title));
   let running=null;
   if(live){
+    const usage=memberUsage(t.id);
+    if(usage)main.append(element('span','usageLine',usageLabel(usage)));
     const w=waitInfo(t,tasks(),state.paused);if(w)main.append(waitLine(w));
     running=(state.messages||[]).find(m=>m.to===t.id&&m.status==='delivering'&&!m.inline);
     if(running)main.append(waitLine({kind:'replying',text:'正在处理 '+(running.from==='@user'?'你':handle(running.from))+' 的来信'}));
@@ -571,9 +573,11 @@ function hiveRender(){
   $('heading').textContent=(state.title||state.goal||'蜂群工作台').split('\n')[0];
   // In a history frame the counts describe that moment, not the run so far.
   $('postCount').textContent=live?posts(data).length:rows.length;$('memberCount').textContent=bees.length;
-  for(const [v,id] of [['overview','overviewTab'],['board','boardTab'],['list','listTab'],['map','mapTab']]){
+  for(const [v,id] of [['overview','overviewTab'],['board','boardTab'],['list','listTab'],['map','mapTab'],['usage','usageTab']]){
     $(id).setAttribute('aria-current',view===v?'page':'false');$(id).classList.toggle('current',view===v);
   }
+  $('usage').hidden=view!=='usage';
+  $('usageHistory').hidden=!!state.viewOnly;
   $('graph').hidden=view!=='map';$('overview').hidden=view!=='overview';$('browse').hidden=!['board','list'].includes(view);
   $('boardMode').hidden=view!=='board';$('boardMode').value=boardMode;
   $('clearEdge').hidden=view!=='board'||!boardEdge;
@@ -590,12 +594,13 @@ function hiveRender(){
   if(!garden){stopFlight();$('trace').hidden=true;tracking='';}
   if(tracking&&!bees.some(b=>b.id===tracking))tracking='';
   const e=flightCaption(data,i,tracking);
-  const key=JSON.stringify([view,graphMode,tracking,boardMode,boardEdge,selected,cursor,queries[view],memberFilter,state.paused,state.viewOnly,state.maxReworks,
+  const key=JSON.stringify([live&&state.usage,view,graphMode,tracking,boardMode,boardEdge,selected,cursor,queries[view],memberFilter,state.paused,state.viewOnly,state.maxReworks,
     bees.map(t=>[t.id,t.title,t.model,t.effectiveModel,t.effort,t.waiting,t.status,t.stalled,t.stalled&&t.lastActivityAt,t.error,t.dependencies,t.waitingMail,t.worktree?.pendingFiles,t.acceptance,t.reviewOf,t.verdict,t.snapshot?.commands?.length]),
     (state.messages||[]).filter(m=>['queued','delivering'].includes(m.status)).map(m=>[m.id,m.status,m.accepted,m.stalled,m.stopRequested]),data.length]);
   if(key!==lastScene){
     lastScene=key;
-    if(view==='overview')drawOverview(bees,rows);
+    if(view==='usage')drawUsage();
+    else if(view==='overview')drawOverview(bees,rows);
     else if(view==='map'){
       $('view').classList.toggle('network',graphMode!=='hive');
       for(const [v,id] of [['flow','flowMode'],['mention','mentionMode'],['hive','hiveMode']]){$(id).classList.toggle('current',graphMode===v);$(id).setAttribute('aria-pressed',String(graphMode===v));}
@@ -794,4 +799,180 @@ async function exportReplay(){
     document.body.append(link);link.click();link.remove();
     setTimeout(()=>URL.revokeObjectURL(link.href),30000);toast('已导出'+(stride>1?'摘要':'')+'回放');
   }finally{exporting=false;$('export').textContent='↓ 下载 GIF';render();}
+}
+
+// ── Usage (run totals, never projected onto an earlier replay frame) ──
+const tokenNumber=new Intl.NumberFormat('en-US');
+let usageMode='credits';
+function memberUsage(id){return state.usage?.members.find(m=>m.id===id);}
+function formatCredits(value){
+  if(value>0&&value<.0001)return '<0.0001';
+  return value.toLocaleString('en-US',{maximumFractionDigits:value<.1?4:value<1?3:2});
+}
+function priced(row){return row.totalTokens>row.unpricedTokens;}
+function creditLabel(row){
+  if(!priced(row))return '暂无单价';
+  return (row.unpricedTokens?'已计价部分约 ':'约 ')+formatCredits(row.credits)+' 积分';
+}
+function usageLabel(row){
+  return creditLabel(row)+' · '+tokenNumber.format(row.totalTokens)+' Token';
+}
+function shareLabel(part,whole){
+  if(!whole)return '—';
+  if(part===whole)return '100%';
+  const pct=100*part/whole;
+  if(pct>=99.95)return '>99.9%';
+  if(pct>0&&pct<.05)return '<0.1%';
+  return pct.toFixed(1)+'%';
+}
+function usageMetrics(row){
+  const box=element('div','usageMetrics');
+  for(const [name,value] of [['输入',row.inputTokens],['其中缓存命中',row.cachedInputTokens],
+    ['输出',row.outputTokens],['其中推理',row.reasoningOutputTokens]]){
+    const stat=element('span','',name);
+    stat.append(element('b','',tokenNumber.format(value)));
+    box.append(stat);
+  }
+  return box;
+}
+function usageDisclosure(key,open,cls){
+  const d=element('details',cls);
+  d.dataset.key=key;
+  d.open=open.has(key);
+  d.append(keyed(element('summary'),'heading:'+key));
+  return d;
+}
+function modelLabel(model){
+  return (model||'未知模型').replace(/^gpt-([\d.]+)-([a-z])/,(_,version,first)=>'GPT-'+version+' '+first.toUpperCase());
+}
+function priceDetails(row){
+  const block=element('div','priceDetails');
+  const caption=element('div','priceCaption');
+  caption.append(element('b','',modelLabel(row.model)),element('span','',usageLabel(row)));
+  block.append(caption);
+  if(!row.rates){
+    block.append(element('p','info','缺少该模型的单价，只统计 Token。'));
+    return block;
+  }
+  const table=element('table','priceTable');
+  table.append(element('caption','','标准速度 · 每百万 Token 的积分单价'+(row.rateDate?' · '+row.rateDate:'')));
+  const head=table.createTHead().insertRow();
+  for(const name of ['类型','Token','单价','估算积分'])head.append(element('th','',name));
+  const body=table.createTBody();
+  const counts=[row.inputTokens-row.cachedInputTokens,row.cachedInputTokens,row.outputTokens];
+  for(const [i,label] of ['普通输入','缓存输入','输出'].entries()){
+    const tr=body.insertRow(),rate=row.rates[i],count=counts[i];
+    const points=(count*rate/1e6).toLocaleString('en-US',{maximumFractionDigits:9});
+    tr.append(element('th','',label),element('td','',tokenNumber.format(count)),
+      element('td','',tokenNumber.format(rate)),element('td','',String(points)));
+  }
+  block.append(table,element('p','info','输出含 '+tokenNumber.format(row.reasoningOutputTokens)+' 个推理 Token。三项合计约 '+formatCredits(row.credits)+' 积分。'));
+  return block;
+}
+function usageSummary(u,key,open){
+  const total=u.total,summary=element('div','usageSummary');
+  const cost=key==='credits',partial=!!total.unpricedTokens;
+  const pointTitle=partial?'已计价部分':'本次估算';
+  const headline=element('div','usageHeadline');
+  const amount=element('div','usageAmount');
+  amount.append(element('strong','',cost?formatCredits(total.credits):tokenNumber.format(total.totalTokens)),
+    element('span','',cost?'积分':'Token'));
+  const secondary=cost?'共 '+tokenNumber.format(total.totalTokens)+' Token':creditLabel(total);
+  headline.append(element('span','usageKicker',cost?pointTitle:'本次用量'),amount,element('div','usageSecondary',secondary));
+  summary.append(headline);
+  const lead=u.members.reduce((best,m)=>!best||m[key]>best[key]?m:best,null);
+  if(lead&&total[key]>0){
+    const focus=element('div','usageFocus'),ring=element('div','usageRing');
+    ring.style.setProperty('--share',100*lead[key]/total[key]+'%');
+    ring.setAttribute('aria-hidden','true');
+    ring.append(portrait(roleOf(tasks().find(t=>t.id===lead.id)||lead)));
+    const title=element('div','usageLeader'),name=lead.id==='@plan'?'蜂后':handle(lead.id);
+    const label=cost?(partial?'已估积分':'估算积分'):'Token';
+    const other=cost?' Token 总量':partial?'已估积分':'估算积分';
+    const comparison=cost?shareLabel(lead.totalTokens,total.totalTokens):shareLabel(lead.credits,total.credits);
+    title.append(element('span','usageKicker',label+'占比最高'),
+      element('strong','',name+' · '+shareLabel(lead[key],total[key])));
+    if(cost||total.credits>0)title.append(element('span','usageSecondary','占'+other+'的 '+comparison));
+    focus.append(ring,title);summary.append(focus);
+  }
+  const explain=usageDisclosure('pricing',open,'usageExplain');
+  explain.firstChild.textContent='积分怎么算？';
+  const money=element('div','usageNote');
+  money.append(element('span','','按标准速度估算，用于比较成本。实际扣费以账单为准。'),explain);
+  const body=element('div','usageFormula');
+  body.append(element('p','','Token 衡量模型读写了多少内容。不同模型单价不同，用掉的 Token 一样多，积分也可能相差很大。'),
+    element('b','','每项积分 = Token 数 × 每百万单价 ÷ 1,000,000'),
+    element('p','','普通输入、缓存输入和输出分别计算后相加。缓存命中已经算在输入里，推理已经算在输出里。'));
+  const rates=new Map();
+  for(const row of u.members.flatMap(m=>m.models))if(row.rates)rates.set(row.model,row.rates[0]);
+  const sorted=[...rates].sort((a,b)=>b[1]-a[1]);
+  if(sorted.length){
+    const examples=sorted.length>1?[sorted[0],sorted.at(-1)]:sorted;
+    body.append(element('p','usageExample','以 1 万个普通输入 Token 为例，'+examples.map(([model,rate])=>modelLabel(model)+' 约需 '+formatCredits(rate/100)+' 积分').join('，')+'。'));
+  }
+  body.append(element('p','','此处仅统计本次蜂群的分工、执行、重跑和回信，不含外层聊天。实际套餐用量和扣费请查看账号账单。'),usageMetrics(total));
+  explain.append(body);
+  summary.append(money);
+  return summary;
+}
+function usageRow(id,task,member,total,key,open){
+  const cost=key==='credits',available=member&&(!cost||priced(member));
+  const row=usageDisclosure('member:'+id,open,'usageMember');
+  const head=row.firstChild,who=element('span','usageWho'),identity=element('span');
+  identity.append(element('b','',id==='@plan'?'蜂后':handle(id)),element('small','usageTask',task?.title||'历史成员'));
+  who.append(avatar(task||{id}),identity);
+  const models=member?.models||[];
+  const model=models.length>1?models.length+' 个模型':modelLabel(models[0]?.model||task?.effectiveModel||task?.model);
+  identity.append(element('span','usageMobileModel',model));
+  const tokens=member?tokenNumber.format(member.totalTokens):'—';
+  const points=member&&priced(member)?(member.unpricedTokens?'部分 ':'')+formatCredits(member.credits):'—';
+  const amount=element('span','usageAmountCell',cost?points:tokens);
+  if(!available)amount.title=member?'缺少单价，可切换到 Token 查看':'尚未收到数据';
+  const other=element('span','usageOther',cost?tokens:points);
+  const share=element('span','usageShare'),meter=element('span','usageMeter'),fill=element('i');
+  fill.style.width=(available&&total[key]?100*member[key]/total[key]:0)+'%';
+  meter.append(fill);
+  share.append(meter,element('span','',available?shareLabel(member[key],total[key]):'—'));
+  head.append(who,element('span','usageModel',model),other,amount,share);
+  const body=element('div','usageBreakdown');
+  body.append(element('p','usageMobileTask',task?.title||'历史成员'));
+  if(member){
+    body.append(usageMetrics(member));
+    for(const m of models)body.append(priceDetails(m));
+  }else body.append(element('p','info','该成员尚未返回用量数据。'));
+  row.append(body);
+  return row;
+}
+function drawUsage(){
+  const root=$('usageReport'),u=state.usage;
+  if(!u?.total.totalTokens){
+    root.replaceChildren(element('p','empty',u?.missing?'等待 Codex 回传用量。':'暂无用量记录。旧版任务无法补算。'));
+    return;
+  }
+  const total=u.total,key=priced(total)?usageMode:'totalTokens',cost=key==='credits';
+  const open=new Set([...root.querySelectorAll('details[open]')].map(d=>d.dataset.key));
+  rebuild(root,()=>{
+    root.replaceChildren();
+    root.dataset.metric=key;
+    const toolbar=element('div','usageToolbar'),toggle=element('div','usageToggle');
+    toggle.setAttribute('role','group');toggle.setAttribute('aria-label','用量展示方式');
+    for(const [value,label] of [['credits','积分'],['totalTokens','Token']]){
+      const b=keyed(button(label,()=>{usageMode=value;drawUsage();}),'metric:'+value);
+      b.setAttribute('aria-pressed',String(key===value));
+      b.disabled=value==='credits'&&!priced(total);
+      toggle.append(b);
+    }
+    toolbar.append(element('h2','','用量概览'),toggle);
+    root.append(toolbar,usageSummary(u,key,open));
+    if(u.legacy)root.append(element('p','usageWarning','旧记录缺少用量，仅汇总升级后收到的数据。'));
+    if(u.missing)root.append(element('p','usageWarning',u.missing+' 轮尚未收到用量，当前合计可能偏低。'));
+    if(total.unpricedTokens)root.append(element('p','usageWarning',tokenNumber.format(total.unpricedTokens)+' 个 Token 缺少单价，积分和积分占比仅计算有单价的部分。'));
+    const current=new Map(tasks().map(t=>[t.id,t]));
+    const ids=new Set([...current.keys(),...u.members.map(m=>m.id)]);
+    const rows=element('div','usageRows'),labels=element('div','usageColumns');
+    for(const label of ['成员与任务','模型',cost?'Token':'估算积分',cost?'估算积分':'Token',cost?'积分占比':'Token 占比'])labels.append(element('span','',label));
+    rows.append(labels);
+    for(const id of ids)rows.append(usageRow(id,current.get(id),memberUsage(id),total,key,open));
+    root.append(sectionHead('成员明细','展开查看计算过程'),rows);
+  });
 }

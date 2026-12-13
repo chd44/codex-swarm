@@ -27,7 +27,7 @@ def package(root, out):
                 'docs/REVIEW.md', 'tests/snapshot.test.mjs', SKILL + 'SKILL.md',
                 SKILL + 'package.json', SKILL + 'scripts/reviews.mjs', SKILL + 'scripts/engine.mjs',
                 SKILL + 'scripts/server.mjs', SKILL + 'scripts/run-state.mjs',
-                SKILL + 'scripts/panel-session.mjs', SKILL + 'scripts/execution.mjs'}
+                SKILL + 'scripts/usage.mjs', SKILL + 'scripts/panel-session.mjs', SKILL + 'scripts/execution.mjs'}
     names = sorted(tracked | required)
     for name in names:
         p = root / name

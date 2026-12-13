@@ -171,6 +171,14 @@ The source installer preserves existing installations. To upgrade a linked check
 - For a verifier to read the writer’s files, use [snapshot review](docs/REVIEW.md). Uncommitted work in the main checkout and ignored files are excluded. Discard a worktree only when you can delete its remaining files.
 - `python3 scripts/swarm.py --status RUN_DIRECTORY` reads saved state. `--resume RUN_DIRECTORY` reopens the run. Closing the service retains state and worktrees. A stall warning appears after 180 seconds without activity by default. `--stall-seconds` changes the threshold for a new run.
 
+### Usage tracking (local preview)
+
+Open **用量** for estimated credits and each member’s share. Switch to **Token** to compare token volumes. Expand **积分怎么算？** for an example or open a member row to check rates and subtotals by model. The overview and member detail also refresh as Codex reports usage. Total tokens are input plus output. Cached input and reasoning are already included in input and output respectively. Reruns and replies accumulate by member ID, with a separate line for each model. Removed members stay in the totals.
+
+Estimates use the [OpenAI Standard purchased credit rates](https://developers.openai.com/codex/pricing/) dated 2026-12-13. Unknown models count toward tokens only. The panel flags missing reports. This excludes the outer chat and other tools. It does not measure the included plan allowance or affect dispatch.
+
+Reopen a run or inspect `usage` via `--status <run-directory>`. Managers can expand **同一工作区的其他任务** to compare runs from the same workspace. Watch links show only the current run. Earlier versions did not record these counters, so previous usage cannot be recovered.
+
 <a id="shared-panels"></a>
 ### Shared panels and backend sleep (v1.5.0)
 

@@ -386,6 +386,7 @@ export class Mailroom {
         '\n'+replyInstruction;
       job.startRequested=true;
       const effort=this.host.effort(actualModel,t.effort,model);m.effort=effort;
+      this.host.usage.start(thread,t.id,actualModel);
       const r=await this.host.api.call('turn/start',{threadId:thread,...(effort?{effort}:{}),input:[{type:'text',text:msg}]});
       if(this.jobs.get(t.id)!==job)return;
       this.acceptThread(job);job.turn=r.turn.id;m.turn=job.turn;this.host.changed();

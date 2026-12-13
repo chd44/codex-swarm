@@ -2,6 +2,7 @@ import { createRequire } from 'node:module';
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { EventEmitter } from 'node:events';
+import { Usage } from './usage.mjs';
 import { Dispatch, validateLimits } from './dispatch.mjs';
 import { planSchema, expandPlan, PlanReader } from './plan.mjs';
 import { Mailroom } from './messages.mjs';
@@ -107,6 +108,7 @@ export class Swarm {
       for(const t of this.all())this.record(t,'snapshot','打开已有任务');
     }
     state.swarmVersion=version;
+    this.usage=new Usage(state,save);
     this.dispatch=new Dispatch(this);
     this.reviewedBaselines=new WeakMap();
     this.startedTurns=new Map();
@@ -381,6 +383,7 @@ export class Swarm {
         developerInstructions:'只执行分配给你的任务。由面板安排并行工作，不再派生子代理。请用最后一条消息交付完整结果给下游任务。'});
       t.thread=r.thread.id;t.mailThread=null;this.mailroom.threads.add(t.thread);t.effectiveModel=r.model;
       t.effort=this.effort(r.model||t.model,t.effort,t.model);
+      this.usage.start(t.thread,t.id,r.model||t.model);
       const start=await this.api.call('turn/start',{threadId:t.thread,...(t.effort?{effort:t.effort}:{}),input:textInput(this.prompt(t)),...(planner?{outputSchema:planSchema}:{})});
       if(t.status==='starting'&&t.thread===r.thread.id){
         this.confirmStart(t,start.turn.id);
@@ -429,6 +432,10 @@ export class Swarm {
   }
   notice(method,p) {
     if(p.turnId&&p.turn?.id&&p.turnId!==p.turn.id)return;
+    if(method==='thread/tokenUsage/updated'||method==='model/rerouted'){
+      this.usage.notice(method,p);
+      if(method==='thread/tokenUsage/updated')return;
+    }
     if(method==='error'&&p.error)this.dispatch.throttle(p.error);
     if(this.mailroom.notice(method,p))return;
     const t=this.all().find(x=>x.thread && x.thread===p.threadId);

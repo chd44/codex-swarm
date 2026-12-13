@@ -715,3 +715,24 @@ test('a new run never inherits another project’s environment or search path fr
   assert.equal(start.bin,bin);
   assert.equal(start.project,undefined);
 });
+
+test('usage history reads only manager workspace summaries without waking the backend',async ctx=>{
+  const f=sharedFixture(ctx),a=f.fixture('usage',realpathSync(f.cwd));
+  const root=path.dirname(a.run);
+  const make=(suffix,fields)=>{
+    const dir=path.join(root,'20261213-120000-'+suffix);
+    mkdirSync(dir);
+    writeFileSync(path.join(dir,'state.json'),JSON.stringify({cwd:realpathSync(f.cwd),tasks:[],goal:'private',...fields}));
+  };
+  make('abcdef',{title:'test',usage:{total:{totalTokens:10,credits:0.1,unpricedTokens:0},members:[{id:'private'}]}});
+  make('000000',{});
+  make('000001',{cwd:'elsewhere'});
+  symlinkSync(a.run,path.join(root,'20261213-120000-111111'));
+  const links=await a.open();
+  const viewer='view-'+links.watch.split('/').pop();
+  assert.equal((await a.api('/usage-history',null,viewer)).status,401);
+  const rows=await (await a.api('/usage-history')).json();
+  assert.deepEqual(rows,[{name:'20261213-120000-abcdef',title:'test',partial:false,total:{totalTokens:10,credits:.1,unpricedTokens:0}},
+    {name:'20261213-120000-000000',title:'',partial:false,total:null}]);
+  assert.deepEqual(f.calls(),[]);
+});

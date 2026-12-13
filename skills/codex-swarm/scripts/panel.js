@@ -48,7 +48,7 @@ function render(){
   $('tabs').hidden=empty;
   const queen=state.queenSettings;
   // Settings are live configuration; a history frame does not know them.
-  $('queenSettings').hidden=!queen||cursor!==null;
+  $('queenSettings').hidden=!queen||cursor!==null||view==='usage';
   if(queen){
     const source={chat:'沿用当前聊天模型',default:'使用 Swarm 默认模型',manual:'手动选择模型'}[queen.modelSource];
     const effortSource=queen.effortSource==='default'?'（模型默认）':'';
@@ -72,7 +72,8 @@ function render(){
   const reserved=(state.tasks||[]).filter(t=>t.status==='queued'&&t.recheckReserved).length;
   if(state.turnBudget&&reserved)text.push('复验预留 '+reserved+' 轮');
   if(state.mailBudget)text.push('处理 '+state.mailBudget.pending+' 封回信还差 '+state.mailBudget.needed+' 轮'+(manage?'，请打开用量保护':'，等待调整预算'));
-  else if(state.turnBudget&&used>=state.turnBudget)text.push('预算已用完');
+  else if(state.turnBudget&&used>=state.turnBudget)text.push('轮次已用完');
+  if(view!=='usage'&&state.usage?.total.totalTokens)text.push(usageLabel(state.usage.total));
   $('dispatchText').textContent=text.join(' · ');
   $('pause').hidden=!state.goal||!manage;$('pause').textContent=state.paused?'继续调度':'暂停调度';
   $('pause').classList.toggle('attention',!!state.paused);
@@ -81,7 +82,7 @@ function render(){
   if(empty){
     $('heading').textContent=state.initialGoal?'正在准备蜂群任务':'等待聊天派发任务';
     $('flag').textContent=(state.panelVersion||state.swarmVersion)?'Swarm v'+(state.panelVersion||state.swarmVersion):'Swarm';
-    for(const id of ['overview','browse','graph','detail'])$(id).hidden=true;
+    for(const id of ['overview','browse','graph','detail','usage'])$(id).hidden=true;
     return;
   }
   hiveRender();detail();
@@ -189,7 +190,7 @@ function detail(){
   const live=cursor===null;
   const mail=live?(state.messages||[]).filter(m=>m.from===t.id||m.to===t.id):[];
   // Skip identical rebuilds: each poll used to reset focus, open logs and the result's scroll.
-  const key=JSON.stringify([t,live&&state.planner?.streaming,live?null:frame(),mail,state.viewOnly,state.paused,live&&state.maxReworks,live&&tasks().map(x=>[x.id,x.status,x.title,x.verdict,x.snapshot?.commands?.length,x.acceptance])]);
+  const key=JSON.stringify([t,live&&memberUsage(t.id),live&&state.planner?.streaming,live?null:frame(),mail,state.viewOnly,state.paused,live&&state.maxReworks,live&&tasks().map(x=>[x.id,x.status,x.title,x.verdict,x.snapshot?.commands?.length,x.acceptance])]);
   if(key===detailKey)return;detailKey=key;
   const who=$('detailWho');who.replaceChildren(avatar(t),element('b','',handle(t.id)),element('span','role',roleLabel(t)));
   $('detailTitle').textContent=t.title;
@@ -205,6 +206,8 @@ function detail(){
     return;
   }
   b.replaceChildren(infoChips(t,true));
+  const usage=memberUsage(t.id);
+  if(usage)b.append(element('p','usageLine',usageLabel(usage)),usageMetrics(usage));
   const deps=dependencyChips(t,true);if(deps)b.append(deps);
   const w=waitInfo(t,tasks(),state.paused);if(w)b.append(waitLine(w));
   const wtask=t.reviewOf?tasks().find(x=>x.id===t.reviewOf):t;
@@ -352,7 +355,7 @@ $('add').onclick=()=>openTask(null);$('pause').onclick=()=>action({op:'pause',va
 function changeView(next){
   stopReplay();boardEdge=null;cursor=null;selected=null;view=next;lastScene='';$('query').value=queries[next]||'';render();
 }
-for(const [id,v] of [['overviewTab','overview'],['listTab','list'],['boardTab','board'],['mapTab','map']])$(id).onclick=()=>changeView(v);
+for(const [id,v] of [['overviewTab','overview'],['listTab','list'],['boardTab','board'],['mapTab','map'],['usageTab','usage']])$(id).onclick=()=>changeView(v);
 $('query').oninput=()=>{queries[view]=$('query').value;lastScene='';render();};
 $('boardMode').onchange=()=>{boardMode=$('boardMode').value;render();};
 $('clearEdge').onclick=()=>changeView('board');
@@ -383,3 +386,21 @@ async function poll(){
   if(!closed)setTimeout(poll,850);
 }
 poll();
+
+// Fetch other runs only on explicit expansion, never on the watch link.
+$('usageHistory').ontoggle=async()=>{
+  if(!$('usageHistory').open||state.viewOnly)return;
+  const list=$('pastUsage');
+  list.replaceChildren(element('p','info','正在读取历史记录…'));
+  try{
+    const rows=await api('/usage-history');
+    list.replaceChildren();
+    if(!rows.length)list.append(element('p','info','还没有其他任务。'));
+    for(const r of rows){
+      const row=element('div','pastRun');
+      row.append(element('span','',r.title||'未命名任务'),element('small','muted',r.name),
+        element('b','',r.total?.totalTokens?(r.partial?'记录不完整 · ':'')+usageLabel(r.total):'未记录用量'));
+      list.append(row);
+    }
+  }catch{list.replaceChildren(element('p','err','无法读取历史记录，请收起后重试。'));}
+};

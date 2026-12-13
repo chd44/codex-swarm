@@ -4,7 +4,7 @@ import path from 'node:path';
 import {once} from 'node:events';
 import {fileURLToPath} from 'node:url';
 import {Panel} from './panel-session.mjs';
-import {atomic,checkOwner,key,lock,owns,registration} from './run-state.mjs';
+import {atomic,checkOwner,key,lock,owns,registration,usageHistory} from './run-state.mjs';
 
 // The launcher uses one loopback listener per Codex home and version.
 // Direct invocation with a run directory retains the standalone entry point.
@@ -115,6 +115,7 @@ server.on('request',async(req,res)=>{
     if(!panel||(token===panel.view&&!stateRequest))return send(401,{error:'请通过启动器重新打开此面板'});
     if(!panel.owns())return send(409,{error:'面板登记已变化，请从原运行目录重开'});
     panel.touch();
+    if(req.url==='/usage-history'&&req.method==='GET')return send(200,await usageHistory(panel.cwd,panel.dir));
     if(stateRequest){
       const viewOnly=token===panel.view,validator=panel.validator(viewOnly);
       res.setHeader('ETag',validator);

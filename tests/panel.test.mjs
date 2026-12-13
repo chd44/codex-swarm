@@ -233,3 +233,17 @@ test('review waits distinguish a discarded delivery and a budget-blocked reply f
   t.waitingMail=[];t.waiting={kind:'discarded',targets:['b']};b.worktreeDiscarded=true;
   assert.match(waitInfo(t,members,false).text,/丢弃.*重跑/);
 });
+
+test('usage display separates unknown prices, tiny shares and rounded balances',()=>{
+  const {creditLabel,shareLabel,formatCredits}=hive();
+  assert.equal(formatCredits(6.6768075),'6.68');
+  assert.equal(formatCredits(.0748725),'0.0749');
+  assert.equal(formatCredits(.000001),'<0.0001');
+  assert.equal(shareLabel(6.527,6.6768075),'97.8%');
+  assert.equal(shareLabel(32047,91678),'35.0%');
+  assert.equal(shareLabel(0,0),'—');
+  assert.equal(shareLabel(1,10000),'<0.1%');
+  assert.equal(shareLabel(9999,10000),'>99.9%');
+  assert.equal(creditLabel({totalTokens:10,unpricedTokens:10,credits:0}),'暂无单价');
+  assert.match(creditLabel({totalTokens:20,unpricedTokens:10,credits:.5}),/已计价部分/);
+});
