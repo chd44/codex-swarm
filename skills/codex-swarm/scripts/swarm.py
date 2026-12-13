@@ -8,7 +8,7 @@ import os
 import re
 import shutil
 import sqlite3
-from contextlib import ExitStack, closing
+from contextlib import closing, contextmanager
 import subprocess
 import sys
 import time
@@ -32,7 +32,9 @@ def request(session, route, body=None):
             'Authorization': 'Bearer ' + session['token'], 'Content-Type': 'application/json'})
         response = client.getresponse()
         if response.status != 200:
-            if route in ('/action','/attach'):
+            if route == '/handoff' and response.status == 503:
+                raise OSError('旧看板正在关闭')
+            if route in ('/action', '/attach', '/handoff'):
                 raise SystemExit(json.load(response).get('error', response.reason))
             raise OSError('面板请求失败')
         return json.load(response)
@@ -40,7 +42,7 @@ def request(session, route, body=None):
         client.close()
 
 
-def existing_session(run, browse=False):
+def existing_session(run, browse=False, protocol=1):
     """Only a missing record or a demonstrably dead owner allows a replacement."""
     file = run / 'session.json'
     try:
@@ -57,6 +59,8 @@ def existing_session(run, browse=False):
             return None, False
         except PermissionError:
             pass  # An authenticated local request may still succeed.
+        if session.get('shared') and session.get('protocol', 1) != protocol:
+            return None, False  # The shared listener must finish its upgrade first.
         state = request(session, '/state')
         if read(file) != session:
             raise ValueError('面板登记已变化')
@@ -149,44 +153,109 @@ def start_hub(home, node):
     sys.exit('共享面板启动失败，见 ' + str(home / 'server.log'))
 
 
-def lock_hub(stack, home):
+@contextmanager
+def launch_lock(home, name='launch.lock'):
     import fcntl
     info = home.stat()
     if home != home.resolve() or info.st_uid != os.getuid() or info.st_mode & 0o077:
         sys.exit('共享面板目录必须由当前用户独占，请检查 ' + str(home))
-    lock = stack.enter_context((home / 'launch.lock').open('a'))
-    fcntl.flock(lock, fcntl.LOCK_EX)
-    return live_hub(home)
+    with (home / name).open('a') as lock_file:
+        fcntl.flock(lock_file, fcntl.LOCK_EX)
+        yield
 
 
-def attach(run, node, version, browse=False):
-    base = Path(os.getenv('CODEX_HOME') or Path.home() / '.codex').expanduser().resolve()
-    home = base / 'codex-swarm' / ('panel-v' + version)
+def hub_is_stopping(home):
+    import fcntl
     try:
-        home.mkdir(mode=0o700, parents=True, exist_ok=True)
-        # Lock order is run, current hub, compatible predecessor. Never start
-        # an old version or retry a failed attach against another listener.
-        with ExitStack() as locks:
-            hub = lock_hub(locks, home)
-            previous = home.with_name('panel-v1.6.0-preview.3')
-            if not hub and version == '1.6.0':
-                try:
-                    (previous / 'hub.json').stat()
-                except FileNotFoundError:
-                    pass
-                else:
-                    hub = lock_hub(locks, previous)
-                    if hub:
-                        home = previous
-            if not hub:
-                hub = start_hub(home, node)
-            request(hub, '/attach', {'run': str(run), 'thread': os.getenv('CODEX_THREAD_ID'),
-                                     'path': os.environ.get('PATH', os.defpath), 'browse': browse})
-            session = read(run / 'session.json')
-            if (session['pid'] != hub['pid'] or session['url'] != hub['url'] or not session.get('shared')
-                    or session['token'] == hub['token'] or read(home / 'hub.json') != hub):
-                raise ValueError('登记已变化')
-            return session
+        with (home / 'hub.lock').open('r') as lock_file:
+            fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except FileNotFoundError:
+        return False
+    except BlockingIOError:
+        return True
+    return False
+
+
+def find_hub(root, current):
+    # Retain discovery for installations that used a directory per version.
+    transition = False
+    listeners = []
+    for home in [current, *sorted(root.glob('panel-v*'))]:
+        with launch_lock(home):
+            hub = live_hub(home)
+            if hub:
+                listeners.append((home, hub))
+            elif hub_is_stopping(home):
+                transition = True
+    if len(listeners) > 1:
+        sys.exit('发现多个现有共享看板。请从旧看板关闭已完成的运行，再重试。')
+    if transition:
+        return None, True
+    return (listeners[0] if listeners else None), False
+
+
+# Releases before the shared directory did not advertise a protocol.
+# Only these releases implement the same requests as protocol 1.
+LEGACY_PROTOCOL_1 = {'panel-v1.6.0', 'panel-v1.6.0-preview.3'}
+
+
+def attach_to_hub(home, hub, run, browse, protocol):
+    wait_for_service_exit(run)
+    request(hub, '/attach', {'run': str(run), 'thread': os.getenv('CODEX_THREAD_ID'),
+                             'path': os.environ.get('PATH', os.defpath),
+                             'browse': browse, 'protocol': protocol})
+    session = read(run / 'session.json')
+    if (session['pid'] != hub['pid'] or session['url'] != hub['url'] or not session.get('shared')
+            or session.get('protocol', 1) != protocol
+            or session['token'] == hub['token'] or read(home / 'hub.json') != hub):
+        raise ValueError('登记已变化')
+    return session
+
+
+def attach(run, node, protocol, browse=False):
+    base = Path(os.getenv('CODEX_HOME') or Path.home() / '.codex').expanduser().resolve()
+    root = base / 'codex-swarm'
+    current = root / 'panel-shared'
+    try:
+        current.mkdir(mode=0o700, parents=True, exist_ok=True)
+        # This lock belongs to the Codex home, across all versions. Release
+        # it between polls so other requests can still use the old panel.
+        announced = False
+        while True:
+            with launch_lock(current, 'upgrade.lock'):
+                listener, transition = find_hub(root, current)
+                if not listener and not transition:
+                    with launch_lock(current):
+                        hub = start_hub(current, node)
+                        return attach_to_hub(current, hub, run, browse, protocol)
+                if listener:
+                    home, hub = listener
+                    with launch_lock(home):
+                        if live_hub(home) != hub:
+                            continue
+                        reported = hub.get('protocol')
+                        if reported is not None and (type(reported) is not int or reported < 1):
+                            raise ValueError('看板接口版本无效')
+                        if reported == protocol or (reported is None and protocol == 1 and home.name in LEGACY_PROTOCOL_1):
+                            return attach_to_hub(home, hub, run, browse, protocol)
+                        if reported is not None:
+                            if reported > protocol:
+                                sys.exit('共享看板已使用更新的接口，请使用新版启动器。')
+                            try:
+                                outcome = request(hub, '/handoff', {'protocol': protocol})
+                            except (OSError, http.client.HTTPException):
+                                # An automatic idle exit can race this request.
+                                if live_hub(home) == hub:
+                                    raise
+                            else:
+                                if outcome.get('status') not in ('busy', 'closing'):
+                                    raise ValueError('看板交接响应无效')
+                        elif not announced:
+                            print('旧后台不支持自动交接。请让旧任务完成，关闭旧看板后继续。', file=sys.stderr, flush=True)
+            if not announced:
+                print('等待旧看板退出后再升级。已保留本次运行目录 ' + str(run), file=sys.stderr, flush=True)
+                announced = True
+            time.sleep(1)
     except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError) as exc:
         sys.exit('无法确认共享看板，未替换原服务。请检查本机目录和回环网络权限后重试同一运行'
                  '（' + type(exc).__name__ + '）。')
@@ -307,7 +376,8 @@ def review_status(state):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    version = read(Path(__file__).resolve().parents[1] / 'package.json')['version']
+    package = read(Path(__file__).resolve().parents[1] / 'package.json')
+    version, protocol = package['version'], package['panelProtocol']
     parser.add_argument('--version', action='version', version='codex-swarm ' + version)
     parser.add_argument('--workspace', type=Path, default=Path.cwd())
     group = parser.add_mutually_exclusive_group()
@@ -442,13 +512,12 @@ def main():
         file.write_text(json.dumps(state))
     with (run / 'launch.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        session, upgrade_unpaused = existing_session(run, browse)
+        session, upgrade_unpaused = existing_session(run, browse, protocol)
         if not session:
             node = shutil.which('node')
             if not node or (not args.resume and not shutil.which('codex')):
                 sys.exit('需要 Node.js 和已登录的 Codex CLI')
-            wait_for_service_exit(run)
-            session = attach(run, node, version, browse)
+            session = attach(run, node, protocol, browse)
     if upgrade_unpaused:
         request(session, '/action', {'op':'pause','value':False})
     if not args.resume or (args.bind_chat and not browse):

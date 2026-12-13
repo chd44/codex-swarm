@@ -201,7 +201,7 @@ Reopen a run or inspect `usage` via `--status <run-directory>`. Managers can exp
 
 Each chat and workspace pair points to its current hive. Two chats in the same project can use different hives. Starting an independent hive updates that chat’s binding. Use `--resume RUN_DIRECTORY` to open an older run or when the host provides no chat ID. Each run has its own lock, messages, permissions, budget and links.
 
-Panels opened by the launcher share one listener per release and `CODEX_HOME` (default `~/.codex`). For example, ten completed histories need one panel service. Start work in two of them and each gets its own Codex execution backend. Closing one panel stops only that run. The listener exits after the last panel closes.
+Compatible panel versions share one listener per `CODEX_HOME` (default `~/.codex`). For example, ten completed histories need one panel service. Start work in two of them and each gets its own Codex execution backend. Closing one panel stops only that run. The listener exits after the last panel closes.
 
 | Activity | Resource use |
 | --- | --- |
@@ -213,7 +213,7 @@ Panels opened by the launcher share one listener per release and `CODEX_HOME` (d
 
 Visible manager and watch pages renew their own panel. Hidden tabs do not. Running or queued work, pending delivery and outstanding checks prevent idle exit. Changes awaiting manual application keep the panel available while the backend can sleep. Reopening a run with pending work respects pause, dependency and budget settings. Follow-ups consume normal turns. Reading completed history never replays the original goal.
 
-**Upgrading and recovery.** An upgrade leaves running panels on their original code. If a compatible v1.6.0-preview.3 listener is still running and no v1.6.0 listener exists, the launcher reuses it. Panels show the loaded version until the last panel closes and the listener exits. The next launch uses v1.6.0. Finish active work first, then reopen the original run with the new launcher. Links expire for the closed panel alone. If verification fails, retry that same run with loopback access. Missing legacy registrations may require checking local processes. Keep session and lock files intact. Identify owners and back up records before cleaning up duplicates, since an older instance can write stale data on shutdown.
+**Upgrading and recovery.** Launchers in the same `CODEX_HOME` reuse a listener that supports their panel protocol. When the protocol changes, the new launcher waits for work, mail and reviews to settle. The old listener then closes and the new one starts. Chat bindings, history and worktrees awaiting application stay on disk. Reopen with the same run ID to refresh expired links. Older listeners without automatic handoff must finish and close using their original panel controls. If loopback access fails, retry the same run with the required local permissions.
 
 ## Local data and permissions
 

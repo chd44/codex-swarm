@@ -2,11 +2,14 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import {once} from 'node:events';
+import {createRequire} from 'node:module';
 import {fileURLToPath} from 'node:url';
 import {Panel} from './panel-session.mjs';
-import {atomic,checkOwner,key,lock,owns,registration,usageHistory} from './run-state.mjs';
+import {atomic,checkOwner,key,lock,needsExecution,owns,read,registration,usageHistory} from './run-state.mjs';
 
-// The launcher uses one loopback listener per Codex home and version.
+// The release number is for display. The protocol defines whether two
+// launchers can use the same service. Keep /handoff compatible across protocols.
+const {panelProtocol:protocol}=createRequire(import.meta.url)('../package.json');
 // Direct invocation with a run directory retains the standalone entry point.
 const shared=process.argv[2]==='--shared';
 const home=shared?fs.realpathSync(process.argv[3]):null;
@@ -50,8 +53,8 @@ async function shutdown(){
   if(shared&&owns(home,admin,'hub.json'))fs.rmSync(path.join(home,'hub.json'),{force:true});
   server.close();
   await Promise.all([...panels.values()].map(detach));
-  if(shared)fs.closeSync(hubLock);
   server.closeAllConnections?.();
+  if(shared)fs.closeSync(hubLock);
 }
 const sweep=setInterval(()=>{
   for(const [id,ticket] of tickets)if(ticket.until<=Date.now())tickets.delete(id);
@@ -85,11 +88,27 @@ server.on('request',async(req,res)=>{
     if(stopping)return send(503,{error:'面板正在关闭'});
     if(req.headers.host!==host || (req.headers.origin&&req.headers.origin!==url))return send(403,{error:'来源不匹配'});
     const token=req.headers.authorization?.match(/^Bearer ([\w-]+)$/)?.[1];
-    if(req.method==='POST'&&req.url==='/attach'){
+    if(req.method==='POST'&&['/attach','/handoff'].includes(req.url)){
       if(!shared||token!==admin||!owns(home,admin,'hub.json'))return send(401,{error:'仅限本机启动器'});
       const context=await body(req);
-      attach(context);
-      return send(200,{ok:true});
+      if(req.url==='/attach'){
+        // A pre-protocol 1.6.0 launcher omits the field.
+        if((context.protocol??1)!==protocol)return send(409,{error:'看板接口版本不兼容'});
+        attach(context);
+        return send(200,{ok:true});
+      }
+      if(stopping)return send(200,{status:'closing'});
+      if(!Number.isSafeInteger(context.protocol)||context.protocol<=protocol)
+        return send(409,{error:'只有较新的看板接口可以请求交接'});
+      // The check and shutdown are synchronous up to the first await in
+      // shutdown. A concurrent action either already has a runner or sees a
+      // closed panel. Idle panels close without rewriting their history.
+      if([...panels.values()].some(panel=>panel.runner||panel.detaching||
+          !panel.owns()||needsExecution(read(panel.dir))))
+        return send(200,{status:'busy'});
+      send(200,{status:'closing'});
+      await shutdown();
+      return;
     }
     if(req.method==='GET'){
       if(req.url.startsWith('/watch/')){
@@ -138,7 +157,7 @@ server.on('request',async(req,res)=>{
 process.on('SIGTERM',shutdown);process.on('SIGINT',shutdown);
 if(shared){
   if(JSON.stringify(registration(home,'hub.json'))!==JSON.stringify(previous))throw Error('共享服务登记已变化');
-  atomic(home,'hub.json',{url,pid:process.pid,token:admin});
+  atomic(home,'hub.json',{url,pid:process.pid,token:admin,protocol});
   emptyTimer=setTimeout(shutdown,15000);
 }else{
   attach({run:process.argv[2],thread:process.env.CODEX_THREAD_ID,path:process.env.PATH});

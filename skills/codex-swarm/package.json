@@ -1,6 +1,7 @@
 {
   "name": "codex-swarm",
   "version": "1.6.0",
+  "panelProtocol": 1,
   "license": "MIT",
   "engines": {
     "node": ">=18"

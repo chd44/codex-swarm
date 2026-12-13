@@ -5,7 +5,7 @@ import {createHash} from 'node:crypto';
 import {Worker} from 'node:worker_threads';
 import {atomic,checkLegacy,checkOwner,key,lock,needsExecution,needsPanel,owns,read,registration} from './run-state.mjs';
 
-const {version}=createRequire(import.meta.url)('../package.json');
+const {version,panelProtocol:protocol}=createRequire(import.meta.url)('../package.json');
 const offline=new Set(['pause','limits','worktree_diff','worktree_apply','worktree_discard','remove']);
 export class Panel {
   constructor(dir,url,shared,context){
@@ -32,7 +32,7 @@ export class Panel {
         s.idleSeconds=this.idleSeconds;
         atomic(dir,'state.json',s);
       }
-      atomic(dir,'session.json',{url,pid:process.pid,token:this.token,shared});
+      atomic(dir,'session.json',{url,pid:process.pid,token:this.token,shared,protocol});
       if(start)this.wake(false);
     }catch(e){
       this.release();

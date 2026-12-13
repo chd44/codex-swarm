@@ -438,10 +438,17 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
   const text=params.input[0].text;
   log('turn',{text});
   if(text.includes('KEEP_RUNNING'))return;
-  setTimeout(()=>{
+  const finish=()=>{
     send({method:'item/completed',params:{threadId:'th',turnId:turn,item:{type:'agentMessage',text:'answer '+chat}}});
     send({method:'turn/completed',params:{threadId:'th',turn:{id:turn,status:'completed'}}});
-  },50);
+  };
+  if(text.includes('WAIT_FOR_UPGRADE_TEST')){
+    const timer=setInterval(()=>{
+      if(fs.existsSync(process.env.CODEX_HOME+'/finish-upgrade-test')){
+        clearInterval(timer);finish();
+      }
+    },25);
+  }else setTimeout(finish,50);
 });`);
   const calls=()=>existsSync(f.calls)?readFileSync(f.calls,'utf8').trim().split('\n').filter(Boolean).map(s=>JSON.parse(s)):[];
   const fixture=(chat,workspace=f.cwd,overrides={})=>{
@@ -455,8 +462,8 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
     writeFileSync(path.join(base,'.chat-'+createHash('sha256').update(chat).digest('hex')),path.basename(run));
     const read=()=>JSON.parse(readFileSync(session));
     const env={...process.env,CODEX_HOME:f.cwd,CODEX_THREAD_ID:chat,PATH:f.cwd+path.delimiter+process.env.PATH};
-    const cli=(...args)=>new Promise((resolve,reject)=>{
-      const proc=spawn('python3',[launcher,'--workspace',workspace,...args],{env,cwd:workspace});
+    const useLauncher=(entry,...args)=>new Promise((resolve,reject)=>{
+      const proc=spawn('python3',[entry,'--workspace',workspace,...args],{env,cwd:workspace});
       let error='',out='';
       proc.stderr.on('data',c=>error+=c);
       proc.stdout.on('data',c=>out+=c);
@@ -474,6 +481,7 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
         resolve(lines.at(-1));
       });
     });
+    const cli=(...args)=>useLauncher(launcher,...args);
     const open=()=>cli('--resume-chat','--panel');
     const follow=(text)=>{
       const file=path.join(run,'question.txt');writeFileSync(file,text);
@@ -483,7 +491,7 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
       headers:{Authorization:'Bearer '+token},body:body&&JSON.stringify(body)});
     const view=async(token)=>{const res=await api('/state',null,token);assert.equal(res.status,200);return res.json();};
     const close=async()=>{assert.equal((await api('/action',{op:'close'})).status,200);await until(()=>!existsSync(session),'not detached');};
-    return {read,run,state,session,saved,cli,open,follow,api,view,close,env};
+    return {read,run,state,session,saved,cli,useLauncher,open,follow,api,view,close,env};
   };
   return {...f,calls,fixture};
 }
@@ -685,7 +693,7 @@ test('a visible short-lived panel respects the independently configured backend 
 test('the shared registry is private, deny mismatched origins and preserve an uncertain owner',async ctx=>{
   const f=sharedFixture(ctx),a=f.fixture('first'),b=f.fixture('second');
   await a.open();
-  const home=path.join(f.cwd,'codex-swarm','panel-v'+(await a.view()).panelVersion);
+  const home=path.join(f.cwd,'codex-swarm','panel-shared');
   const file=path.join(home,'hub.json'),hub=JSON.parse(readFileSync(file));
   const {statSync}=await import('node:fs');
   assert.equal(statSync(home).mode&0o077,0);
@@ -831,38 +839,88 @@ test('a failed new launch can bind exactly its saved directory on retry without 
   assert.deepEqual(f.calls(),[]);
 });
 
-test('1.6.0 joins a live preview.3 without interrupting work and starts stable after it exits',async ctx=>{
+async function upgradeLauncher(f,version,panelProtocol){
   const {cpSync}=await import('node:fs');
-  const f=sharedFixture(ctx),a=f.fixture('active'),b=f.fixture('new'),c=f.fixture('second');
-  const prior=path.join(f.cwd,'preview');
-  cpSync(path.dirname(path.dirname(launcher)),prior,{recursive:true});
-  writeFileSync(path.join(prior,'package.json'),JSON.stringify({version:'1.6.0-preview.3'}));
-  const start=spawnSync('python3',[path.join(prior,'scripts/swarm.py'),'--workspace',f.cwd,
-    '--resume-chat','--no-open'],{env:a.env,encoding:'utf8'});
-  assert.equal(start.status,0,start.stderr);
-  const pid=a.read().pid;f.pids.add(pid);
-  assert.equal((await a.view()).panelVersion,'1.6.0-preview.3');
+  const copy=path.join(f.cwd,'upgrade-'+version);
+  cpSync(path.dirname(path.dirname(launcher)),copy,{recursive:true});
+  writeFileSync(path.join(copy,'package.json'),JSON.stringify({version,panelProtocol}));
+  return path.join(copy,'scripts','swarm.py');
+}
+
+test('different releases using the same protocol share the original listener during active work',async ctx=>{
+  const f=sharedFixture(ctx),a=f.fixture('active'),b=f.fixture('history');
+  await a.open();
+  const pid=a.read().pid;
+  const future=await upgradeLauncher(f,'2.5.0',1);
   await a.follow('KEEP_RUNNING');
   await until(()=>f.calls().some(e=>e.event==='turn'),'mock work did not begin');
-  const backend=f.calls().find(e=>e.event==='start').pid;
-  const dir=path.join(f.cwd,'codex-swarm'),stable=path.join(dir,'panel-v1.6.0','hub.json');
-  const old=path.join(dir,'panel-v1.6.0-preview.3','hub.json'),saved=readFileSync(old);
-  writeFileSync(old,JSON.stringify({...JSON.parse(saved),token:'invalid'}));
-  await assert.rejects(b.open());
-  assert.equal(existsSync(stable),false);
-  writeFileSync(old,saved);
-  await Promise.all([b.open(),c.open()]);
-  assert.equal(b.read().pid,pid);assert.equal(c.read().pid,pid);
-  assert.equal(existsSync(stable),false);
-  await b.close();await c.close();
-  assert.ok(f.alive(backend));
+  await b.useLauncher(future,'--resume-chat','--panel');
+  assert.equal(b.read().pid,pid);
   assert.equal((await a.view()).messages[0].status,'delivering');
+  assert.equal((await b.view()).panelVersion,(await a.view()).panelVersion);
   assert.equal(f.calls().filter(e=>e.event==='turn').length,1);
+  await b.close();await a.close();
+});
+
+test('an incompatible upgrade waits for work, preserves histories and starts only one new listener',async ctx=>{
+  const f=sharedFixture(ctx),a=f.fixture('active'),b=f.fixture('next'),c=f.fixture('parallel');
+  const d=f.fixture('pending-diff',f.cwd,{
+    tasks:[{id:'writer',status:'done',worktree:{pendingFiles:2}}],
+  });
+  await Promise.all([a.open(),d.open()]);
+  const pid=a.read().pid,original=a.read();
+  const registry=path.join(f.cwd,'codex-swarm','panel-shared','hub.json');
+  const admin=JSON.parse(readFileSync(registry));
+  assert.equal((await a.api('/handoff',{protocol:2})).status,401);
+  assert.equal((await a.api('/handoff',{protocol:1},admin.token)).status,409);
+  const pending=await a.follow('WAIT_FOR_UPGRADE_TEST');
+  await until(()=>f.calls().some(e=>e.event==='turn'),'mock work did not begin');
+  const backend=f.calls().find(e=>e.event==='start').pid;
+  const next=await upgradeLauncher(f,'2.5.0',2);
+  const opens=[b,c,a].map(x=>x.useLauncher(next,'--resume-chat','--panel'));
+  const upgrading=Promise.allSettled(opens);
+  try{
+    await delay(1200);
+    assert.equal(existsSync(b.session),false);
+    assert.equal(existsSync(c.session),false);
+    assert.deepEqual(a.read(),original);
+    assert.ok(f.alive(backend));
+    assert.equal((await a.view()).messages[0].status,'delivering');
+    assert.equal(JSON.parse(readFileSync(registry)).pid,pid);
+  }finally{
+    writeFileSync(path.join(f.cwd,'finish-upgrade-test'),'done');
+  }
+  const results=await upgrading;
+  for(const result of results)assert.equal(result.status,'fulfilled',String(result.reason||''));
+  assert.equal(f.alive(backend),false);
+  assert.notEqual(b.read().pid,pid);
+  assert.equal(b.read().pid,c.read().pid);
+  assert.equal((await b.view()).panelVersion,'2.5.0');
+  assert.equal(a.read().pid,b.read().pid);
+  assert.equal(existsSync(d.session),false);
+  assert.equal(readFileSync(d.state,'utf8'),d.saved);
+  assert.equal(JSON.parse(readFileSync(a.state)).messages.find(m=>m.id===pending.message).status,'handled');
+  assert.equal(f.calls().filter(e=>e.event==='turn').length,1);
+  await assert.rejects(d.open(),/使用新版启动器/);
+  assert.equal((await a.view()).messages[0].reply,'answer active');
+  await a.close();await b.close();await c.close();
+});
+
+test('the current launcher can still join a registered 1.6.0 listener from before the shared directory',async ctx=>{
+  const f=sharedFixture(ctx),a=f.fixture('legacy');
+  const legacy=await upgradeLauncher(f,'1.6.0',1);
+  const file=path.join(path.dirname(legacy),'server.mjs');
+  const js=readFileSync(file,'utf8').replace('token:admin,protocol','token:admin');
+  writeFileSync(file,js);
+  const oldDir=path.join(f.cwd,'codex-swarm','panel-v1.6.0');
+  mkdirSync(oldDir,{recursive:true,mode:0o700});
+  const service=spawn(process.execPath,[file,'--shared',oldDir],{env:a.env,stdio:'ignore'});
+  f.pids.add(service.pid);
+  const registration=path.join(oldDir,'hub.json');
+  await until(()=>existsSync(registration),'missing legacy service registration');
+  await a.open();
+  assert.equal(a.read().pid,service.pid);
+  assert.equal(existsSync(path.join(f.cwd,'codex-swarm','panel-shared','hub.json')),false);
+  assert.deepEqual(f.calls(),[]);
   await a.close();
-  await until(()=>!f.alive(pid),'old listener did not exit');
-  await b.open();
-  assert.equal((await b.view()).panelVersion,'1.6.0');
-  assert.equal(JSON.parse(readFileSync(stable)).pid,b.read().pid);
-  assert.equal(existsSync(old),false);
-  await b.close();
 });

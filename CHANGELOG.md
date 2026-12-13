@@ -1,5 +1,10 @@
 # Changelog / 更新记录
 
+## Unreleased / 未发布
+
+- Share one panel service across compatible releases. When the panel protocol changes, wait for existing work to finish before replacing the listener.
+- 接口兼容的版本共用一个看板服务。接口不兼容时，等已有任务处理完毕后再由新版接手。
+
 ## v1.6.0 · 2026-12-14
 
 - Reopen a hive by ID or browse the current workspace’s history from chat. View a past run without switching the current team or dispatching new work.
