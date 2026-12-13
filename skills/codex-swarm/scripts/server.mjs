@@ -25,11 +25,11 @@ server.listen(0,'127.0.0.1');
 await once(server,'listening');
 const host='127.0.0.1:'+server.address().port,url='http://'+host;
 
-function attach({run,thread,path:searchPath}){
+function attach({run,thread,path:searchPath,browse=false}){
   if(stopping)throw Error('看板服务正在关闭');
   const dir=fs.realpathSync(run);
   if(panels.has(dir))throw Error('运行目录已有人管理，未替换原面板');
-  const panel=new Panel(dir,url,shared,{thread,path:searchPath});
+  const panel=new Panel(dir,url,shared,{thread,path:searchPath,browse});
   clearTimeout(emptyTimer);
   panels.set(dir,panel);
   credentials.set(panel.token,panel);credentials.set(panel.view,panel);

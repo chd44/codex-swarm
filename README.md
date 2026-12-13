@@ -138,6 +138,21 @@ In the [eight-worker replay](https://github.com/chd44/codex-swarm/releases/downl
 
 ## Continue in the same chat
 
+### Find a hive in chat
+
+Swarm replies end with a local watch link and a reusable command. After a panel expires, use the command in the original workspace while its saved run is still available.
+
+| Send in Codex | Result |
+| --- | --- |
+| `$codex-swarm 打开` | View this chat’s bound hive in this workspace |
+| `$codex-swarm 历史` | List this workspace’s hives and mark the current one |
+| `$codex-swarm 打开 20261214-071012-abcdef` | Replace the sample ID to view an exact run without switching |
+| `$codex-swarm 接回 20261214-071012-abcdef` | Select the hive for future follow-ups without sending work |
+
+An unrelated topic does not trigger dispatch just because a hive was used earlier. Skills cannot pin a button to the Codex window. Use the explicit commands if a long chat misses a follow-up.
+
+Use `python3 scripts/swarm.py --workspace . --history` to list IDs, then `--open-history <ID>` for a read-only link. Add `--bind-chat` only to switch explicitly. Opening an offline run with pending work stops for inspection before execution can resume.
+
 A follow-up about the same deliverable goes to the existing coordinator or named worker. An independent goal opens a fresh team. The launcher scopes the binding to the chat and workspace. Workers keep their number across views and replay. Queued workers show which task or reply they are waiting for.
 
 ```sh

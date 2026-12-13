@@ -1,4 +1,4 @@
 interface:
   display_name: "Codex Swarm"
-  short_description: "在 Codex 右侧查看像素蜂群、管理分工和播放任务复盘"
+  short_description: "在聊天里打开蜂巢、找回历史任务、继续追问或查看回放"
   default_prompt: "用 $codex-swarm 打开蜂群观察站。"

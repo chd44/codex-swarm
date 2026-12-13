@@ -1,6 +1,6 @@
 {
   "name": "codex-swarm",
-  "version": "1.6.0-preview.2",
+  "version": "1.6.0-preview.3",
   "license": "MIT",
   "engines": {
     "node": ">=18"

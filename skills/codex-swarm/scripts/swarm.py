@@ -40,7 +40,7 @@ def request(session, route, body=None):
         client.close()
 
 
-def existing_session(run):
+def existing_session(run, browse=False):
     """Only a missing record or a demonstrably dead owner allows a replacement."""
     file = run / 'session.json'
     try:
@@ -70,6 +70,8 @@ def existing_session(run):
                     all(t['status'] in ('done','stopped','failed') for t in members))
         if (not old_idle and connection in ('ready', '正在连接')) or (session.get('shared') and connection == 'idle'):
             return session, False
+        if browse:
+            sys.exit('原面板连接已中断，查看记录不会替换服务。请先检查原运行。')
         # Reopen a disconnected backend or upgrade an idle pre-mail service.
         if (any(t['status'] in ('starting','running','stopping') for t in members) or
                 any(m['status'] == 'delivering' for m in state.get('messages', []))):
@@ -141,7 +143,7 @@ def shared_hub(home, node):
     sys.exit('共享面板启动失败，见 ' + str(home / 'server.log'))
 
 
-def attach(run, node, version):
+def attach(run, node, version, browse=False):
     import fcntl
     base = Path(os.getenv('CODEX_HOME') or Path.home() / '.codex').expanduser().resolve()
     home = base / 'codex-swarm' / ('panel-v' + version)
@@ -155,7 +157,7 @@ def attach(run, node, version):
             fcntl.flock(lock, fcntl.LOCK_EX)
             hub = shared_hub(home, node)
             request(hub, '/attach', {'run': str(run), 'thread': os.getenv('CODEX_THREAD_ID'),
-                                     'path': os.environ.get('PATH', os.defpath)})
+                                     'path': os.environ.get('PATH', os.defpath), 'browse': browse})
             session = read(run / 'session.json')
             if (session['pid'] != hub['pid'] or session['url'] != hub['url'] or not session.get('shared')
                     or session['token'] == hub['token'] or read(home / 'hub.json') != hub):
@@ -194,6 +196,57 @@ def bind_run(link, run):
             temp.replace(link)
         finally:
             temp.unlink(missing_ok=True)
+
+
+RUN_ID = re.compile(r'[0-9]{8}-[0-9]{6}-[a-f0-9]{6}')
+
+
+def reopen_command(run):
+    if RUN_ID.fullmatch(run.name):
+        return '$codex-swarm 打开 ' + run.name
+    return None
+
+
+def history_record(workspace, name):
+    """Accept only launcher-created paths directly under this workspace."""
+    if not RUN_ID.fullmatch(name):
+        raise ValueError('请使用完整的蜂巢编号，可用 --history 查看')
+    run = workspace / 'work' / 'codex-swarm' / name
+    file = run / 'state.json'
+    if file.resolve(strict=True) != file or not file.is_file():
+        raise ValueError('运行路径无效')
+    state = read(file)
+    if (not isinstance(state, dict) or state.get('cwd') != str(workspace)
+            or state.get('runDir', str(run)) != str(run)
+            or state.get('mode') not in ('read-only', 'workspace-write')
+            or not isinstance(state.get('tasks'), list)):
+        raise ValueError('运行记录与当前项目不匹配')
+    return run, state
+
+
+def history(workspace, link):
+    """Local, explicit discovery only. Never inspect sessions or choose by recency."""
+    root = workspace / 'work' / 'codex-swarm'
+    if not root.is_dir() or root.resolve() != root:
+        return []
+    try:
+        current = linked_run(link)
+    except (SystemExit, OSError, ValueError):
+        current = None
+    rows = []
+    for name in sorted(os.listdir(root), reverse=True):
+        if not RUN_ID.fullmatch(name):
+            continue
+        try:
+            run, state = history_record(workspace, name)
+            # Never substitute raw prompts or model outputs for a missing title.
+            title = state.get('title')
+            rows.append(dict(id=name, current=run == current, members=len(state['tasks']),
+                             title=' '.join(title.split())[:80] if isinstance(title, str) else '',
+                             paused=bool(state.get('paused')), reopen=reopen_command(run)))
+        except (OSError, ValueError, RuntimeError):
+            continue  # A missing or damaged sibling must not hide other runs.
+    return rows
 
 
 def chat_profile():
@@ -238,6 +291,9 @@ def main():
     group.add_argument('--goal-file', type=Path)
     group.add_argument('--resume', type=Path)
     group.add_argument('--status', type=Path)
+    group.add_argument('--history', action='store_true', help='List saved hives in this workspace without opening them')
+    group.add_argument('--open-history', metavar='ID', help='Get a read-only link for an exact saved hive, without dispatch')
+    parser.add_argument('--bind-chat', action='store_true', help='Explicitly select the opened hive for this chat and workspace')
     group.add_argument('--chat-status', action='store_true', help='Inspect the current chat binding in this workspace')
     group.add_argument('--resume-chat', action='store_true', help='Reopen the swarm bound to this chat and workspace')
     parser.add_argument('--continue-file', type=Path, help='Send a follow-up silently (use --panel for links)')
@@ -259,6 +315,26 @@ def main():
     args = parser.parse_args()
     workspace = args.workspace.resolve(strict=True)
     link = chat_link(workspace)
+    browse = args.open_history is not None
+    if args.history or browse:
+        if (args.write or args.begin_file or args.continue_file or args.to or args.no_open
+                or (args.history and (args.bind_chat or args.panel))
+                or any(x is not None for x in (args.default_model, args.max_parallel, args.max_reworks,
+                       args.turn_budget, args.stall_seconds, args.idle_seconds, args.backend_idle_seconds))):
+            parser.error('历史查询不能派工、修改参数或扩大权限')
+        if args.history:
+            print(json.dumps({'runs': history(workspace, link)}, ensure_ascii=False))
+            return
+    if args.bind_chat and (not link or not (args.resume or browse) or args.begin_file or args.continue_file):
+        parser.error('--bind-chat 需要当前聊天和明确的 --resume 或 --open-history，不能同时派工')
+    if browse or args.bind_chat:
+        try:
+            run, _ = history_record(workspace, args.open_history if browse else args.resume.name)
+            if args.resume and args.resume.absolute() != run:
+                parser.error('只能绑定当前项目中的原始运行目录')
+            args.resume = run
+        except (OSError, ValueError, RuntimeError) as exc:
+            parser.error('未找到当前项目的有效蜂巢，请用 --history 核对编号。' + str(exc))
     if args.idle_seconds is not None and (not 0 <= args.idle_seconds <= (2**53-1)//1000 or
                                          args.resume or args.resume_chat or args.status or args.chat_status):
         parser.error('--idle-seconds requires a nonnegative number of seconds on a new run')
@@ -289,7 +365,7 @@ def main():
             summary = {'run': None}
             if run:
                 state = read(run / 'state.json')
-                summary = dict(run=str(run), usage=state.get('usage'), goal=state.get('goal') or state.get('initialGoal'),
+                summary = dict(run=str(run), reopen=reopen_command(run), usage=state.get('usage'), goal=state.get('goal') or state.get('initialGoal'),
                                mode=state['mode'], swarmVersion=state.get('swarmVersion'), idleSeconds=state.get('idleSeconds'),
                                backendIdleSeconds=state.get('backendIdleSeconds', 30),
                                turnsUsed=state.get('turnsUsed', 0), turnBudget=state.get('turnBudget'),
@@ -342,16 +418,16 @@ def main():
         file.write_text(json.dumps(state))
     with (run / 'launch.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        session, upgrade_unpaused = existing_session(run)
+        session, upgrade_unpaused = existing_session(run, browse)
         if not session:
             node = shutil.which('node')
             if not node or (not args.resume and not shutil.which('codex')):
                 sys.exit('需要 Node.js 和已登录的 Codex CLI')
             wait_for_service_exit(run)
-            session = attach(run, node, version)
+            session = attach(run, node, version, browse)
     if upgrade_unpaused:
         request(session, '/action', {'op':'pause','value':False})
-    if not args.resume:
+    if not args.resume or (args.bind_chat and not browse):
         bind_run(link, run)
     if args.begin_file or args.continue_file:
         for _ in range(300):
@@ -376,7 +452,15 @@ def main():
         if args.continue_file:
             print(json.dumps({'message':receipt['id'], 'status':receipt['status'], 'paused':receipt['paused']}))
     print('运行目录 ' + str(run), flush=True)
-    if args.panel:
+    if browse:
+        links = request(session, '/ticket')
+        watch = links['watch']
+        if not re.fullmatch(re.escape(session['url']) + r'/watch/[a-f0-9]+', watch):
+            sys.exit('观看地址无效，请检查原面板')
+        if args.bind_chat:
+            bind_run(link, run)
+        print(json.dumps(links if args.panel else {'watch': watch, 'reopen': reopen_command(run)}, ensure_ascii=False))
+    elif args.panel:
         links=request(session, '/ticket')
         print(json.dumps(links))
     elif not (args.no_open or args.continue_file or args.begin_file):

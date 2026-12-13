@@ -736,3 +736,97 @@ test('usage history reads only manager workspace summaries without waking the ba
     {name:'20261213-120000-000000',title:'',partial:false,total:null}]);
   assert.deepEqual(f.calls(),[]);
 });
+
+test('chat recovery lists only valid local IDs and never executes history as a goal',async ctx=>{
+  const f=sharedFixture(ctx),a=f.fixture('a'),workspace=realpathSync(f.cwd);
+  const root=path.join(workspace,'work','codex-swarm');
+  function record(id,extra={}){
+    const dir=path.join(root,id);
+    mkdirSync(dir);
+    writeFileSync(path.join(dir,'state.json'),JSON.stringify({...JSON.parse(a.saved),cwd:workspace,
+      goal:'private goal',title:'验收示例',runDir:dir,...extra}));
+    return dir;
+  }
+  const id='20261212-120000-abc123',run=record(id);
+  const pending='20261212-120001-abc123',paused=record(pending,{paused:true,messages:[{status:'queued'}]});
+  record('20261212-120002-abc123',{cwd:root});
+  record('20261212-120003-abc123',{runDir:run});
+  symlinkSync(run,path.join(root,'20261212-120004-abc123'));
+  const corrupt=record('20261212-120005-abc123');
+  writeFileSync(path.join(corrupt,'state.json'),'{');
+  const linked=record('20261212-120006-abc123'),file=path.join(linked,'state.json');
+  rmSync(file);symlinkSync(path.join(run,'state.json'),file);
+  const list=await a.cli('--history');
+  assert.deepEqual(list.runs.map(r=>r.id),[pending,id]);
+  assert.equal(list.runs[1].title,'验收示例');
+  assert.equal(JSON.stringify(list).includes('private goal'),false);
+  assert.ok(!existsSync(path.join(run,'session.json')));
+  for(const bad of ['../'+id,'20261212-120002-abc123','20261212-120003-abc123','20261212-120004-abc123',
+                    '20261212-120005-abc123','20261212-120006-abc123','']){
+    await assert.rejects(a.cli('--open-history',bad),/有效蜂巢/);
+  }
+  for(const flag of [['--write'],['--continue-file',file],['--begin-file',file],['--turn-budget','2']]){
+    await assert.rejects(a.cli('--open-history',id,...flag),/历史查询/);
+  }
+  await assert.rejects(a.cli('--resume',a.run,'--bind-chat'),/有效蜂巢/);
+  await a.open();
+  const saved=readFileSync(path.join(paused,'state.json'),'utf8');
+  await assert.rejects(a.cli('--open-history',pending,'--bind-chat'),/未自动恢复/);
+  assert.equal(readFileSync(path.join(paused,'state.json'),'utf8'),saved);
+  assert.equal((await a.cli('--chat-status')).run,realpathSync(a.run));
+  assert.deepEqual(f.calls(),[]);
+  await a.close();
+});
+
+test('a chat can recover an expired panel by ID without switching hives or repeating a follow-up',async ctx=>{
+  const f=sharedFixture(ctx),a=f.fixture('a'),b=f.fixture('b');
+  const initial=await a.cli('--panel');
+  const {run,reopen}=await a.cli('--chat-status'),id=path.basename(run);
+  assert.equal(reopen,'$codex-swarm 打开 '+id);
+  const session=()=>JSON.parse(readFileSync(path.join(run,'session.json')));
+  const close=async()=>{
+    const s=session();
+    const r=await fetch(s.url+'/action',{method:'POST',headers:{Authorization:'Bearer '+s.token},body:'{"op":"close"}'});
+    assert.equal(r.status,200);
+  };
+  await b.open(); // Keep a sibling on the same listener.
+  await close();
+  const snapshot=JSON.stringify({...JSON.parse(a.saved),cwd:realpathSync(f.cwd),runDir:run});
+  const file=path.join(run,'state.json');
+  writeFileSync(file,snapshot);
+  assert.equal((await fetch(initial.watch,{redirect:'manual'})).status,410);
+  const [one,two]=await Promise.all([a.cli('--open-history',id),b.cli('--open-history',id)]);
+  assert.deepEqual(Object.keys(one).sort(),['reopen','watch']);
+  assert.equal(one.reopen,reopen);
+  assert.equal(one.watch,two.watch);
+  assert.notEqual(one.watch,initial.watch);
+  assert.equal((await fetch(one.watch,{redirect:'manual'})).status,302);
+  assert.equal((await b.cli('--chat-status')).run,realpathSync(b.run));
+  assert.equal((await a.cli('--history')).runs[0].current,true);
+  assert.equal((await b.cli('--history')).runs[0].current,false);
+  assert.equal(readFileSync(path.join(run,'state.json'),'utf8'),snapshot);
+  assert.deepEqual(f.calls(),[]);
+  await b.cli('--open-history',id,'--bind-chat');
+  assert.equal((await b.cli('--chat-status')).run,run);
+  await close();
+  const receipt=await b.follow('single follow-up');
+  for(let i=0;i<2;i++)await b.cli('--open-history',id);
+  await until(()=>JSON.parse(readFileSync(file)).messages?.some(m=>m.id===receipt.message&&m.status==='handled'),'missing reply');
+  assert.equal(f.calls().filter(c=>c.event==='turn').length,1);
+  await close();await b.close();
+});
+
+
+test('a failed new launch can bind exactly its saved directory on retry without selecting another project',async ctx=>{
+  const f=sharedFixture(ctx),a=f.fixture('a'),other=f.fixture('other',path.join(f.cwd,'other project'));
+  const root=realpathSync(f.cwd);
+  const id='20261214-113000-abcdef',run=path.join(root,'work','codex-swarm',id);
+  mkdirSync(run);
+  writeFileSync(path.join(run,'state.json'),JSON.stringify({...JSON.parse(a.saved),cwd:root}));
+  await assert.rejects(other.cli('--resume',run,'--bind-chat','--no-open'),/有效蜂巢/);
+  assert.equal((await other.cli('--chat-status')).run,realpathSync(other.run));
+  await a.cli('--resume',run,'--bind-chat','--no-open');
+  assert.equal((await a.cli('--chat-status')).run,run);
+  assert.equal((await a.cli('--history')).runs.length,1);
+  assert.deepEqual(f.calls(),[]);
+});

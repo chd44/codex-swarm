@@ -22,7 +22,7 @@ with tempfile.TemporaryDirectory() as tmp, patch.dict('os.environ',CODEX_HOME=tm
 test('the installed launcher reports the release version without opening a panel',()=>{
  const run=spawnSync('python3',[script,'--version'],{encoding:'utf8'});
  assert.equal(run.status,0,run.stderr);
- assert.equal(run.stdout.trim(),'codex-swarm 1.6.0-preview.2');
+ assert.equal(run.stdout.trim(),'codex-swarm 1.6.0-preview.3');
 });
 
 test('status reveals provisional and unsent messages for manual recovery',()=>{

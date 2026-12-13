@@ -25,6 +25,8 @@ export class Panel {
       this.cwd=s.cwd;
       if(JSON.stringify(registration(dir))!==JSON.stringify(previous))throw Error('面板登记在启动时已变化');
       const start=!shared||needsExecution(s);
+      // Decide under the service lock. A stale chat link must never start queued work.
+      if(context.browse && start)throw Error('此蜂巢尚有待执行工作，未自动恢复。请检查状态并明确要求继续。');
       if(start){
         s.runDir=dir;s.swarmVersion=version;s.connection='正在连接';
         s.idleSeconds=this.idleSeconds;
