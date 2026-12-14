@@ -263,13 +263,16 @@ export class Swarm {
       '独立只读工蜂间有明确的进度交接时优先用 handoffs，先安排互相通信的成员。每组只写一次 sender 和 receiver 模板，先写两侧，再按合作关系尽早输出 links。每项 from 是一个或多个发件编号，to 是唯一收件编号。多个发件岗给同一收件岗需合并为一项。系统逐项同时派出收发双方，补入对应编号、交接对象和回执要求。原目标已经指定各编号职责时同侧可以共用模板，即使检查内容不同。不要重复列入其他数组。',
       '原目标已逐个编号的同类独立只读岗可用 batches，共用一份说明，ids 放末尾。其余分工使用明确的独立指令。需要上游结果、写入、交接关系重叠或其他个别分工用 tasks。只为真实前置条件填 dependencies，可引用其他数组的编号。调研和验收选 read-only，共享目录修改选 inherit，独立写入可选 worktree（从 Git HEAD 开始，需审阅合回）。写入分开文件。',
       this.s.mode==='workspace-write'?'需要验收未合回的代码时，在 tasks 里安排一个 workspace=worktree 的实现岗，再为其安排一个或多个 assignment=verifier、workspace=read-only、dependencies 只有该实现岗编号的验收岗。每个验收岗会在独立快照中读取实际文件并按要求验证。需要验证不同工作树时拆为分别验收。只汇总文字或多份报告时用 assignment=worker。不要手动合回。':'',
-      'assignment 独立验收用 verifier，否则 worker。role 选对应形象。尊重用户指定的模型和推理强度，仅用可用 ID 和支持的档位，无档位填 null。简单工作优先基础模型和低强度，复杂工作按需提高。',
+      'assignment 独立验收用 verifier，否则 worker。role 选对应形象。尊重用户指定的模型和推理强度，仅用可用 ID 和支持的档位，无档位填 null。简单整理优先基础模型和低强度，复杂工作按需提高。',
+      this.s.mode==='workspace-write'?'未指定时，即使只改少量代码或测试，也优先选擅长使用工具的编程模型，使用可用的中等或以上推理强度。不要把代码写入当成简单的文字整理。':'',
       this.s.turnBudget?'剩余工蜂与回信轮数预算 '+(this.s.turnBudget-this.s.turnsUsed):'',
       '默认模型 '+this.defaultModel(),'当前模式 '+this.s.mode,'可用模型 '+JSON.stringify(this.s.models.map(m=>({model:m.id,label:m.label,efforts:m.efforts||[],defaultEffort:m.defaultEffort}))),'用户目标 '+this.s.goal
     ].join('\n');
     const help=t.helperFor?'只读增援，直接交付结果，不要继续请求增援。':
       '若在执行中发现确实需要额外的独立只读复核，先完成本项，在最终答复末尾另起一行写“@coordinator 请求增援 需要复核的具体事项”。不需要时不要写。';
-    return [this.mailroom.roster(t),t.reviewOf?'':help,'总目标\n'+this.s.goal,'本项职责\n'+t.instruction,...t.dependencies.map(id=>{
+    const delivery=this.s.mode==='workspace-write' && t.workspace!=='read-only' && t.assignment!=='verifier' && !t.reviewOf && !t.helperFor
+      ?'本岗如需修改文件，用工具在当前工作目录内实际写入。交付前核对本岗文件差异（含新增文件），仅报告实际执行的检查和结果。没有改动时说明原因，未执行或受阻的工作标明未完成。':'';
+    return [this.mailroom.roster(t),t.reviewOf?'':help,delivery,'总目标\n'+this.s.goal,'本项职责\n'+t.instruction,...t.dependencies.map(id=>{
       const d=this.s.tasks.find(n=>n.id===id);return '上游任务 '+d.title+' 的结果\n'+d.result+this.reviews.evidence(d);
     }),'上游成员通信记录\n'+this.mailroom.history(t.dependencies),reviewPrompt(t)].filter(Boolean).join('\n\n');
   }

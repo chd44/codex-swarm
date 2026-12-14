@@ -83,6 +83,29 @@ test('shared behavior reaches each independent writer before implementation',asy
   assert.ok(prompts.every(p=>p.includes(contract)));
 });
 
+test('small edits get coding tools and file checks without changing explicit model choices',async()=>{
+  const {engine,s,add,rpc}=hive({goal:'',mode:'workspace-write'});
+  await engine.begin('仅改一行。沿用指定模型 test。');
+  const plan=rpc.find(r=>r.method==='turn/start').params.input[0].text;
+  assert.match(plan,/尊重用户指定的模型和推理强度/);
+  assert.match(plan,/少量.*编程模型.*工具|少量.*工具.*编程模型/);
+  for(const mode of ['inherit','worktree']){
+    const w=add('edit-'+mode,[],mode);
+    assert.match(engine.prompt(w),/实际写入.*文件差异.*新增文件.*未完成/);
+    assert.equal(w.model,'test');
+  }
+  assert.doesNotMatch(engine.prompt(add('read',[],'read-only')),/实际写入/);
+  const v=add('verify',[],'inherit');
+  v.assignment='verifier';
+  assert.doesNotMatch(engine.prompt(v),/实际写入/);
+  assert.equal(s.turnsUsed,0);
+});
+
+test('read-only goals do not receive the writer prompt',()=>{
+  const {engine,add}=hive();
+  assert.doesNotMatch(engine.prompt(add('inspect')),/实际写入/);
+});
+
 test('read-only planning separates primary findings from duplicate checks',async()=>{
   const {engine,rpc}=hive({goal:''});
   await engine.begin('检查不同模块的业务逻辑。');
