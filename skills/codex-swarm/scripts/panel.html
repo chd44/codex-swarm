@@ -13,7 +13,13 @@
 <div id="usageReport"></div>
 <details id="usageHistory"><summary>同一工作区的其他任务</summary><div id="pastUsage"></div></details>
 </section>
-<section id="browse" hidden><div class="tools"><input id="query" type="search" aria-label="搜索"><select id="who" aria-label="按相关成员筛选"></select><select id="boardMode" aria-label="留言排列"><option value="chains">按通信链</option><option value="time">按时间</option></select><button id="latest">↓ 最新</button></div><button id="clearEdge" class="edgeFilter" hidden></button><div id="records"></div></section>
+<section id="browse" hidden>
+<div class="tools">
+<div id="boardMode" class="seg" role="group" aria-label="留言排列"><button id="letterMode">一封一行 <small id="letterCount"></small></button><button id="chainMode">按通信链</button><button id="timeMode">完整时间线 <small id="timeCount"></small></button></div>
+<input id="query" type="search" aria-label="搜索"><select id="who" aria-label="按相关成员筛选"></select><button id="latest">↓ 最新</button>
+</div>
+<button id="clearEdge" class="edgeFilter" hidden></button><div id="records"></div>
+</section>
 <section id="graph" hidden aria-label="关系图与回放"><div class="replayHead"><span id="liveState" class="liveState"></span><span id="liveNote" class="liveNote"></span><button id="live">回到实时</button></div>
 <div class="transport"><button id="first" aria-label="第一步">|‹</button><button id="prev" aria-label="上一步">‹</button><button id="play">▶</button><button id="next" aria-label="下一步">›</button><input id="scrub" type="range" aria-label="回放进度" min="0" max="0"></div>
 <div class="graphTools"><div class="seg" role="group" aria-label="图的类型"><button id="hiveMode">蜂巢</button><button id="flowMode">交接</button><button id="mentionMode">@提及</button></div><label class="speed">倍速 <select id="speed" aria-label="播放速度"><option>0.5×</option><option selected>1×</option><option>2×</option><option>4×</option></select></label><button id="export">↓ 下载 GIF</button></div>

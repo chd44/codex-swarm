@@ -4,7 +4,7 @@
 
 **Run a team of Codex agents from one chat.** Give the queen a goal. She splits the work, and a local pixel-art hive shows who is building, testing or waiting for a reply. Select a bee to follow its handoffs.
 
-**Try 1.7 locally** · Open **运行诊断** to check what is keeping a hive open. Expand **通信耗时** on a letter to inspect delivery and reply times. The download and installation links still point to the published v1.6.1 release.
+**Try 1.7 locally** · Open **运行诊断** to check what is keeping a hive open. In **留言板**, select a member to see their mail or a duration to inspect delivery and reply times. The download and installation links still point to the published v1.6.1 release.
 
 **New in v1.6.1** · Find a previous hive with `$codex-swarm 历史` and open **用量** to see tokens and estimated credits by member. Compatible upgrades keep the panel and its watch link working. If the service is replaced, use `$codex-swarm 打开 <ID>` to get a fresh link.
 
@@ -90,7 +90,9 @@ The panel is currently in Chinese. **总览** shows progress, **留言板** show
 
 In Codex, start a team with `$codex-swarm` followed by your goal. In the management panel, open a running member to send a message to its current turn. A worker can send a progress update on its own line as `发送 @worker-id message` and continue its task. Running recipients receive it in their current turn. Queued recipients wait for dispatch. A mention in a final answer goes through the mailbox. If your message fails to send, the member panel keeps the draft so you can edit and retry. The overview shows outstanding messages and worktree changes awaiting review.
 
-The board groups related messages and replies by default. Switch to chronological order, or select an arrow in the handoff or mention graph to see its source posts.
+When mail is available, **一封一行** shows four letters per page with the most recent activity first. Each member keeps their number across the panel. Select a name or use **全部成员** to see that person's incoming and outgoing mail. Only the actual sender and recipient count. Replies stay with the original letter. Select the other person to follow the conversation or **返回全部** to return to the previous page.
+
+**完整时间线** preserves the original order and numbering of assignments, deliveries, letters and replies. It opens by default when there is no mail. You can also group conversations with **按通信链** or select an arrow in the handoff or mention graph to see its source posts.
 
 ## Pre-merge review
 
@@ -198,7 +200,7 @@ Use `$codex-swarm 诊断` in the original chat, select **运行诊断** at the t
 
 - **Why is it open?** Check the listener version and panel count, execution connection, tasks, pending delivery, reviews and unapplied files in this hive. Two files awaiting application can keep a panel available after the backend sleeps. Other hives contribute only to the count.
 - **Is this live?** The command reports its launcher version and the data source. `live` confirms contact with the panel service, even if execution is disconnected. `saved` identifies a disk snapshot. A compatible 1.6 listener can still be serving panels. Finish outstanding work and let the old service close before reopening by ID for the new UI.
-- **Where did a letter wait?** Expand **通信耗时** in the board or member details. Open the communication history first for multi-letter chains. The clock begins at enqueue. It measures time to recipient readiness, then queueing and delivery confirmation, then time to an acknowledged reply. Ordinary mail waits for the primary task to end. Progress sends may join a running turn. Pauses and concurrency or turn limits can extend the second interval.
+- **Where did a letter wait?** Select the duration or status in **一封一行** to see the breakdown, original message and reply. The full timeline and member details also offer **通信耗时**. The clock begins at enqueue. It measures time to recipient readiness, then queueing and delivery confirmation, then time to an acknowledged reply. Ordinary mail waits for the primary task to end. Progress sends may join a running turn. Pauses and concurrency or turn limits can extend the second interval.
 - Times are local observations. Delivery alone supplies no reply or round-trip duration. Missing or reversed timestamps stay unknown. Dispatch and retry policies are unchanged.
 
 ### Usage tracking (v1.6.0)

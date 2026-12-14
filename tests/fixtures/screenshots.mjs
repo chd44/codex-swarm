@@ -11,8 +11,9 @@ const pick = id => `(document.querySelector('[data-member="${id}"] .memberOpen')
 export const scenarios = {
   overview: { hash: 'demo', steps: [] },
   members: { hash: 'demo', steps: [click('listTab')] },
-  'board-chains': { hash: 'demo', steps: [click('boardTab')] },
-  'board-time': { hash: 'demo', steps: [click('boardTab'), `(s=>{s.value='time';s.dispatchEvent(new Event('change'))})(document.getElementById('boardMode'))`] },
+  'board-letters': { hash: 'demo', steps: [click('boardTab')] },
+  'board-chains': { hash: 'demo', steps: [click('boardTab'), click('chainMode')] },
+  'board-time': { hash: 'demo', steps: [click('boardTab'), click('timeMode')] },
   'map-flow': { hash: 'demo', steps: [click('mapTab'), click('flowMode')] },
   'map-hive': { hash: 'demo', steps: [click('mapTab'), click('hiveMode')] },
   'map-history': { hash: 'demo', steps: [click('mapTab'), click('first'), click('next'), click('next'), click('next')] },

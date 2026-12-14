@@ -148,6 +148,61 @@ div.step .stepGo{border-color:color-mix(in srgb,var(--tone) 40%,var(--seam));bac
 .tools input{flex:1 1 150px;min-width:0;padding:7px 10px;border:1px solid var(--seam-2);border-radius:8px;background:var(--wax);color:var(--ink)}
 .tools select{max-width:140px;font-size:13px}
 .tools button{font-size:13px}
+#boardMode{flex-wrap:wrap}
+#boardMode button{min-height:32px;font-size:13px;padding:5px 10px}
+#boardMode .current{color:var(--honey);background:color-mix(in srgb,var(--honey) 12%,var(--wax))}
+#boardMode small{font-size:11px;font-variant-numeric:tabular-nums}
+#browse{container-type:inline-size}
+#browse:has(#boardMode:not([hidden]) #letterMode.current){max-width:840px;margin-inline:auto}
+.letterList,.letterFocus{min-width:0;background:var(--wax);border:1px solid var(--seam);border-radius:12px;padding:0 14px}
+.letterRow{display:flow-root;padding:9px 0;font-variant-numeric:tabular-nums}
+.letterRow+.letterRow{border-top:1px solid var(--seam)}
+.letterRoute{float:left;display:grid;grid-template-columns:minmax(0,1fr) 30px minmax(0,1fr);align-items:center;gap:0 8px;width:calc(100% - 110px)}
+.letterRoute.direct{grid-template-columns:auto minmax(0,1fr) auto}
+.letterPerson{display:flex;align-items:center;gap:9px;justify-self:start;min-width:0;max-width:100%;min-height:40px;padding:3px 6px;border:0;background:none;text-align:left;font-weight:550;overflow-wrap:anywhere}
+button.letterPerson:hover:not(:disabled){color:var(--honey);background:var(--seam)}
+.letterPerson .memberBadge{position:static;flex:none;min-width:34px;padding:7px 5px;border-radius:8px;box-shadow:none;background:color-mix(in srgb,var(--badge) 13%,var(--wax));color:var(--badge);text-align:center;font-size:15px}
+.direction{color:var(--soft);text-align:center;font-size:17px}
+.direct .direction,.letterState{font-size:12px;color:var(--soft)}
+.letterRow .mailTiming>summary{display:flex;align-items:center;justify-content:flex-end;gap:8px;min-height:40px;max-width:108px;margin-left:auto;padding:3px 5px;cursor:pointer;list-style:none;font-weight:550;text-align:right}
+.letterRow summary::-webkit-details-marker{display:none}
+.letterRow summary::after{content:'';flex:none;width:6px;height:6px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:translateY(-2px) rotate(45deg)}
+.letterRow details[open] summary::after{transform:translateY(2px) rotate(225deg)}
+.letterRow summary:hover{background:var(--seam);border-radius:7px}
+.letterRow .timingParts,.letterMeta{clear:both}
+.letterRow .timingParts{padding-top:6px}
+.letterMeta{display:flex;align-items:center;gap:5px 10px;flex-wrap:wrap;font-size:12px;color:var(--soft);padding:10px 0 5px}
+.letterMeta small{font-size:11px}
+.letterMeta .locate{color:var(--soft);margin-left:auto}
+.letterRow .message{margin-bottom:6px}
+.letterFocus,.letterFoot,.letterNav{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px}
+.letterFocus{padding-block:7px}
+.letterFocus>span,.letterFoot{color:var(--soft);font-variant-numeric:tabular-nums;font-size:12px}
+.letterFoot{padding:2px 0}
+.letterHint{color:var(--soft);margin-left:auto}
+.letterNav{gap:6px;margin-left:auto}
+.letterNav button{font-size:12px;min-height:34px}
+.allLetters{color:var(--honey)}
+@container (max-width:680px){
+  #boardMode{width:100%}
+  #boardMode button{flex:1 1 auto;padding-inline:4px;font-size:12px}
+  .letterList,.letterFocus{padding-inline:9px}
+  .letterRoute{grid-template-columns:minmax(0,1fr) 16px minmax(0,1fr);gap:0 3px;width:calc(100% - 94px)}
+  .letterPerson{gap:6px;padding-inline:2px;font-size:13px}
+  .letterPerson .memberBadge{min-width:28px;padding:6px 4px;font-size:14px}
+  .letterRow .mailTiming>summary{max-width:94px;gap:5px;font-size:13px}
+  .letterNav button{padding-inline:9px}
+  .letterHint{order:3;width:100%}
+}
+@container (max-width:440px){
+  .letterRoute:not(.direct) .letterPerson{flex-direction:column;gap:3px;align-items:flex-start}
+  .letterRoute:not(.direct){align-items:start}
+  .letterRoute:not(.direct) .direction{line-height:32px}
+  .letterRoute.direct{grid-template-columns:auto minmax(0,1fr)}
+  .letterState{grid-column:2;margin-left:3px}
+  .letterFoot{gap:6px}
+  .letterNav button{padding-inline:7px}
+}
 .edgeFilter{display:block;width:100%;margin:0 0 8px;text-align:left;font-size:13px;border-color:color-mix(in srgb,var(--honey) 45%,var(--seam));background:color-mix(in srgb,var(--honey) 9%,var(--wax));color:var(--honey)}
 #records{display:grid;gap:8px;min-height:120px}
 #records>.sectionHead:first-child{margin-top:6px}

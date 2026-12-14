@@ -86,6 +86,76 @@ test('messages typed into a running turn appear on the board as yours, without t
   assert.deepEqual(plain(edges([row], 'flow')), []);
 });
 
+test('a mailbox keeps every envelope in a chain once, sorted by latest activity without changing the timeline',()=>{
+  const state=demoState(),{posts,mailbox,rosterIds,boardGroups}=hive({state});
+  const letters=new Map(state.messages.map(m=>[m.id,m]));
+  const rows=posts(state.timeline),ids=rosterIds(state.timeline,state.tasks);
+  // A late response to m2 must not become a separate letter or absorb m3.
+  const late=state.timeline.find(e=>e.kind==='mailReply'&&e.mailId==='m2');
+  const events=[...state.timeline.filter(e=>e!==late),late];
+  const history=posts(events),before=JSON.stringify([history,state]);
+  const all=mailbox(history,letters,ids);
+  assert.deepEqual(plain(all.items.map(x=>x.mail.id)),['m2','m6','m5','m4','m3','m1']);
+  assert.equal(all.items[0].reply.e,late);
+  assert.deepEqual(plain(all.people),['@plan','scout','api','ui','docs','@user']);
+  assert.equal(JSON.stringify([history,state]),before);
+  assert.deepEqual(plain(history.map(x=>x.no)),Array.from({length:rows.length},(_,i)=>i+1));
+  assert.equal(boardGroups(history,letters).find(g=>g.chain==='m2').posts.length,4);
+});
+
+test('member mail counts only direct endpoints, searches replies and stable numbers, and keeps both directions',()=>{
+  const state=demoState(),{posts,mailbox,rosterIds}=hive({state});
+  const letters=new Map(state.messages.map(m=>[m.id,m]));
+  const args=[posts(state.timeline),letters,rosterIds(state.timeline,state.tasks)];
+  const api=mailbox(...args,'api');
+  assert.deepEqual([api.received,api.sent],[2,2]);
+  // m1 mentions @api in its answer but was addressed to the planner.
+  assert.deepEqual(plain(api.items.map(x=>x.mail.id)),['m6','m4','m3','m2']);
+  assert.deepEqual(plain(mailbox(...args,'api','AUTH.TS').items.map(x=>x.mail.id)),['m3']);
+  assert.deepEqual(plain(mailbox(...args,'','#01').items.map(x=>x.mail.id)),['m5','m3','m2']);
+  assert.equal(mailbox(...args,'@user').sent,1);
+  assert.equal(mailbox(...args,'cli').items.length,0);
+});
+
+test('a board with old direct messages keeps the user text and does not manufacture a receipt',()=>{
+  const {posts,mailbox,postText}=hive();
+  const agent=member('api','done');
+  const rows=posts([{kind:'assign',agent,from:'@plan'},{kind:'mailQueued',agent,from:'docs',message:'旧记录'},
+    {kind:'userMessage',agent,message:'你 → api · 请先核对'},{kind:'done',agent,message:'@docs 收到'}]);
+  const {items,received,sent}=mailbox(rows,new Map(),['@plan','api'],'api');
+  assert.deepEqual([received,sent],[2,0]);
+  assert.equal(postText(items[0].post.e),'请先核对');
+  assert.equal(items[0].from,'@user');
+  assert.equal(items[1].from,'docs');
+  assert.ok(items.every(x=>!x.mail&&!x.reply));
+  assert.deepEqual(plain(mailbox(rows.slice(0,1),new Map(),['@plan','api']).items),[]);
+});
+
+test('a 15-worker ring keeps fixed numbers even when the text contains other numbers or mentions',()=>{
+  const {mailbox,posts,rosterIds}=hive();
+  const team=Array.from({length:15},(_,i)=>member('worker-'+(i+1),'done'));
+  const timeline=team.map(agent=>({kind:'assign',from:'@plan',agent}));
+  const letters=new Map();
+  for(const [i,agent] of team.entries()){
+    const to=team[(i+1)%team.length],id='letter-'+i;
+    letters.set(id,{id,from:agent.id,to:to.id});
+    timeline.push({kind:'mailQueued',agent:to,from:agent.id,mailId:id,message:'检查 15 项，参考 #15'});
+    timeline.push({kind:'mailReply',agent:to,mailId:id,message:'@worker-15 收到'});
+    timeline.push({kind:'done',agent,message:'完成'});
+  }
+  const args=[posts(timeline),letters,rosterIds(timeline,team)];
+  assert.equal(args[0].length,60);
+  assert.equal(mailbox(...args).total,15);
+  for(const query of ['15','#15']){
+    const filtered=mailbox(...args,'',query);
+    assert.deepEqual(plain(filtered.items.map(x=>x.from)),['worker-15','worker-14']);
+    assert.equal(filtered.total,15);
+  }
+  const mine=mailbox(...args,'worker-15');
+  assert.deepEqual([mine.received,mine.sent],[1,1]);
+  assert.deepEqual(plain(mine.items.map(x=>x.from)),['worker-14','worker-15']);
+});
+
 test('next steps only offer what the link may do', () => {
   const { nextSteps } = hive();
   const workers = [member('a', 'done', { worktree: { pendingFiles: 2 } }), member('b', 'failed', { error: 'boom' }), member('c', 'queued')];

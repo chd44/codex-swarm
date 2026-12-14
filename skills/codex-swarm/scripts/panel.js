@@ -390,10 +390,13 @@ function changeView(next){
   stopReplay();boardEdge=null;cursor=null;selected=null;view=next;lastScene='';$('query').value=queries[next]||'';render();
 }
 for(const [id,v] of [['overviewTab','overview'],['listTab','list'],['boardTab','board'],['mapTab','map'],['usageTab','usage']])$(id).onclick=()=>changeView(v);
-$('query').oninput=()=>{queries[view]=$('query').value;lastScene='';render();};
-$('boardMode').onchange=()=>{boardMode=$('boardMode').value;render();};
+$('query').oninput=()=>{queries[view]=$('query').value;if(view==='board')mailPage=0;lastScene='';render();};
+for(const [id,mode] of [['letterMode','letters'],['chainMode','chains'],['timeMode','time']])$(id).onclick=()=>switchBoard(mode);
 $('clearEdge').onclick=()=>changeView('board');
-$('who').onchange=()=>{memberFilter=$('who').value;lastScene='';render();};
+$('who').onchange=()=>{
+  if($('letterMode').classList.contains('current'))focusMail($('who').value);
+  else{memberFilter=$('who').value;render();}
+};
 $('latest').onclick=()=>$('records').lastElementChild?.scrollIntoView({block:'nearest'});
 $('first').onclick=()=>jumpStep(0);
 for(const [id,v] of [['hiveMode','hive'],['flowMode','flow'],['mentionMode','mention']])$(id).onclick=()=>{stopReplay();graphMode=v;lastScene='';render();};

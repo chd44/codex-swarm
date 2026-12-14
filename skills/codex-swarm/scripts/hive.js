@@ -145,6 +145,39 @@ function boardGroups(rows,letters){
   }
   return [...groups.values()].sort((a,b)=>a.posts.at(-1).i-b.posts.at(-1).i);
 }
+// The envelope owns the route. A reply updates its original letter, even if
+// it mentions someone else or a second letter shares the same chain.
+function mailbox(rows,letters,ids,member='',query=''){
+  const indexed=new Map(),people=new Set(),items=[];
+  for(const post of rows){
+    const {kind,mailId}=post.e;
+    if(kind!=='mailQueued'&&kind!=='userMessage'){
+      if(indexed.has(mailId)&&['mailReply','mailFailed','mailUnconfirmed'].includes(kind))indexed.get(mailId).reply=post;
+      continue;
+    }
+    if(mailId&&indexed.has(mailId))continue;
+    const mail=letters.get(mailId),from=mail?.from||post.sender,to=mail?.to||post.to;
+    people.add(from);people.add(to);
+    const item={post,mail,from,to};
+    items.push(item);
+    if(mailId)indexed.set(mailId,item);
+  }
+  const q=query.toLowerCase().trim(),number=q.match(/^#?(\d+)$/)?.[1];
+  const numbered=number&&Number(number)>0?ids[Number(number)]:null;
+  const matches=({from,to,post,reply,mail})=>{
+    if(!q)return true;
+    if(numbered||(number&&q.startsWith('#')))return from===numbered||to===numbered;
+    return [handle(from),handle(to),postText(post.e),reply?.e.message,mail?.reply,mail?.error].join(' ').toLowerCase().includes(q);
+  };
+  const direct=items.filter(x=>!member||x.from===member||x.to===member);
+  const latest=x=>(x.reply||x.post).i;
+  return {
+    total:items.length,
+    people:[...new Set([...ids.filter(id=>people.has(id)),...people])],
+    received:direct.filter(x=>x.to===member).length,sent:direct.filter(x=>x.from===member).length,
+    items:direct.filter(matches).sort((a,b)=>Number(b.to===member)-Number(a.to===member)||latest(b)-latest(a))
+  };
+}
 // First appearance owns the slot, even when a member is removed or retried.
 function rosterIds(events,members){
   return [...new Set(['@plan',...events.map(e=>e.agent.id),...members.map(t=>t.id)])];
@@ -354,20 +387,27 @@ function diagnosisContent(d,saved=false){
   return root;
 }
 const openTimings=new Set();
-function timingView(m,where){
-  const times=mailTiming(m),key=where+':'+m.id;
-  const format=ms=>ms==null?'未记录':ms<1000?ms+' 毫秒':ms/1000+' 秒';
-  const pending=['queued','delivering'].includes(m.status);
-  const unconfirmed=m.status==='delivered'||(m.inline&&m.status==='handled'&&!m.receipt);
+function timingToggle(key,status,compact){
   const section=element('details','mailTiming');
   section.open=openTimings.has(key);
   section.ontoggle=()=>{
     if(!section.isConnected)return;
     if(section.open)openTimings.add(key);else openTimings.delete(key);
   };
+  const summary=keyed(element('summary','',compact?status:'通信耗时 · '+status),'timing:'+key);
+  if(compact&&status!=='查看原文')summary.setAttribute('aria-label','通信耗时 '+status+'，查看信件详情');
+  section.append(summary);
+  return section;
+}
+function mailType(m){return m.from==='@user'?'追问':m.sourceTurn?'进度信':'普通信';}
+function timingView(m,where){
+  const times=mailTiming(m);
+  const format=ms=>ms==null?'未记录':ms<1000?ms+' 毫秒':ms/1000+' 秒';
+  const pending=['queued','delivering'].includes(m.status);
+  const unconfirmed=m.status==='delivered'||(m.inline&&m.status==='handled'&&!m.receipt);
   const status=times.total!=null?format(times.total):unconfirmed?'未回执':pending?'进行中':
     m.status==='failed'?'未完成':m.status==='superseded'?'旧任务':'未记录';
-  section.append(keyed(element('summary','','通信耗时 · '+status),'timing:'+key));
+  const section=timingToggle(where+':'+m.id,status,where==='letter');
   const parts=element('dl','timingParts');
   const lines=[['等收件人',times.recipient],['排队与投递',times.delivery],['等回信',times.reply],['总耗时',times.total]];
   for(const [i,[label,ms]] of lines.entries()){
@@ -378,7 +418,7 @@ function timingView(m,where){
     parts.append(line);
   }
   section.append(parts);
-  const type=m.from==='@user'?'追问':m.sourceTurn?'进度信':'普通信';
+  const type=mailType(m);
   const hint=unconfirmed?'送达不代表已经答复。':m.readyAt===undefined?'旧记录缺少计时节点，无法补算。':
     m.inline?type+' · 直接送入已有轮次。':type+' · 从入队时算起，暂停和限额可能延长排队时间。';
   section.append(element('p','info',hint));
@@ -552,6 +592,9 @@ function drawOverview(bees,rows){
 }
 
 // ── Board and member list ────────────────────────────────────────────────
+function replayLink(p){
+  return keyed(button('在回放中查看',()=>{view='map';jump(p.i);$('graph').scrollIntoView({block:'start'});},'locate'),'locate:'+p.i);
+}
 function postRow(p,byId,letters,showTiming=true){
   const item=element('article','post'+(p.sender==='@user'?' fromUser':'')),head=element('div','postHead');
   const letter=letters.get(p.e.mailId);
@@ -563,8 +606,7 @@ function postRow(p,byId,letters,showTiming=true){
   const live=cursor===null;
   const label=p.e.kind==='mailQueued'&&live?mailStatus(p.e.mailId):p.e.kind==='mailQueued'&&p.sender==='@user'?'你的追问':kinds[p.e.kind];
   const tone=p.e.kind==='mailQueued'&&live?mailTone(letter):({mailFailed:'bad',mailLimited:'idle',done:'done',mailReply:'done',userMessage:'busy'})[p.e.kind]||'info';
-  body.append(head,element('span','pill tone-'+tone,label),element('p','message',postText(p.e)),
-    keyed(button('在回放中查看',()=>{view='map';jump(p.i);$('graph').scrollIntoView({block:'start'});},'locate'),'locate:'+p.i));
+  body.append(head,element('span','pill tone-'+tone,label),element('p','message',postText(p.e)),replayLink(p));
   if(live&&letter&&showTiming&&p.e.kind==='mailQueued')body.append(timingView(letter,'post'));
   const face=p.sender==='@user'?element('span','avatar you','你'):avatar(byId.get(p.sender)||p.e.agent);
   item.append(face,body);return item;
@@ -601,14 +643,122 @@ function chainCard(group,byId,letters){
   details.ontoggle=()=>{if(details.isConnected){if(details.open)openChains.add(group.chain);else openChains.delete(group.chain);fill();}};
   fill();card.append(details);return card;
 }
-let boardMode='chains',boardEdge=null;
+let boardMode='letters',boardEdge=null,mailPage=0,previousList=null;
+const lettersPerPage=4;
 const openChains=new Set();
 const queries={board:'',list:''};
 let graphMode='hive', memberFilter='';
+function resetBoard(){
+  memberFilter='';queries.board='';mailPage=0;previousList=null;
+  $('who').value='';$('query').value='';
+}
+function switchBoard(mode){
+  if(mode==='time'&&cursor===null)boardEdge=null;
+  boardMode=mode;resetBoard();render();
+}
+function focusMail(id){
+  if(id&&!memberFilter)previousList={page:mailPage,query:queries.board,key:document.activeElement?.dataset.key};
+  const back=id?null:previousList;
+  if(!id)previousList=null;
+  memberFilter=id;mailPage=back?.page||0;queries.board=back?.query||'';
+  $('query').value=queries.board;$('who').value=id;
+  render();
+  if(document.activeElement===document.body){
+    const target=back?.key&&$('records').querySelector('[data-key="'+CSS.escape(back.key)+'"]');
+    (target||$('records').querySelector('.letterFocus')||$('who')).focus({preventScroll:true});
+  }
+}
+function personName(id){return id==='@user'?'你':id==='@plan'?'蜂后':id;}
+function letterPerson(id,post){
+  const name=personName(id),mark=memberMark(id);
+  const el=post?keyed(button('',()=>focusMail(id),'letterPerson'),'person:'+post.i+':'+id):element('b','letterPerson');
+  if(mark)el.append(badge({id}));
+  el.append(element('span','',name));
+  if(post){
+    el.dataset.person=id;
+    el.setAttribute('aria-label','只看 '+(mark?mark.number+' ':'')+name+' 的收发');
+  }
+  return el;
+}
+function letterRow({post,mail,from,to,reply}){
+  const row=element('article','letterRow'+(from==='@user'?' fromUser':''));
+  const route=element('div','letterRoute'+(memberFilter?' direct':''));
+  if(memberFilter){
+    const incoming=to===memberFilter;
+    route.append(element('span','direction',incoming?'来自':'发给'),letterPerson(incoming?from:to,post));
+  }else route.append(letterPerson(from,post),element('span','direction','→'),letterPerson(to,post));
+  const details=mail?timingView(mail,'letter'):timingToggle('message:'+post.i,'查看原文',true);
+  const answered=mail?.status==='handled'&&!mail.inline&&mail.reply?.trim();
+  const status=mail?mailType(mail)+' · '+(answered?'已答复':mailStatus(mail.id)):kinds[post.e.kind];
+  if(memberFilter)route.append(element('small','letterState',status));
+  const part=(p,label,message)=>{
+    const head=element('div','letterMeta',label);
+    if(p)head.append(element('small','','#'+p.no+' · '+timeLabel(p.e.at)),replayLink(p));
+    details.append(head,element('p','message',message));
+  };
+  part(post,memberFilter?'原文':status,postText(post.e));
+  if(reply||mail?.reply||mail?.error){
+    const label=reply?.e.kind==='mailUnconfirmed'?'送达记录':mail?.error||reply?.e.kind==='mailFailed'?'投递失败':
+      mail?.inline&&!mail.receipt?'旧版轮次结果':'答复';
+    part(reply,label,reply?.e.message||mail.reply||mail.error);
+  }
+  row.append(route,details);
+  return row;
+}
+function drawMail(root,{items,people,received,sent}){
+  if(memberFilter){
+    const head=element('div','letterFocus');
+    head.tabIndex=-1;
+    head.append(letterPerson(memberFilter),element('span','','收 '+received+' · 发 '+sent));
+    const nav=element('div','letterNav'),i=people.indexOf(memberFilter);
+    const step=n=>focusMail(people[(i+n+people.length)%people.length]);
+    nav.append(keyed(button('上一位',()=>step(-1),'prevPerson'),'prevPerson'),
+      keyed(button('下一位',()=>step(1),'nextPerson'),'nextPerson'),
+      keyed(button('返回全部',()=>focusMail(''),'allLetters'),'allLetters'));
+    head.append(nav);root.append(head);
+  }
+  if(!items.length){root.append(element('p','empty','没有匹配的信件，换个关键词或成员试试。'));return;}
+  const start=mailPage*lettersPerPage,end=Math.min(start+lettersPerPage,items.length);
+  const list=element('div','letterList');
+  for(const item of items.slice(start,end))list.append(letterRow(item));
+  const foot=element('div','letterFoot');
+  const label=element('span','',(start+1)+'–'+end+' / '+items.length+' 封'+(memberFilter?'':' · 最近动态优先'));
+  label.setAttribute('role','status');foot.append(label);
+  if(!memberFilter)foot.append(element('span','letterHint','点名字看收发，点耗时看原信和答复'));
+  if(items.length>lettersPerPage){
+    const nav=element('div','letterNav');
+    for(const [name,cls,n] of [['上一页','prevPage',-1],['下一页','nextPage',1]]){
+      const move=keyed(button(name,()=>{mailPage+=n;render();},cls),cls);
+      move.disabled=n<0?!start:end===items.length;nav.append(move);
+    }
+    foot.append(nav);
+  }
+  root.append(list,foot);
+}
 function inspectEdge(from,to){
   stopReplay();boardEdge={from,to,mode:graphMode};view='board';selected=null;
-  memberFilter='';queries.board='';$('who').value='';$('query').value='';render();
+  resetBoard();render();
   $('browse').scrollIntoView({block:'start'});$('clearEdge').focus();
+}
+function boardControls(mode,inbox,people,total){
+  const compact=mode==='letters';
+  $('letterMode').hidden=!inbox?.total;
+  $('letterCount').textContent=inbox?.total||'';
+  $('timeCount').textContent=total;
+  for(const [kind,id] of [['letters','letterMode'],['chains','chainMode'],['time','timeMode']]){
+    $(id).classList.toggle('current',mode===kind);$(id).setAttribute('aria-pressed',String(mode===kind));
+  }
+  $('latest').hidden=compact;
+  $('query').placeholder=compact?'搜索信件、编号或名字':'搜索消息或 @成员';
+  const ids=compact?inbox.people:[...people.keys()];
+  const options=JSON.stringify([compact,ids]);
+  if($('who').dataset.list!==options){
+    $('who').dataset.list=options;
+    const label=id=>compact?[memberMark(id)?.number,personName(id)].filter(Boolean).join(' '):handle(id);
+    $('who').replaceChildren(new Option('全部成员',''),...ids.map(id=>new Option(label(id),id)));
+  }
+  if(memberFilter&&!ids.includes(memberFilter)){memberFilter='';previousList=null;mailPage=0;}
+  $('who').value=memberFilter;
 }
 function drawRecords(bees,rows){
   const root=$('records');
@@ -618,6 +768,19 @@ function drawRecords(bees,rows){
     if(view==='board'){
       const byId=new Map(bees.map(t=>[t.id,t]));
       const letters=new Map((state.messages||[]).map(m=>[m.id,m]));
+      // Graph edges and old frames must still show their original posts.
+      // In particular, do not expose a later answer in a replay frame.
+      const member=memberFilter;
+      let inbox=cursor===null&&!boardEdge?mailbox(rows,letters,currentRoster(),member,q):null;
+      const mode=boardMode==='letters'&&!inbox?.total?(boardEdge?'chains':'time'):boardMode;
+      boardControls(mode,inbox,byId,rows.length);
+      if(mode==='letters'){
+        // The first letter can arrive while the timeline is filtered to a
+        // member with no mail. Reapply the now-visible "all members" choice.
+        if(member!==memberFilter)inbox=mailbox(rows,letters,currentRoster(),memberFilter,q);
+        mailPage=Math.max(0,Math.min(mailPage,Math.ceil(inbox.items.length/lettersPerPage)-1));
+        drawMail(root,inbox);return;
+      }
       const edgePosts=boardEdge && edgeGroups(rows,boardEdge.mode).find(l=>l.from===boardEdge.from && l.to===boardEdge.to)?.posts;
       const matches=p=>{
         const m=letters.get(p.e.mailId);
@@ -625,12 +788,12 @@ function drawRecords(bees,rows){
         return (!memberFilter||ids.includes(memberFilter)) &&
           (ids.map(handle).join(' ')+' '+postText(p.e)+' '+kinds[p.e.kind]).toLowerCase().includes(q);
       };
-      for(const group of boardGroups(boardMode==='chains'?rows:[],letters)){
+      for(const group of boardGroups(mode==='chains'?rows:[],letters)){
         if(boardEdge && !group.posts.some(p=>edgePosts?.includes(p)))continue;
         if(!group.posts.some(matches))continue;
         root.append(group.chain?chainCard(group,byId,letters):postRow(group.posts[0],byId,letters));
       }
-      if(boardMode==='time')for(const p of (boardEdge?(edgePosts||[]):rows).filter(matches))root.append(postRow(p,byId,letters));
+      if(mode==='time')for(const p of (boardEdge?(edgePosts||[]):rows).filter(matches))root.append(postRow(p,byId,letters));
     }else{
       const filtered=bees.filter(t=>[handle(t.id),t.title,roleLabel(t),t.model,t.effectiveModel,statuses[t.status]].join(' ').toLowerCase().includes(q));
       for(const [label,members] of [['协调者',filtered.filter(t=>t.id==='@plan')],['工作成员',filtered.filter(t=>t.id!=='@plan')]]){
@@ -657,24 +820,19 @@ function hiveRender(){
   $('usage').hidden=view!=='usage';
   $('usageHistory').hidden=!!state.viewOnly;
   $('graph').hidden=view!=='map';$('overview').hidden=view!=='overview';$('browse').hidden=!['board','list'].includes(view);
-  $('boardMode').hidden=view!=='board';$('boardMode').value=boardMode;
+  $('boardMode').hidden=view!=='board';
   $('clearEdge').hidden=view!=='board'||!boardEdge;
   if(boardEdge)$('clearEdge').textContent='只看 '+handle(boardEdge.from)+' → '+handle(boardEdge.to)+'　显示全部';
-  $('who').hidden=view!=='board';$('latest').hidden=view!=='board';
-  $('query').placeholder=view==='list'?'搜索成员、职责或模型':'搜索消息或 @成员';
-  const opts=JSON.stringify(bees.map(t=>t.id));
-  if($('who').dataset.list!==opts){
-    $('who').dataset.list=opts;$('who').replaceChildren(new Option('全部成员',''),...bees.map(t=>new Option(handle(t.id),t.id)));
-    $('who').value=memberFilter;if($('who').selectedIndex<0){memberFilter='';$('who').selectedIndex=0;}
-  }
+  $('who').hidden=view!=='board';
+  if(view==='list'){$('latest').hidden=true;$('query').placeholder='搜索成员、职责或模型';}
   const garden=view==='map'&&graphMode==='hive';
   $('followBar').hidden=!garden;
   if(!garden){stopFlight();$('trace').hidden=true;tracking='';}
   if(tracking&&!bees.some(b=>b.id===tracking))tracking='';
   const e=flightCaption(data,i,tracking);
-  const key=JSON.stringify([live&&state.usage,view,graphMode,tracking,boardMode,boardEdge,selected,cursor,queries[view],memberFilter,state.paused,state.viewOnly,state.maxReworks,
+  const key=JSON.stringify([live&&state.usage,view,graphMode,tracking,boardMode,boardEdge,mailPage,selected,cursor,queries[view],memberFilter,state.paused,state.viewOnly,state.maxReworks,
     bees.map(t=>[t.id,t.title,t.model,t.effectiveModel,t.effort,t.waiting,t.status,t.stalled,t.stalled&&t.lastActivityAt,t.error,t.dependencies,t.waitingMail,t.worktree?.pendingFiles,t.acceptance,t.reviewOf,t.verdict,t.snapshot?.commands?.length]),
-    (state.messages||[]).filter(m=>['queued','delivering'].includes(m.status)).map(m=>[m.id,m.status,m.accepted,m.stalled,m.stopRequested]),data.length]);
+    (state.messages||[]).filter(m=>view==='board'||['queued','delivering'].includes(m.status)).map(m=>[m.id,m.status,m.accepted,m.stalled,m.stopRequested,m.readyAt,m.deliveredAt,m.ended,m.receipt]),data.length]);
   if(key!==lastScene){
     lastScene=key;
     if(view==='usage')drawUsage();

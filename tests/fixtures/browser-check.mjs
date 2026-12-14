@@ -72,6 +72,9 @@ if (!baselineOnly) {
     const done = await evaluate(`[document.getElementById('sendState').textContent,document.getElementById('memberMessage').value]`);
     ok(done[0] === '已送入当前轮次' && done[1] === '', 'after send: ' + done);
     await click('boardTab'); await sleep(400);
+    await evaluate("document.querySelector('.letterRow.fromUser summary')?.click()");
+    ok(await evaluate("[...document.querySelectorAll('.letterRow.fromUser .message')].some(p=>p.innerText==='先跑一遍单测')"),'message missing from compact board');
+    await click('timeMode');
     const posted = await evaluate(`[...document.querySelectorAll('.post.fromUser .message')].some(p=>p.textContent==='先跑一遍单测')`);
     ok(posted, 'message missing from the board');
     return 'feedback "' + during[0] + '" → "' + done[0] + '", shown on board as yours';
