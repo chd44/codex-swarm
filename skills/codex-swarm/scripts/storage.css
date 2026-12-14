@@ -44,6 +44,9 @@
 .dsEdit{flex-wrap:wrap;gap:7px;font-size:13px}
 .dsTools{display:grid;grid-template-columns:1fr auto auto;gap:10px;margin:18px 0 10px}
 #storageDialog .dsTools :is(select,input){width:auto;min-width:0;margin:0;font-size:13px;background:var(--night)}
+.dsVisibility{display:flex;align-items:center;gap:4px;margin:-4px 0 6px;color:var(--soft);font-size:13px}
+#storageDialog #storageShowAll{padding:4px;color:var(--honey);background:none;border:0}
+#storageDialog #storageShowAll:is(:hover,:focus-visible){text-decoration:underline;text-underline-offset:3px}
 .dsGrid{display:grid;grid-template-columns:minmax(220px,1fr) repeat(3,10.7%) 11.3% 92px;align-items:center;gap:9px;padding:12px 10px}
 .dsColumns{position:sticky;top:0;z-index:1;background:var(--wax-2);font-size:12px;color:var(--soft);padding-block:9px;border-radius:7px}
 .dsColumns>span,.dsTotal,.dsCell{text-align:right}
@@ -59,6 +62,7 @@
 .dsDetails{display:flex;gap:3px 10px;align-items:center;flex-wrap:wrap;margin:4px 0 0 26px;font-size:12px;color:var(--soft)}
 .dsBody code{color:var(--soft);font:11px/1.5 var(--ds-mono)}
 .dsDetails .soon,.dsDetails .expired{color:var(--honey)}
+.dsReason{line-height:1.5}
 .dsBlocked{color:#dfb9a6}
 .dsSaved{color:var(--done)}
 #storageDialog .dsPin{justify-self:end;background:transparent;font-size:12px;padding:5px 9px;color:var(--soft)}

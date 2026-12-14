@@ -23,6 +23,8 @@ try{
   const txt=s=>e(el(s)+'?.innerText||""');
   const item=i=>'[data-storage-id="'+runId(i)+'"]';
   const checked=i=>click(item(i)+' input[type=checkbox]');
+  const visible=()=>e('document.querySelectorAll("[data-storage-id]").length');
+  const search=q=>e('(()=>{const t=document.querySelector("#storageSearch");t.value='+JSON.stringify(q)+';t.dispatchEvent(new Event("input"));})()');
   const idle=()=>wait('!document.querySelector("#storageDialog [aria-busy=true]") && !!document.querySelector("[data-storage-id]")');
   async function capture(name,width){
     if(!process.env.SWARM_SHOTS)return;
@@ -49,6 +51,41 @@ try{
     if(width===375)assert.ok(await e('document.querySelector("#storageAllMode").getBoundingClientRect().width>innerWidth*0.38'),'narrow screen needs two readable mode buttons');
     await capture('data',width);
     assert.match(await txt('.dsReminder'),/7 天内到期 1/);
+    await choose('#storageFilter','eligible');
+    assert.equal(await visible(),2);
+    assert.match(await txt('.dsVisibility'),/已隐藏 9 组\s*·\s*查看全部/);
+    await checked(2);
+    await click('#storageAllMode');
+    assert.equal(await visible(),3);
+    assert.match(await txt('.dsVisibility'),/已隐藏 8 组/);
+    assert.match(await txt('.dsSelected'),/已选 0 组/);
+    await search('图标导出');
+    assert.equal(await visible(),0);
+    assert.match(await txt('.dsVisibility'),/已隐藏 11 组/);
+    assert.ok(await e('document.querySelector("#previewStorage").disabled'));
+    await click('#storageShowAll');
+    assert.equal(await visible(),11);
+    assert.equal(await e('document.querySelector("#storageSearch").value'),'');
+    assert.equal(await e('document.querySelector("#storageFilter").value'),'all');
+    assert.ok(!await e('document.querySelector("#storageShowAll")?.getClientRects().length'));
+    assert.match(await txt(item(2)+' .dsReason'),/聊天绑定/);
+    await click('#storageFilesMode');
+    assert.equal(await txt(item(2)+' .dsReason'),'');
+    assert.match(await txt(item(4)+' .dsReason'),/没有.*工作树.*快照/);
+    assert.match(await txt(item(4)),/完成时间未知/);
+    await choose('#storageFilter','eligible');
+    await checked(1);
+    await click('#storageShowAll');
+    assert.equal(await visible(),11);
+    assert.match(await txt('.dsSelected'),/已选 1 组/);
+    assert.ok(await e(el(item(1)+' input[type=checkbox]')+'.checked'));
+    await checked(1);
+    for(const [i,reason] of [[0,/当前看板/],[5,/未合回/],[6,/待复核/],[7,/待投递/],[8,/暂停/],[9,/状态不明/],[10,/永久保留/]]){
+      assert.match(await txt(item(i)+' .dsReason'),reason);
+    }
+    assert.ok(await e('[...document.querySelectorAll(".dsReason")].every(x=>x.closest(".dsRow").querySelector("input").getAttribute("aria-describedby")===x.id)'));
+    assert.ok(await e('[...document.querySelectorAll(".dsRow,.dsReason")].every(x=>x.scrollWidth<=x.clientWidth+1)'));
+    console.log('PASS '+width+' hidden totals, search reset, scoped reasons and no hidden selection');
     await click('#storageAllMode');
     assert.match(await txt(item(2)),/聊天绑定/);
     assert.match(await txt('.dsReminder'),/7 天内到期 0/);
@@ -95,6 +132,16 @@ try{
   assert.equal(fs.statSync(path.join(saved.cwd,'preview-1.bin')).size,3*1024*1024);
   assert.ok(fs.existsSync(path.join(sample.run(2),'worktrees','design')));
   await click('#backStorage');await idle();
+  await choose('#storageFilter','eligible');
+  assert.equal(await visible(),0);
+  assert.match(await txt('.dsVisibility'),/已隐藏 11 组/);
+  assert.match(await txt('.dsEmpty'),/没有可清理的大文件/);
+  await click('#refreshStorage');
+  await wait('!document.querySelector("#storageDialog [aria-busy=true]") && !!document.querySelector(".dsEmpty")');
+  assert.match(await txt('.dsVisibility'),/已隐藏 11 组/);
+  await capture('hidden',375);
+  await click('#storageShowAll');
+  assert.match(await txt(item(1)+' .dsReason'),/没有.*工作树.*快照/);
   await click('#storageAllMode');await checked(3);
   await click('#previewStorage');await wait('!!'+el('#confirmStorage'));
   assert.ok(await e(el('#confirmStorage')+'.disabled'));

@@ -125,6 +125,8 @@ function mount(dialog,api,{folder='',now=()=>Date.now(),onClose}={}){
     const today=now();
     const status=r=>due(r,days,today);
     const blocked=r=>r.reason||(mode==='all'&&r.bound?'仍有聊天绑定':'');
+    // A history without copies can still expire or be removed as a whole.
+    const skipReason=r=>blocked(r)||(mode==='files'&&!r.trees&&!r.snapshots?'没有可清理的工作树或快照':'');
     const counts=k=>rows.filter(r=>!blocked(r)&&status(r).key===k).length;
     const reminder=block('dsReminder');
     reminder.setAttribute('aria-live','polite');
@@ -140,6 +142,13 @@ function mount(dialog,api,{folder='',now=()=>Date.now(),onClose}={}){
     const sortBy=select('storageSort','排列顺序',order,sort,v=>{sort=v;populate();});
     search.oninput=()=>{query=search.value;selected.clear();populate();};
     const controls=block('dsTools',search,f,sortBy);
+    const hiddenCount=el('span');
+    hiddenCount.setAttribute('role','status');
+    const showAll=button('storageShowAll','查看全部',()=>{
+      query=search.value='';filter=f.value='all';
+      populate();f.focus({preventScroll:true});
+    });
+    const visibility=block('dsVisibility',hiddenCount,showAll);
     const table=block('dsTable');
     const files=button('storageFilesMode','仅清大文件',()=>changeMode('files'));
     const all=button('storageAllMode','删除整个蜂巢',()=>changeMode('all'));
@@ -171,16 +180,25 @@ function mount(dialog,api,{folder='',now=()=>Date.now(),onClose}={}){
         if(!(r.title+' '+r.id).toLowerCase().includes(query.trim().toLowerCase()))return false;
         if(filter==='all')return true;
         if(filter==='protected')return !!blocked(r);
-        if(filter==='eligible')return !blocked(r)&&(mode==='all'||r.trees+r.snapshots>0);
+        if(filter==='eligible')return !skipReason(r);
         return (filter==='pinned'||!blocked(r))&&status(r).key===filter;
       }).sort((a,b)=>sort==='size'?b.total-a.total:sort==='recent'?(b.at||0)-(a.at||0):
           (a.at||Infinity)-(b.at||Infinity));
+      const hidden=rows.length-filtered.length;
+      visibility.hidden=!hidden;
+      hiddenCount.textContent=hidden?'已隐藏 '+hidden+' 组 ·':'';
       for(const id of selected)if(!filtered.some(r=>r.id===id))selected.delete(id);
+      if(!filtered.length){
+        const empty=filter==='eligible'&&!query.trim()?
+          (mode==='files'?'当前没有可清理的大文件':'当前没有可整组删除的蜂巢'):'没有符合条件的蜂巢';
+        table.replaceChildren(el('p','dsEmpty',empty));
+        selection();return;
+      }
       const master=checkbox('全选当前列表',false,checked=>{
         selected.clear();
         if(checked)for(const r of filtered.slice(0,500))selected.add(r.id);
         populate();
-      });master.id='storageSelectAll';master.disabled=!filtered.length;
+      });master.id='storageSelectAll';
       const selectAll=el('label','dsCheck');selectAll.append(master,el('span','','全选 · '+filtered.length));
       const header=block('dsGrid dsColumns',selectAll,...Object.values(groupNames).map(k=>el('span','',k)),el('span','','合计'),el('span','','保留设置'));
       table.replaceChildren(header);
@@ -190,8 +208,15 @@ function mount(dialog,api,{folder='',now=()=>Date.now(),onClose}={}){
           row.classList.toggle('picked',v);selection();
         });
         const label=el('label','dsCheck');label.append(box,el('strong','',r.title));
-        const d=status(r),why=blocked(r),tag=why||d.label;
-        const detail=block('dsDetails',el('code','',r.id),el('span',why?(r.pinned?'dsSaved':'dsBlocked'):d.key,tag));
+        const d=status(r),why=skipReason(r);
+        const detail=block('dsDetails',el('code','',r.id));
+        if(!blocked(r))detail.append(el('span',d.key,d.label));
+        if(why){
+          const reason=el('span','dsReason '+(r.pinned?'dsSaved':'dsBlocked'),'暂不可清理 · '+why);
+          reason.id='storageReason-'+r.id;
+          box.setAttribute('aria-describedby',reason.id);
+          detail.append(reason);
+        }
         const name=block('dsLabel',label,detail);
         if(r.at)name.title='完成于 '+date(r.at);
         const cells=Object.entries(groupNames).map(([k,label])=>{
@@ -204,10 +229,9 @@ function mount(dialog,api,{folder='',now=()=>Date.now(),onClose}={}){
         row.dataset.storageId=r.id;row.classList.toggle('picked',box.checked);
         table.append(row);
       }
-      if(!filtered.length)table.append(el('p','dsEmpty','没有符合条件的蜂巢'));
       selection();
     }
-    body.replaceChildren(breakdown(rows),policy,controls,table,
+    body.replaceChildren(breakdown(rows),policy,controls,visibility,table,
       el('p','dsNote','按本机文件占用估算。共享文件块、链接和无法读取的内容可能影响结果。'));
     foot.replaceChildren(block('dsActions',modes,block('dsGo',selectedCount,go)),note);
     populate();
