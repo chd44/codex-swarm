@@ -247,3 +247,23 @@ test('usage display separates unknown prices, tiny shares and rounded balances',
   assert.equal(creditLabel({totalTokens:10,unpricedTokens:10,credits:0}),'暂无单价');
   assert.match(creditLabel({totalTokens:20,unpricedTokens:10,credits:.5}),/已计价部分/);
 });
+
+test('mail timing partitions elapsed time and never counts a missing receipt as an answer',()=>{
+  const {mailTiming}=hive();
+  const m={status:'handled',created:1000,readyAt:11349,deliveredAt:11365,ended:13185,reply:'核对通过'};
+  assert.deepEqual(plain(mailTiming?.(m)??null),{recipient:10349,delivery:16,reply:1820,total:12185});
+  for(const other of [{...m,status:'delivered'},{...m,inline:true,receipt:false},{...m,status:'failed'},{...m,reply:''}]){
+    assert.deepEqual(plain(mailTiming(other)),{recipient:10349,delivery:16,reply:null,total:null});
+  }
+  assert.deepEqual(plain(mailTiming({...m,readyAt:1000,deliveredAt:1000})),{recipient:0,delivery:0,reply:12185,total:12185});
+});
+
+test('mail timing does not infer missing milestones from legacy started, failed or out-of-order timestamps',()=>{
+  const {mailTiming}=hive();
+  const m={status:'handled',created:1000,started:1100,ended:1200,reply:'完成'};
+  assert.deepEqual(plain(mailTiming?.(m)??null),{recipient:null,delivery:null,reply:null,total:200});
+  assert.deepEqual(plain(mailTiming({...m,readyAt:null,deliveredAt:1120})),{recipient:null,delivery:null,reply:80,total:200});
+  for(const changes of [{readyAt:1050,deliveredAt:1040},{readyAt:900},{ended:950},{deliveredAt:1500}]){
+    assert.deepEqual(plain(mailTiming({...m,...changes})),{recipient:null,delivery:null,reply:null,total:null});
+  }
+});

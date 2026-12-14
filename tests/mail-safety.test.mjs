@@ -333,3 +333,113 @@ test('progress from a starting reply is durable but only its confirmed turn may 
   assert.deepEqual(f.s.messages.map(m=>m.body),['补充证据','@a 来自回信']);
   assert.equal(f.s.messages[1].chain,f.s.messages[0].chain);
 });
+
+test('timing separates recipient work from a pause, delivery confirmation and a separate answer',async ctx=>{
+  const f=await hive();
+  let now=1000;const clock=Date.now;Date.now=()=>now;ctx.after(()=>{Date.now=clock;});
+  f.finish(f.a,'@b 请回传结果');
+  const [m]=f.s.messages;
+  assert.equal(m.status,'queued');
+  now=1200;await f.h.action({op:'pause',value:true});
+  now=3200;f.finish(f.b,'主任务完成');await settle();
+  assert.equal(m.status,'queued');
+  assert.equal(f.saves.at(-1).messages[0].readyAt,3200,'paused recipient became eligible at primary completion');
+  assert.equal(f.s.turnsUsed,2);
+  now=5200;const resumed=f.h.action({op:'pause',value:false});
+  assert.equal(m.deliveredAt,undefined);
+  now=5240;await resumed;await settle();
+  assert.equal(m.deliveredAt,5240,'turn/start was acknowledged without a started notice');
+  now=5250;f.emit(f.b,'turn/started',{turn:{id:m.turn}},m.turn);
+  assert.equal(m.deliveredAt,5240,'a late notice overwrote first confirmation');
+  now=5540;f.finish({thread:m.thread,turn:m.turn},'已核对');
+  await settle();
+  assert.equal(m.status,'handled');
+  assert.equal(f.s.turnsUsed,3);
+  assert.deepEqual([m.created,m.readyAt,m.deliveredAt,m.ended],[1000,3200,5240,5540]);
+  assert.equal(f.calls.filter(c=>c.method==='turn/steer').length,0);
+});
+
+test('timing of inline mail starts at acceptance, never at the steer request, and persists without a receipt',async ctx=>{
+  const f=await hive({holdSteer:true});
+  let now=1000;const clock=Date.now;Date.now=()=>now;ctx.after(()=>{Date.now=clock;});
+  f.item(f.a,'发送 @b 核查');await settle();
+  const [m]=f.s.messages;
+  assert.equal(m.accepted,undefined);
+  assert.equal(m.deliveredAt,undefined);
+  now=1150;f.accept();await settle();
+  assert.equal(m.readyAt,1000);
+  assert.equal(m.deliveredAt,1150);
+  now=1300;f.finish(f.b,'独立任务结论');await settle();
+  assert.equal(m.status,'delivered');
+  assert.equal(m.reply,undefined);
+  assert.equal(f.saves.at(-1).messages[0].deliveredAt,1150);
+  assert.equal(f.s.turnsUsed,2);
+});
+
+test('timing of a follow-up to an idle member starts immediately even while paused',async()=>{
+  const f=await hive();
+  f.finish(f.b,'完成');await f.h.action({op:'pause',value:true});
+  f.h.mailroom.followup(f.b,'核对备注');
+  const [m]=f.s.messages;
+  assert.equal(m.readyAt,m.created);
+  assert.equal(m.status,'queued');
+  assert.equal(m.deliveredAt,undefined);
+});
+
+test('15-role ring keeps ten progress sends, five ordinary sends and one verified reply per ticket',async()=>{
+  const ids='statistics fractions decimal heapq bisect graphlib collections functools typing copy dataclasses enum difflib textwrap pprint'.split(' ');
+  const s={cwd:'.',mode:'read-only',version:0,tasks:[],models:[{id:'test'}],connection:'ready',turnBudget:30};
+  const api=new EventEmitter(),threads=[],turns=[],steers=[];
+  api.call=async(method,p)=>{
+    if(method==='thread/start'){const id='thread-'+threads.length;threads.push(id);return {thread:{id},model:'test'};}
+    if(method==='turn/start'){turns.push(p.threadId);return {turn:{id:'turn-'+turns.length}};}
+    if(method==='turn/steer'){steers.push(p.threadId);return {};}
+    throw Error('unexpected '+method);
+  };
+  const hive=new Swarm(api,s,()=>{});
+  function item(t,text){
+    api.emit('notice','item/completed',{threadId:t.thread,turnId:t.turn,item:{type:'agentMessage',text}});
+  }
+  function finish(t,text){
+    item(t,text);
+    api.emit('notice','turn/completed',{threadId:t.thread,turn:{id:t.turn,status:'completed'}});
+  }
+  await hive.begin('ring '+ids.join(' '));
+  finish(s.planner,JSON.stringify({title:'15 roles',common:null,handoffs:[],batches:[{...template,ids}],tasks:[]}));
+  await settle();
+  assert.deepEqual(s.tasks.map(t=>t.id),ids);
+  assert.equal(s.turnsUsed,15);
+  const letter=i=>'@'+ids[(i+1)%15]+' 交接 P-'+i+' '+ids[i]+' '+(i+10)+' 2';
+  const answer=i=>'已核 P-'+i+' '+ids[i]+' '+(i+8);
+  for(const [i,t] of s.tasks.entries())if(i%3!==2)item(t,'发送 '+letter(i));
+  await settle();
+  assert.equal(steers.length,10);
+  for(const [i,t] of s.tasks.entries()){
+    const inbox=s.messages.find(m=>m.to===t.id);
+    const lines=['完成 '+t.id];
+    if(inbox?.inline)lines.push('回执 '+inbox.id+' '+answer(i-1));
+    if(i%3===2)lines.push(letter(i));
+    finish(t,lines.join('\n'));
+  }
+  await settle();
+  assert.equal(s.messages.length,15);
+  assert.equal(s.messages.filter(m=>m.inline).length,10);
+  for(const m of s.messages.filter(m=>!m.inline)){
+    assert.equal(m.status,'delivering');
+    finish(m,answer(ids.indexOf(m.from)));
+  }
+  await settle();
+  for(const [i,id] of ids.entries()){
+    const letters=s.messages.filter(m=>m.from===id);
+    assert.equal(letters.length,1);
+    const [m]=letters;
+    assert.equal(m.to,ids[(i+1)%15]);assert.equal(m.body,letter(i));
+    assert.equal(m.status,'handled');assert.equal(m.reply,answer(i));
+    if(m.inline)assert.equal(m.receipt,true);
+    assert.ok(m.created<=m.readyAt&&m.readyAt<=m.deliveredAt&&m.deliveredAt<=m.ended);
+    assert.equal(turns.filter(x=>x===s.tasks[i].thread).length,i%3===0?2:1);
+  }
+  assert.equal(threads.length,16);assert.equal(turns.length,21);
+  assert.equal(s.turnsUsed,20);assert.equal(s.unsent.length,0);assert.equal(s.pendingProgress.length,0);
+  assert.equal(s.tasks.filter(t=>t.status==='done').length,15);
+});

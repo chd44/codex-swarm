@@ -444,3 +444,38 @@ main:has(#usage:not([hidden])){--dim:#9ba8a1}
   .tabset{gap:9px}
   .tabset button{font-size:13px}
 }
+
+/* A small read-only inspector, also available before the first assignment. */
+.service{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:6px 10px}
+.service .connection{padding:0}
+.service button,.diagnosisHead button,.diagnosisFoot button{font-size:12px;white-space:nowrap}
+#diagnose,.mailTiming>summary,.chainCard .mailTiming>summary{color:var(--honey)}
+#diagnosis{width:min(94vw,570px);max-height:90dvh;overscroll-behavior:contain;overflow-wrap:anywhere}
+.diagnosisHead,.diagnosisFoot,.diagnosisList>div{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.diagnosisHead h2{margin:0;font-size:18px}
+.diagnosisSummary{margin:16px 0 0;padding:14px 16px;border:1px solid var(--seam-2);border-radius:10px;background:var(--wax-2)}
+.diagnosisSummary b{font-size:15px;color:var(--honey)}
+.diagnosisSummary p{margin:6px 0 0;color:var(--ink);font-size:13px;line-height:1.6}
+.diagnosisStats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:16px 0}
+.diagnosisStats dt,.diagnosisFoot small,.timingParts dt{color:var(--soft);font-size:12px}
+.diagnosisStats dd,.timingParts dd{margin:2px 0 0;font-weight:600;font-variant-numeric:tabular-nums}
+.diagnosisList h3{font-size:12px;letter-spacing:.03em;color:var(--soft);margin:16px 0 5px}
+.diagnosisList>div{align-items:baseline;border-top:1px solid var(--seam);padding:8px 0;font-size:13px}
+.diagnosisList b{max-width:48%}
+.diagnosisList span{text-align:right;color:var(--ink)}
+.diagnosisList .diagnosisAlert,.versionNote{color:var(--warn)}
+.versionNote{font-size:12px}
+.diagnosisFoot{border-top:1px solid var(--seam-2);margin-top:16px;padding-top:12px}
+.mailTiming{min-width:0;width:100%;text-align:left}
+.mailTiming>summary{font-variant-numeric:tabular-nums;width:fit-content}
+.timingParts{margin:5px 0;display:grid;gap:5px;max-width:510px}
+.timingParts>div{display:flex;align-items:center;justify-content:space-between;gap:12px;border-radius:5px;padding:5px 9px;
+  background:linear-gradient(90deg,#423822 var(--fraction,0%),var(--night) var(--fraction,0%))}
+.timingParts dt{color:var(--ink)}
+.timingParts dd{font-size:12px;margin:0}
+.timingParts>div:last-child{background:none;padding-block:1px}
+@media(max-width:520px){
+  .service{flex-direction:column;align-items:flex-end}
+  .diagnosisStats{grid-template-columns:1fr 1fr}
+  #diagnosis{padding:15px}
+}

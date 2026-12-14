@@ -1,5 +1,12 @@
 # Changelog / 更新记录
 
+## v1.7.0 · Unreleased / 待验收
+
+- Inspect one hive with `--diagnose` or the read-only panel dialog. Distinguish an idle backend, waiting work and retained files. Offline results are marked as saved.
+- Expand a letter in the board or member details to see recipient wait, queue and delivery, reply time and total. Missing milestones stay unknown.
+- 在原聊天或看板检查后台连接、共享看板数量、任务、通信、复核和待合回改动。查询不唤醒工蜂，也不延长看板保留时间。
+- 在留言板和成员详情查看逐封耗时。区分投递确认和有效回执，保留原有派工、暂停、重试和升级规则。
+
 ## v1.6.1 · 2026-12-14
 
 [Release / 正式版](https://github.com/chd44/codex-swarm/releases/tag/v1.6.1) · [Changes since v1.5.0 / 版本对比](https://github.com/chd44/codex-swarm/compare/v1.5.0...v1.6.1)

@@ -1,8 +1,10 @@
-# codex-swarm · v1.6.1
+# codex-swarm · v1.7.0 development build
 
 [简体中文](README.zh-CN.md) · [Install](#quick-start) · [Download the skill ZIP](https://github.com/chd44/codex-swarm/releases/download/v1.6.1/codex-swarm-v1.6.1.zip) · [Release notes](https://github.com/chd44/codex-swarm/releases/tag/v1.6.1) · [Changelog](CHANGELOG.md) · [Roadmap](#roadmap)
 
 **Run a team of Codex agents from one chat.** Give the queen a goal. She splits the work, and a local pixel-art hive shows who is building, testing or waiting for a reply. Select a bee to follow its handoffs.
+
+**Try 1.7 locally** · Open **运行诊断** to check what is keeping a hive open. Expand **通信耗时** on a letter to inspect delivery and reply times. The download and installation links still point to the published v1.6.1 release.
 
 **New in v1.6.1** · Find a previous hive with `$codex-swarm 历史` and open **用量** to see tokens and estimated credits by member. Compatible upgrades keep the panel and its watch link working. If the service is replaced, use `$codex-swarm 打开 <ID>` to get a fresh link.
 
@@ -190,6 +192,15 @@ The source installer preserves existing installations. To upgrade a linked check
 - For a verifier to read the writer’s files, use [snapshot review](docs/REVIEW.md). Uncommitted work in the main checkout and ignored files are excluded. Discard a worktree only when you can delete its remaining files.
 - `python3 scripts/swarm.py --status RUN_DIRECTORY` reads saved state. `--resume RUN_DIRECTORY` reopens the run. Closing the service retains state and worktrees. A stall warning appears after 180 seconds without activity by default. `--stall-seconds` changes the threshold for a new run.
 
+### Run diagnostics and mail timing (v1.7.0 development build)
+
+Use `$codex-swarm 诊断` in the original chat, select **运行诊断** at the top right of the panel, or run `python3 scripts/swarm.py --workspace . --diagnose` with the original chat and workspace binding. Inspection opens no new panel, wakes no backend and spends no worker turns. Other visible tabs can still renew their own panels.
+
+- **Why is it open?** Check the listener version and panel count, execution connection, tasks, pending delivery, reviews and unapplied files in this hive. Two files awaiting application can keep a panel available after the backend sleeps. Other hives contribute only to the count.
+- **Is this live?** The command reports its launcher version and the data source. `live` confirms contact with the panel service, even if execution is disconnected. `saved` identifies a disk snapshot. A compatible 1.6 listener can still be serving panels. Finish outstanding work and let the old service close before reopening by ID for the new UI.
+- **Where did a letter wait?** Expand **通信耗时** in the board or member details. Open the communication history first for multi-letter chains. The clock begins at enqueue. It measures time to recipient readiness, then queueing and delivery confirmation, then time to an acknowledged reply. Ordinary mail waits for the primary task to end. Progress sends may join a running turn. Pauses and concurrency or turn limits can extend the second interval.
+- Times are local observations. Delivery alone supplies no reply or round-trip duration. Missing or reversed timestamps stay unknown. Dispatch and retry policies are unchanged.
+
 ### Usage tracking (v1.6.0)
 
 Open **用量** for estimated credits and each member’s share. Switch to **Token** to compare token volumes. Expand **积分怎么算？** for an example or open a member row to check rates and subtotals by model. The overview and member detail also refresh as Codex reports usage. Total tokens are input plus output. Cached input and reasoning are already included in input and output respectively. Reruns and replies accumulate by member ID, with a separate line for each model. Removed members stay in the totals.
@@ -213,7 +224,7 @@ Compatible panel versions share one listener per `CODEX_HOME` (default `~/.codex
 | Keep reading after work finishes | The backend is released after **30 seconds** of inactivity by default. Results stay visible. Use `--backend-idle-seconds 60` on a new run for a minute. |
 | Leave a settled panel unattended | The panel closes after **60 minutes** by default. Use `--idle-seconds 900` for 15 minutes on a new run. `--idle-seconds 0` disables panel expiry and still allows backend sleep. |
 
-Visible manager and watch pages renew their own panel. Hidden tabs do not. Running or queued work, pending delivery and outstanding checks prevent idle exit. Changes awaiting manual application keep the panel available while the backend can sleep. Reopening a run with pending work respects pause, dependency and budget settings. Follow-ups consume normal turns. Reading completed history never replays the original goal.
+Visible manager and watch pages renew their own panel. Hidden tabs and the open diagnostics dialog suspend renewal for that tab. Running or queued work, pending delivery and outstanding checks prevent idle exit. Changes awaiting manual application keep the panel available while the backend can sleep. Reopening a run with pending work respects pause, dependency and budget settings. Follow-ups consume normal turns. Reading completed history never replays the original goal.
 
 **Upgrading and recovery.** Launchers in the same `CODEX_HOME` reuse a listener that supports their panel protocol. When the protocol changes, the new launcher waits for work, mail and reviews to settle. The old listener then closes and the new one starts. Chat bindings, history and worktrees awaiting application stay on disk. Reopen with the same run ID to refresh expired links. Older listeners without automatic handoff must finish and close using their original panel controls. If loopback access fails, retry the same run with the required local permissions.
 
@@ -244,7 +255,6 @@ These next steps are proposed in priority order.
 
 | Target | Work | Acceptance criteria |
 | --- | --- | --- |
-| **Background diagnostics** | Explain whether this hive is connected, why it is still running and which items prevent sleep. | Inspection leaves sleeping backends alone and reveals no other chat’s content or links. Verify process counts and recovery across multiple panels, disconnects, upgrades and repeated opens. |
 | **Mail and recovery** | Reduce queue time for ordinary messages. Offer opt-in recovery for stalled work. | Compare queue, delivery and reply times using the same 15 roles. Check for duplicate dispatch and verify individual receipts. Show the expected turns before recovery and never automatically resend mail with uncertain delivery. |
 | **Later experiments · Collaboration and replay** | Evaluate `thread/fork`, an opt-in board and `@all` within a hive, grouped timelines and screenshots. | Fall back to saved context if branching fails. Preview recipients and budget impact before a broadcast. Support export preview and redaction. |
 

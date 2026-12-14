@@ -364,6 +364,7 @@ export class Swarm {
   confirmStart(t,id){
     if(t.status!=='starting'||!id)return;
     t.turn=id;t.status='running';
+    this.mailroom.markReady(t);
     if(t.reviewOf)this.reviews.sent(t);
   }
   async launch(t) {

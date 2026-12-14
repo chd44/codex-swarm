@@ -8,12 +8,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { demoState } from './demo-state.mjs';
+import { diagnose } from '../../skills/codex-swarm/scripts/run-state.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const port = Number(process.argv[2] || 4317);
 const assets = path.resolve(process.argv[3] || path.join(here, '../../skills/codex-swarm/scripts'));
 const state = process.argv[4] ? JSON.parse(fs.readFileSync(process.argv[4], 'utf8')) : demoState();
-state.connection = 'ready'; state.models ||= [];
+state.connection = 'ready'; state.models ||= []; state.diagnostics=1;
 const types = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'text/javascript', '.cjs': 'text/javascript', '.png': 'image/png', '.json': 'application/json' };
 const files = { '/': 'panel.html', '/panel.css': 'panel.css', '/panel.js': 'panel.js', '/hive.js': 'hive.js', '/flight.js': 'flight.js', '/mentions.js': 'mentions.cjs', '/flight.json': 'art/flight.json' };
 for (const role of ['queen', 'scout', 'builder', 'verifier', 'scribe', 'worker', 'meadow']) files['/art/' + role + '.png'] = 'art/' + role + '.png';
@@ -49,6 +50,9 @@ async function act(a) {
 http.createServer(async (req, res) => {
   const send = (code, body, type = 'application/json') => { res.writeHead(code, { 'Content-Type': type, 'Cache-Control': 'no-store' }); res.end(type.startsWith('application/json') && !Buffer.isBuffer(body) ? JSON.stringify(body) : body); };
   const url = req.url.split('?')[0];
+  if (req.method === 'GET' && url === '/diagnostics') {
+    return send(200,{diagnostics:diagnose(state,{shared:true,panelCount:1})});
+  }
   if (req.method === 'GET' && url !== '/state') {
     if (!Object.hasOwn(files, url)) return send(404, { error: 'not served by server.mjs' });
     const full = path.join(assets, files[url]);

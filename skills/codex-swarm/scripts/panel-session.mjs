@@ -32,7 +32,7 @@ export class Panel {
         s.idleSeconds=this.idleSeconds;
         atomic(dir,'state.json',s);
       }
-      atomic(dir,'session.json',{url,pid:process.pid,token:this.token,shared,protocol});
+      atomic(dir,'session.json',{url,pid:process.pid,token:this.token,shared,protocol,diagnostics:1});
       if(start)this.wake(false);
     }catch(e){
       this.release();

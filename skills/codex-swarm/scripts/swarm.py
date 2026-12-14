@@ -374,6 +374,50 @@ def review_status(state):
                 mailBudget=state.get('mailBudget'))
 
 
+def diagnose(run, state):
+    """Only query a known read-only endpoint. Even /state renews a panel lease."""
+    file = run / 'session.json'
+    reason = '没有在线登记，以下为保存记录'
+    try:
+        if file.is_symlink():
+            raise ValueError('invalid session')
+        session = read(file)
+        if session.get('diagnostics') == 1:
+            result = request(session, '/diagnostics')
+            if (result.get('runDir') != str(run) or session != read(file)
+                    or result['diagnostics'].get('source') != 'live'):
+                raise ValueError('changed registration')
+            return result['diagnostics']
+        reason = '现有登记未提供只读诊断，可能仍是旧版服务。以下为保存记录'
+    except FileNotFoundError:
+        pass
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, http.client.HTTPException):
+        reason = '无法确认看板连接，以下为保存记录'
+    # Do not present a saved connection or a remembered version as live.
+    members = [t for t in [state.get('planner'), *state['tasks']] if t]
+    tasks = [dict(id=t['id'], status=t.get('status'), stalled=bool(t.get('stalled')),
+                  waiting=(t.get('waiting') or {}).get('kind'),
+                  targets=(t.get('waiting') or {}).get('targets', []))
+             for t in members if t.get('status') != 'done']
+    reviews = [dict(id=t['id'], stage=t['acceptance'].get('stage'),
+                    waitingForLimits=bool(t['acceptance'].get('waitingForLimits')))
+               for t in members if (t.get('acceptance') or {}).get('stage') in ('checking', 'reworking', 'blocked')]
+    files = []
+    for t in members:
+        # An explicit null is a failed check. Busy members omit the field.
+        count = (t.get('worktree') or {}).get('pendingFiles', 0)
+        if count is None or count > 0:
+            files.append(dict(id=t['id'], count=count))
+    mail = [{k: m.get(k) for k in ('from', 'to', 'status')} for m in state.get('messages', [])
+            if m.get('status') in ('queued', 'delivering')]
+    mail.extend({'from': m.get('from'), 'to': m.get('to'), 'status': 'pending'}
+                for m in state.get('pendingProgress', []))
+    return dict(source='saved', backend='unknown', panelVersion=None, panelCount=None,
+                recordVersion=state.get('swarmVersion'), turnsUsed=state.get('turnsUsed', 0),
+                paused=state.get('paused', False), tasks=tasks, mail=mail, reviews=reviews,
+                files=files, reason=reason, next='先核对原看板或历史记录，不要重复派工。')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     package = read(Path(__file__).resolve().parents[1] / 'package.json')
@@ -389,6 +433,7 @@ def main():
     group.add_argument('--open-history', metavar='ID', help='Get a read-only link for an exact saved hive, without dispatch')
     parser.add_argument('--bind-chat', action='store_true', help='Explicitly select the opened hive for this chat and workspace')
     group.add_argument('--chat-status', action='store_true', help='Inspect the current chat binding in this workspace')
+    group.add_argument('--diagnose', action='store_true', help='Read current chat diagnostics without opening or waking a hive')
     group.add_argument('--resume-chat', action='store_true', help='Reopen the swarm bound to this chat and workspace')
     parser.add_argument('--continue-file', type=Path, help='Send a follow-up silently (use --panel for links)')
     parser.add_argument('--to', help='Existing member for the follow-up (default: coordinator)')
@@ -409,6 +454,27 @@ def main():
     args = parser.parse_args()
     workspace = args.workspace.resolve(strict=True)
     link = chat_link(workspace)
+    if args.diagnose:
+        if (args.write or args.begin_file or args.continue_file or args.to or args.bind_chat or args.panel or args.no_open
+                or any(x is not None for x in (args.default_model, args.max_parallel, args.max_reworks,
+                       args.turn_budget, args.stall_seconds, args.idle_seconds, args.backend_idle_seconds))):
+            parser.error('运行诊断不能派工、打开看板或修改设置')
+        try:
+            run = linked_run(link)
+            if not run:
+                print(json.dumps(dict(run=None, error='此聊天在该工作区没有绑定蜂巢'), ensure_ascii=False))
+                return
+            file = run / 'state.json'
+            if link.is_symlink() or file.resolve(strict=True) != file:
+                raise ValueError('绑定路径无效')
+            state = read(file)
+            if Path(state['cwd']).resolve() != workspace or state.get('runDir', str(run)) != str(run):
+                raise ValueError('当前项目与保存记录不匹配')
+            result = diagnose(run, state)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, RuntimeError):
+            parser.error('无法核实当前蜂巢的记录，请检查原聊天与工作区')
+        print(json.dumps(dict(run=run.name, launcherVersion=version, diagnostics=result), ensure_ascii=False))
+        return
     browse = args.open_history is not None
     if args.history or browse:
         if (args.write or args.begin_file or args.continue_file or args.to or args.no_open

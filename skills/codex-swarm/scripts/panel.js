@@ -33,6 +33,39 @@ async function action(body){
   await api('/action',body);problem('');await refresh();
 }
 function button(label,handler,cls=''){const b=element('button',cls,label);b.type='button';b.onclick=()=>Promise.resolve().then(handler).catch(e=>problem(e.message));return b;}
+let lastDiagnosis,diagnosisBusy=false;
+async function refreshDiagnosis(){
+  if(diagnosisBusy)return;
+  diagnosisBusy=true;
+  $('refreshDiagnosis').disabled=true;
+  try{
+    // Older listeners count even an unknown authenticated route as activity.
+    if(state?.diagnostics!==1)throw Error('此看板没有可用的诊断接口');
+    const {diagnostics:d}=await api('/diagnostics');
+    if(d?.source!=='live')throw Error('无法确认当前服务');
+    const signature=JSON.stringify(d);
+    if(signature!==lastDiagnosis?.signature)$('diagnosisReport').replaceChildren(diagnosisContent(d));
+    lastDiagnosis={signature,data:d,at:timeLabel(Date.now())};
+    $('diagnosisStamp').textContent='本机看板已连接 · '+lastDiagnosis.at;
+  }catch{
+    const report=$('diagnosisReport');
+    report.replaceChildren(element('p','err','无法确认实时状态。看板可能已关闭或版本较旧，请在原聊天查看保存记录。'));
+    if(lastDiagnosis){
+      lastDiagnosis.signature=null;
+      report.append(diagnosisContent(lastDiagnosis.data,true));
+    }
+    $('diagnosisStamp').textContent=lastDiagnosis?'上次查询 · '+lastDiagnosis.at:'未取得实时数据';
+  }finally{
+    diagnosisBusy=false;
+    $('refreshDiagnosis').disabled=false;
+  }
+}
+$('diagnose').onclick=()=>{
+  $('diagnosis').showModal();
+  refreshDiagnosis();
+};
+$('refreshDiagnosis').onclick=refreshDiagnosis;
+$('dismissDiagnosis').onclick=()=>$('diagnosis').close();
 function stopMailButton(t,m){
   const b=button(m.stopRequested?'等待回信停止':'停止当前回信',()=>action({op:'stop_mail',id:t.id}));
   b.disabled=!!m.stopRequested;return b;
@@ -231,6 +264,7 @@ function detail(){
     for(const m of mail.slice().reverse()){
       const item=element('div','mailItem tone-'+mailTone(m));
       item.append(element('small','',(m.from==='@user'?'你':handle(m.from))+' → '+handle(m.to)+'　'+mailStatus(m.id)),element('p','event',m.body+(m.reply?'\n'+(m.inline&&!m.receipt?'旧版轮次结果：':'答复：')+m.reply:'')+(m.error?'\n'+m.error:'')));
+      item.append(timingView(m,'member'));
       box.append(item);
     }
     b.append(box);
@@ -379,6 +413,12 @@ async function poll(){
   if(closed)return;
   if(document.hidden){
     document.addEventListener('visibilitychange',poll,{once:true});
+    return;
+  }
+  // A diagnostic view must not use the normal keep-alive state poll.
+  if($('diagnosis').open){
+    await refreshDiagnosis();
+    if(!closed)setTimeout(poll,2000);
     return;
   }
   try{await refresh();if($('connection').dataset.offline){delete $('connection').dataset.offline;render();}}

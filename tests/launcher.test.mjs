@@ -962,3 +962,94 @@ test('the current launcher can still join a registered 1.6.0 listener from befor
   assert.deepEqual(f.calls(),[]);
   await a.close();
 });
+
+test('diagnostics distinguish a sleeping backend from retained changes and count only attached panels',async ctx=>{
+  const f=sharedFixture(ctx);
+  const a=f.fixture('here',f.cwd,{swarmVersion:'1.5.0',turnsUsed:7,tasks:[
+    {id:'writer',status:'done',worktree:{pendingFiles:2,dir:'private-directory'},result:'private result'}]});
+  const b=f.fixture('other-private-chat');
+  const link=await a.open();await b.open();await a.open();
+  const pid=a.read().pid;
+  const token='view-'+link.watch.split('/').pop();
+  const response=await a.api('/diagnostics',null,token);
+  assert.equal(response.status,200);
+  const data=await response.json(),d=data.diagnostics;
+  assert.equal(d.source,'live');
+  assert.equal(d.panelCount,2);
+  assert.equal(d.panelVersion,(await a.view()).panelVersion);
+  assert.equal(d.recordVersion,'1.5.0');
+  assert.equal(d.backend,'idle');
+  assert.equal(d.executionPending,false);assert.equal(d.panelHeld,true);
+  assert.deepEqual(d.files,[{id:'writer',count:2}]);
+  assert.match(d.reason,/合回/);assert.match(d.next,/改动/);
+  assert.equal(d.turnsUsed,7);
+  for(const secret of [a.run,token,a.read().token,b.read().token,'other-private-chat','private-directory','private result'])
+    assert.ok(!JSON.stringify(data).includes(secret));
+  assert.equal((await a.api('/diagnostics',null,'wrong')).status,401);
+  assert.equal((await a.api('/diagnostics',{op:'close'},token)).status,401);
+  const chat=await a.cli('--diagnose');
+  assert.equal(chat.diagnostics.panelCount,2);
+  assert.equal(chat.diagnostics.backend,'idle');
+  assert.equal(chat.launcherVersion,d.panelVersion);
+  assert.ok(!JSON.stringify(chat).includes('other-private-chat'));
+  await b.close();
+  assert.equal((await a.cli('--diagnose')).diagnostics.panelCount,1);
+  assert.equal(a.read().pid,pid);
+  assert.deepEqual(f.calls(),[]);
+  assert.equal(readFileSync(a.state,'utf8'),a.saved);
+});
+
+test('diagnostics poll without extending a settled panel lifetime, even from its original chat',async ctx=>{
+  const f=sharedFixture(ctx),a=f.fixture('short',f.cwd,{idleSeconds:1});
+  await a.open();
+  const end=Date.now()+3500;
+  let n=0;
+  while(existsSync(a.session)&&Date.now()<end){
+    const {diagnostics:d}=await a.cli('--diagnose');
+    if(d.source==='live')n++;
+    await delay(95);
+  }
+  assert.ok(n>1);
+  assert.equal(existsSync(a.session),false,'read-only diagnosis extended the idle timeout');
+  assert.deepEqual(f.calls(),[]);
+  const stored=await a.cli('--diagnose');
+  assert.equal(stored.diagnostics.source,'saved');
+  assert.equal(stored.diagnostics.panelCount,null);
+  assert.equal(stored.diagnostics.backend,'unknown');
+  assert.equal(existsSync(a.session),false);
+});
+
+test('saved diagnostics distinguish an unknown worktree count from a clean tree and a pending change',async ctx=>{
+  const f=sharedFixture(ctx);
+  const a=f.fixture('offline',f.cwd,{tasks:[
+    {id:'unknown',status:'done',worktree:{pendingFiles:null,path:'private-path'}},
+    {id:'clean',status:'done',worktree:{pendingFiles:0}},
+    {id:'changed',status:'done',worktree:{pendingFiles:2}},
+    {id:'busy',status:'running',worktree:{}}]});
+  const {diagnostics:d}=await a.cli('--diagnose');
+  assert.equal(d.source,'saved');assert.equal(d.backend,'unknown');
+  assert.deepEqual(d.files,[{id:'unknown',count:null},{id:'changed',count:2}]);
+  assert.equal(existsSync(a.session),false);
+  assert.equal(readFileSync(a.state,'utf8'),a.saved);
+  assert.deepEqual(f.calls(),[]);
+});
+
+test('diagnostics do not contact an old listener or trust a session copied from a different hive',async ctx=>{
+  const f=sharedFixture(ctx),a=f.fixture('own',f.cwd,{turnsUsed:2,swarmVersion:'1.5.0',
+    tasks:[{id:'here',status:'queued',waiting:{kind:'dependency',targets:['up']}}]});
+  const b=f.fixture('elsewhere',f.cwd,{turnsUsed:91});
+  await b.open();
+  for(const entry of [{...b.read(),diagnostics:undefined},b.read()]){
+    writeFileSync(a.session,JSON.stringify(entry));
+    const result=await a.cli('--diagnose'),d=result.diagnostics;
+    assert.equal(d.source,'saved');assert.equal(d.backend,'unknown');assert.equal(d.panelCount,null);
+    assert.equal(d.recordVersion,'1.5.0');assert.equal(d.turnsUsed,2);
+    assert.ok(!JSON.stringify(result).includes('elsewhere'));
+    assert.equal(d.tasks[0].id,'here');
+    assert.equal(readFileSync(a.session,'utf8'),JSON.stringify(entry));
+  }
+  assert.deepEqual(f.calls(),[]);
+  assert.equal(readFileSync(a.state,'utf8'),a.saved);
+  await assert.rejects(a.cli('--diagnose','--goal','never run'));
+  await assert.rejects(a.cli('--diagnose','--continue-file',a.state));
+});

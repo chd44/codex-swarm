@@ -294,6 +294,18 @@ function waitLine(w){
   line.append(element('i','',WAIT_ICON[w.kind]),element('span','',w.text));return line;
 }
 function mailTone(m){return ({queued:'wait',delivering:'busy',handled:'done',delivered:'warn',failed:'bad',superseded:'idle'})[m?.status]||'info';}
+// 'started' meant a send attempt for inline mail but a turn notification for
+// separate replies. Only an explicit confirmation can split these intervals.
+function mailTiming(m){
+  const {created,readyAt,deliveredAt,ended}=m;
+  const answered=m.status==='handled'&&m.reply?.trim()&&(!m.inline||m.receipt);
+  const times=[created,readyAt,deliveredAt,ended].filter(t=>t!=null);
+  if(times.some((t,i)=>!Number.isSafeInteger(t)||t<0||(i>0&&t<times[i-1])))
+    return {recipient:null,delivery:null,reply:null,total:null};
+  const elapsed=(a,b)=>a!=null&&b!=null?b-a:null;
+  return {recipient:elapsed(created,readyAt),delivery:elapsed(readyAt,deliveredAt),
+    reply:answered?elapsed(deliveredAt,ended):null,total:answered?elapsed(created,ended):null};
+}
 function taskBrief(t,rows){
   return t.instruction||rows.find(p=>p.e.kind==='assign'&&p.to===t.id)?.e.message||t.title;
 }
@@ -309,6 +321,68 @@ function mailStatus(id){
     return ['stopped','failed'].includes(target?.status)?'待收件人恢复':'待投递';
   }
   return ({delivering:'投递处理中',handled:'对方已处理',failed:'收件失败',superseded:'旧任务留言'})[mail.status]||mail.status;
+}
+function diagnosisContent(d,saved=false){
+  const root=element('div','diagnosisContent');
+  const backend={idle:'已休眠',local:'仅处理本地操作',ready:'Codex 在线',connecting:'正在连接',disconnected:'连接异常'};
+  const heading=element('div','diagnosisSummary');
+  heading.append(element('b','',saved?'上次保存的情况，当前状态未知':d.reason));
+  if(!saved)heading.append(element('p','',d.next));
+  const stats=element('dl','diagnosisStats');
+  for(const [key,value] of [['执行后端',saved?'未知':backend[d.backend]||'未知'],['共享看板',saved?'未知':d.shared?d.panelCount+' 个':'独立运行'],
+    ['看板版本',saved?'未知':d.panelVersion||'未记录'],['已派工蜂轮次',d.turnsUsed+' 轮']]){
+    const cell=element('div');
+    cell.append(element('dt','',key),element('dd','',value));stats.append(cell);
+  }
+  root.append(heading,stats);
+  if(d.recordVersion&&d.recordVersion!==d.panelVersion)
+    root.append(element('p','versionNote','记录来自 v'+d.recordVersion+'，与看板版本不同。历史记录可能缺少部分计时。'));
+  const rows=[['任务与异常',d.tasks],['通信',d.mail],['复核',d.reviews],['需核对改动的成员',d.files]];
+  for(const [title,items] of rows){
+    if(!items.length)continue;
+    const section=element('section','diagnosisList');
+    section.append(element('h3','',title+' · '+items.length));
+    for(const item of items){
+      const row=element('div');
+      row.append(element('b','',item.id?handle(item.id):handle(item.from)+' → '+handle(item.to)),
+        element('span',item.stalled||item.status==='failed'?'diagnosisAlert':'',item.reason||item.count+' 个文件待合回'));
+      section.append(row);
+    }
+    root.append(section);
+  }
+  if(!saved&&!d.executionPending)root.append(element('p','info','没有待执行的任务、通信或复核。'));
+  return root;
+}
+const openTimings=new Set();
+function timingView(m,where){
+  const times=mailTiming(m),key=where+':'+m.id;
+  const format=ms=>ms==null?'未记录':ms<1000?ms+' 毫秒':ms/1000+' 秒';
+  const pending=['queued','delivering'].includes(m.status);
+  const unconfirmed=m.status==='delivered'||(m.inline&&m.status==='handled'&&!m.receipt);
+  const section=element('details','mailTiming');
+  section.open=openTimings.has(key);
+  section.ontoggle=()=>{
+    if(!section.isConnected)return;
+    if(section.open)openTimings.add(key);else openTimings.delete(key);
+  };
+  const status=times.total!=null?format(times.total):unconfirmed?'未回执':pending?'进行中':
+    m.status==='failed'?'未完成':m.status==='superseded'?'旧任务':'未记录';
+  section.append(keyed(element('summary','','通信耗时 · '+status),'timing:'+key));
+  const parts=element('dl','timingParts');
+  const lines=[['等收件人',times.recipient],['排队与投递',times.delivery],['等回信',times.reply],['总耗时',times.total]];
+  for(const [i,[label,ms]] of lines.entries()){
+    const line=element('div');
+    const value=ms!=null?format(ms):i>=2&&unconfirmed?'未回执':pending&&m.readyAt!==undefined?'等待中':'未记录';
+    line.append(element('dt','',label),element('dd','',value));
+    if(i<3&&times.total>0&&ms!=null)line.style.setProperty('--fraction',(100*ms/times.total)+'%');
+    parts.append(line);
+  }
+  section.append(parts);
+  const type=m.from==='@user'?'追问':m.sourceTurn?'进度信':'普通信';
+  const hint=unconfirmed?'送达不代表已经答复。':m.readyAt===undefined?'旧记录缺少计时节点，无法补算。':
+    m.inline?type+' · 直接送入已有轮次。':type+' · 从入队时算起，暂停和限额可能延长排队时间。';
+  section.append(element('p','info',hint));
+  return section;
 }
 function sectionHead(text,count){
   const h=element('h3','sectionHead',text);
@@ -478,7 +552,7 @@ function drawOverview(bees,rows){
 }
 
 // ── Board and member list ────────────────────────────────────────────────
-function postRow(p,byId,letters){
+function postRow(p,byId,letters,showTiming=true){
   const item=element('article','post'+(p.sender==='@user'?' fromUser':'')),head=element('div','postHead');
   const letter=letters.get(p.e.mailId);
   const to=p.to||(p.e.kind==='mailReply'?letter?.from:null);
@@ -491,6 +565,7 @@ function postRow(p,byId,letters){
   const tone=p.e.kind==='mailQueued'&&live?mailTone(letter):({mailFailed:'bad',mailLimited:'idle',done:'done',mailReply:'done',userMessage:'busy'})[p.e.kind]||'info';
   body.append(head,element('span','pill tone-'+tone,label),element('p','message',postText(p.e)),
     keyed(button('在回放中查看',()=>{view='map';jump(p.i);$('graph').scrollIntoView({block:'start'});},'locate'),'locate:'+p.i));
+  if(live&&letter&&showTiming&&p.e.kind==='mailQueued')body.append(timingView(letter,'post'));
   const face=p.sender==='@user'?element('span','avatar you','你'):avatar(byId.get(p.sender)||p.e.agent);
   item.append(face,body);return item;
 }
@@ -514,11 +589,14 @@ function chainCard(group,byId,letters){
       element('p','message',lastReply.e.message));
     card.append(reply);
   }
+  const single=cursor===null&&envelopes.length===1&&letters.get(envelopes[0].e.mailId);
+  if(single)card.append(timingView(single,'chain'));
   const details=element('details');
   details.open=openChains.has(group.chain);
-  details.append(keyed(element('summary','','查看通信经过（'+envelopes.length+' 封信）'),'chain:'+group.chain));
+  const label=cursor===null&&envelopes.length>1?'查看通信经过与逐封耗时':'查看通信经过';
+  details.append(keyed(element('summary','',label+'（'+envelopes.length+' 封信）'),'chain:'+group.chain));
   const fill=()=>{
-    if(details.open && details.children.length===1)for(const p of group.posts)details.append(postRow(p,byId,letters));
+    if(details.open && details.children.length===1)for(const p of group.posts)details.append(postRow(p,byId,letters,!single));
   };
   details.ontoggle=()=>{if(details.isConnected){if(details.open)openChains.add(group.chain);else openChains.delete(group.chain);fill();}};
   fill();card.append(details);return card;

@@ -75,6 +75,82 @@ export function needsPanel(s){
   return needsExecution(s)||s.tasks.some(t=>t.worktree?.pendingFiles>0);
 }
 
+// Only describe this registration. Never spread task, worktree or mail objects
+// into the diagnostic response: they can contain prompts, paths and credentials.
+const name=id=>id==='@plan'?'@coordinator':id==='@user'?'你':'@'+id;
+function taskReason(t,s){
+  if(t.status==='failed')return '执行失败，请在成员详情查看错误';
+  if(t.status==='stopped')return '已停止';
+  if(t.stalled)return '可能停滞，已超过 '+(s.stallSeconds??180)+' 秒没有新活动';
+  if(t.status!=='queued')return ({starting:'正在启动',running:'执行中',stopping:'正在停止'})[t.status]||'状态未确认';
+  if(s.paused)return '调度已暂停';
+  const {kind,targets=[],mailTurns}=t.waiting||{};
+  const who=targets.map(name).join('、');
+  return ({dependency:'等 '+who+' 完成任务',blocked:'上游 '+who+' 尚未完成，请检查失败或停止原因',
+    discarded:who+' 的工作树已丢弃',mail:'等 '+who+' 回信',review:'等 '+who+' 复核',
+    workspace:'等 '+who+' 释放工作区',disconnected:'等 Codex 重新连接',
+    budget:mailTurns?'回信还差 '+mailTurns+' 轮':'等待可用轮次',rate:'限流中，等待恢复',
+    limit:'等空出并发名额'})[kind]||'等待调度';
+}
+
+export function diagnose(s,{shared,panelCount,local=false}){
+  const backend=local?'local':s.connection==='idle'?'idle':s.connection==='ready'?'ready':
+    s.connection==='正在连接'?'connecting':'disconnected';
+  const members=[s.planner,...s.tasks].filter(Boolean);
+  const tasks=members.filter(t=>t.status!=='done').map(t=>({
+    id:t.id,status:t.status,stalled:!!t.stalled,reason:taskReason(t,s)
+  }));
+  const reviews=[],files=[],mail=[];
+  for(const t of members){
+    const a=t.acceptance;
+    if(a && (a.waitingForLimits||['checking','reworking','blocked'].includes(a.stage))){
+      reviews.push({id:t.id,stage:a.stage,reason:a.waitingForLimits?'复核等待调整用量上限':
+        a.stage==='checking'?'正在复核':a.stage==='reworking'?'正在返工':'复核受阻，请查看成员详情'});
+    }
+    if(t.worktree?.pendingFiles>0)files.push({id:t.id,count:t.worktree.pendingFiles});
+    if(t.worktree?.pendingFiles===null)files.push({id:t.id,count:null,reason:'工作树状态待核对'});
+  }
+  for(const m of s.messages||[]){
+    if(!['queued','delivering'].includes(m.status))continue;
+    const target=members.find(t=>t.id===m.to);
+    let reason;
+    if(m.stalled)reason='回信可能停滞，请检查收件人';
+    else if(m.status==='delivering')reason=m.accepted||m.deliveredAt!=null?'已送达，等答复':'等待投递确认';
+    else if(s.paused)reason='已暂停，等待恢复调度';
+    else if(!target||['stopped','failed'].includes(target.status))reason='等收件人恢复';
+    else if(s.mailBudget?.recipients?.includes(m.to))reason='处理回信还差 '+s.mailBudget.needed+' 轮';
+    else if(!m.sourceTurn&&m.from!=='@user'&&target.status!=='done')reason='等收件人的主任务结束';
+    else reason='排队等投递';
+    mail.push({from:m.from,to:m.to,status:m.status,reason});
+  }
+  for(const {from,to} of s.pendingProgress||[])mail.push({from,to,status:'pending',reason:'暂存，等确认分工或发件轮次'});
+  const executionPending=needsExecution(s),panelHeld=needsPanel(s);
+  const active=tasks.some(t=>['running','starting','stopping'].includes(t.status));
+  const trouble=tasks.some(t=>t.status==='failed'||t.stalled)||reviews.some(r=>r.stage==='blocked');
+  const seconds=s.idleSeconds??3600;
+  const unverified=files.some(f=>f.count===null);
+  const known=files.reduce((n,f)=>n+(f.count??0),0);
+  const reason=executionPending?s.paused?'调度已暂停，仍有未完成的工作':
+    s.initialGoal?'等待启动初始任务':active?'成员仍在执行任务':
+    mail.length?'通信尚未结束':reviews.length?'还有待处理的复核':'仍有任务等待调度':
+    known?'有 '+(unverified?'至少 ':'')+known+' 个文件待合回，保留看板':
+    unverified?'任务已结束，工作树状态待核对':
+    (trouble?'有异常待核对，当前没有执行中的工作':'没有待办')+
+      (seconds?'，连续无人查看 '+seconds+' 秒后自动关闭':'，未启用自动关闭');
+  const next=backend==='disconnected'?'执行连接异常。先核对保存记录和原看板，避免重复派工。':
+    trouble?'在成员详情查看异常或复核记录，确认进度后再处理。':
+    s.paused&&executionPending?'确认剩余任务与轮次，准备好后再继续调度。':
+    s.mailBudget?'请检查用量保护和回信所需轮次。':
+    executionPending?'查看下方的等待原因，工作结束后再检查。':
+    unverified?'先在成员详情核对工作树和实际改动。':
+    files.length?'在成员详情查看改动，确认后再决定是否合回。':
+    backend==='ready'?'后端空闲 '+(s.backendIdleSeconds??30)+' 秒后可休眠，无需重复启动。':
+    '可关闭看板，历史记录会保留。';
+  return {source:'live',panelVersion:s.panelVersion,recordVersion:s.swarmVersion??null,
+    shared,panelCount,backend,executionPending,panelHeld,paused:!!s.paused,turnsUsed:s.turnsUsed??0,
+    tasks,mail,reviews,files,reason,next};
+}
+
 // Only the manager can request workspace summaries. Do not include prompts,
 // deliveries, credentials, thread IDs or paths from sibling runs.
 export async function usageHistory(cwd,dir){

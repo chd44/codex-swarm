@@ -5,7 +5,7 @@ import {once} from 'node:events';
 import {createRequire} from 'node:module';
 import {fileURLToPath} from 'node:url';
 import {Panel} from './panel-session.mjs';
-import {atomic,checkOwner,key,lock,needsExecution,owns,read,registration,usageHistory} from './run-state.mjs';
+import {atomic,checkOwner,diagnose,key,lock,needsExecution,owns,read,registration,usageHistory} from './run-state.mjs';
 
 // The release number is for display. The protocol defines whether two
 // launchers can use the same service. Keep /handoff compatible across protocols.
@@ -131,15 +131,22 @@ server.on('request',async(req,res)=>{
     // scope and permission of a request come only from the supplied token.
     const panel=credentials.get(token);
     const stateRequest=req.url==='/state'&&req.method==='GET';
-    if(!panel||(token===panel.view&&!stateRequest))return send(401,{error:'请通过启动器重新打开此面板'});
+    const diagnosticRequest=req.url==='/diagnostics'&&req.method==='GET';
+    if(!panel||(token===panel.view&&!stateRequest&&!diagnosticRequest))return send(401,{error:'请通过启动器重新打开此面板'});
     if(!panel.owns())return send(409,{error:'面板登记已变化，请从原运行目录重开'});
+    // Unlike opening the panel, observing its lifetime must not extend it.
+    if(diagnosticRequest){
+      const panelCount=[...panels.values()].filter(p=>!p.closed).length;
+      const diagnostics=diagnose(panel.state(),{shared,panelCount,local:panel.runner?.local});
+      return send(200,{diagnostics,runDir:token===panel.token?panel.dir:undefined});
+    }
     panel.touch();
     if(req.url==='/usage-history'&&req.method==='GET')return send(200,await usageHistory(panel.cwd,panel.dir));
     if(stateRequest){
       const viewOnly=token===panel.view,validator=panel.validator(viewOnly);
       res.setHeader('ETag',validator);
       if(req.headers['if-none-match']===validator)return send(304,null);
-      return send(200,{...panel.state(),viewOnly});
+      return send(200,{...panel.state(),viewOnly,diagnostics:1});
     }
     if(req.url==='/ticket'&&req.method==='GET'){
       const ticket=key(24);tickets.set(ticket,{panel,until:Date.now()+90000});

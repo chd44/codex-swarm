@@ -62,6 +62,7 @@ export class Mailroom {
       }
       const m={id:randomUUID(),chain,depth,from:sender.id,to,body,status:'queued',created:Date.now()};
       if(liveTurn)m.sourceTurn=liveTurn;
+      m.readyAt=this.recipientReady(m,this.member(to))?m.created:null;
       this.mail.push(m);this.host.record(this.member(to),'mailQueued',body,sender.id,{mailId:m.id});
       if(onlyTo)return m;
     }
@@ -73,6 +74,7 @@ export class Mailroom {
     this.host.thawIdle();
     const id=randomUUID();
     const m={id,chain:id,depth:1,from:'@user',to:t.id,body:text.trim(),status:'queued',created:Date.now()};
+    m.readyAt=this.recipientReady(m,t)?m.created:null;
     this.mail.push(m);this.host.record(t,'mailQueued',m.body,m.from,{mailId:id});
     this.host.changed();this.host.checkpoint();this.host.tick();
     return {id,status:m.status,paused:this.host.s.paused};
@@ -107,6 +109,20 @@ export class Mailroom {
     if(job)return job.turn && !job.m.stopRequested?{thread:job.thread,turn:job.turn}:null;
     if(t.status==='running' && t.thread && t.turn)return {thread:t.thread,turn:t.turn};
     return null;
+  }
+  canJoin(m,t){
+    return m.sourceTurn || (m.from==='@user' && (t!==this.host.s.planner || this.jobs.has(m.to)));
+  }
+  // First point at which the recipient can take this letter. Pauses, limits
+  // and other letters can still delay dispatch. Never use this timestamp as a gate.
+  recipientReady(m,t){
+    return t && (t.status==='done'||(this.canJoin(m,t)&&this.activeTurn(t)));
+  }
+  markReady(t){
+    for(const m of this.mail){
+      // A legacy record has no readyAt field. Don't invent its missing history.
+      if(m.status==='queued'&&m.to===t.id&&m.readyAt===null&&this.recipientReady(m,t))m.readyAt=Date.now();
+    }
   }
   // The letter injected into this turn that a new message continues: the sender's own, else the latest one.
   inbound(t,turn,to){
@@ -206,7 +222,7 @@ export class Mailroom {
       .then(()=>{
         if(m.status!=='delivering')return;
         if(this.member(t.id)!==t){m.status='failed';m.error='收件成员已移除';m.ended=Date.now();return;}
-        m.accepted=true;
+        m.accepted=true;m.deliveredAt=Date.now();
         if(m.sentDuringPlanning){
           const q=this.host.s.planner;
           m.acceptedDuringPlanning=!!q?.streaming&&q.status==='running';
@@ -248,6 +264,7 @@ export class Mailroom {
   }
   endTurn(t,turn,status){
     if(turn)this.endedTurns.add(turn);
+    if(t.status==='done')this.markReady(t);
     for(const m of this.mail)if(m.inline && m.to===t.id && m.turn===turn && m.status==='delivering'){
       m.turnOutcome=status;
       if(m.accepted)this.completeInline(m,t);
@@ -289,7 +306,7 @@ export class Mailroom {
     this.expireDiscarded();
     for(const m of this.mail){
       const recipient=this.member(m.to);
-      const allowInline=m.sourceTurn || (m.from==='@user' && (recipient!==this.host.s.planner || this.jobs.has(m.to)));
+      const allowInline=this.canJoin(m,recipient);
       const active=allowInline && m.status==='queued' && recipient && this.activeTurn(recipient);
       if(active && !this.injections.has(m.to)){this.inject(m,recipient,active);continue;}
       if(!this.ready(m)||this.jobs.has(m.to))continue;
@@ -389,7 +406,9 @@ export class Mailroom {
       this.host.usage.start(thread,t.id,actualModel);
       const r=await this.host.api.call('turn/start',{threadId:thread,...(effort?{effort}:{}),input:[{type:'text',text:msg}]});
       if(this.jobs.get(t.id)!==job)return;
-      this.acceptThread(job);job.turn=r.turn.id;m.turn=job.turn;this.host.changed();
+      this.acceptThread(job);job.turn=r.turn.id;m.turn=job.turn;
+      if(job.turn)m.deliveredAt??=Date.now();
+      this.host.changed();
       this.replayEarly(job);
       if(this.jobs.get(t.id)!==job)return;
       if(job.m.stopRequested)void this.interrupt(job).catch(()=>{});
@@ -477,6 +496,7 @@ export class Mailroom {
     if(method==='turn/started'){
       if(job.readTurn===p.turn.id)return;
       job.readTurn=job.turn=p.turn.id;job.m.turn=p.turn.id;job.m.started=Date.now();
+      job.m.deliveredAt??=job.m.started;
       this.host.record(job.t,'mailRead',job.m.body,job.m.from,{mailId:job.m.id});this.host.changed();
       this.replayEarly(job);
       if(this.jobs.get(job.t.id)!==job)return;
