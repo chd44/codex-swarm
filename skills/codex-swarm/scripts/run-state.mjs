@@ -27,8 +27,9 @@ export function atomic(dir,name,data){
 
 // flock is associated with the open file description. Python locks its
 // duplicate (fd 3) and exits. Node keeps the original until detach or exit.
-export function lock(dir,name){
-  const fd=fs.openSync(path.join(dir,name+'.lock'),'a',0o600);
+export function lock(dir,name,existingOnly=false){
+  const fd=fs.openSync(path.join(dir,name+'.lock'),existingOnly?
+    fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW:'a',0o600);
   try{
     const result=spawnSync(process.env.CODEX_SWARM_PYTHON||'python3',[
       '-I','-S','-c','import fcntl; fcntl.flock(3, fcntl.LOCK_EX | fcntl.LOCK_NB)'
@@ -73,6 +74,40 @@ export function needsExecution(s){
 }
 export function needsPanel(s){
   return needsExecution(s)||s.tasks.some(t=>t.worktree?.pendingFiles>0);
+}
+
+export function storageBlocker(s){
+  if(s.paused||s.pausedBeforeClose||s.autoPaused)return '已暂停，等待继续';
+  if(!s.planner||!Array.isArray(s.tasks)||s.planner.worktree||s.planner.snapshot||
+     [s.messages,s.pendingProgress,s.unsent].some(v=>v!==undefined&&!Array.isArray(v)))return '记录不完整';
+  const members=[s.planner,...s.tasks];
+  if(members.some(t=>!t||typeof t.id!=='string'||!t.id||t.stalled||t.streaming||
+      t.waiting&&t.waiting.kind!=='none'||t.status!=='done')||s.initialGoal)
+    return '仍有任务未完成或需要检查';
+  if(new Set(members.map(t=>t.id)).size!==members.length)return '成员登记重复';
+  if(s.messages?.some(m=>!['handled','delivered'].includes(m?.status))||
+      s.pendingProgress?.length||s.unsent?.length)return '有待投递或未确认的消息';
+  if(members.some(t=>t.acceptance&&t.acceptance.stage!=='applied'||t.recheckReserved||
+      t.reviewOf&&(!t.verdict||!s.tasks.some(w=>w.id===t.reviewOf&&w.acceptance?.stage==='applied'))||
+      t.snapshot?.pendingChecks?.length||t.snapshot?.invalidCheck||
+      t.reviewRequired&&t.acceptance?.stage!=='applied'||t.verdict&&t.verdict.kind!=='pass'))
+    return '待复核、返工或合回';
+  if(members.some(t=>t.worktree&&t.worktree.pendingFiles>0))return '有未合回的改动';
+  if(members.some(t=>t.worktree&&t.worktree.pendingFiles!==0))return '工作树状态不明';
+  if(needsExecution(s))return '仍有待办';
+  return '';
+}
+
+// Unlike panel expiry, retention requires successful completion. Opening an old
+// record, reading diagnostics or editing settings must never invent a date.
+export function completionClock(s){
+  let waiting=!!storageBlocker(s);
+  return (now=Date.now())=>{
+    const pending=!!storageBlocker(s);
+    if(pending)delete s.completedAt;
+    else if(waiting&&s.goal)s.completedAt=now;
+    waiting=pending;
+  };
 }
 
 // Only describe this registration. Never spread task, worktree or mail objects

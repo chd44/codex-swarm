@@ -5,6 +5,7 @@ import {once} from 'node:events';
 import {createRequire} from 'node:module';
 import {fileURLToPath} from 'node:url';
 import {Panel} from './panel-session.mjs';
+import {storageRequest} from './storage.mjs';
 import {atomic,checkOwner,diagnose,key,lock,needsExecution,owns,read,registration,usageHistory} from './run-state.mjs';
 
 // The release number is for display. The protocol defines whether two
@@ -19,6 +20,7 @@ const admin=key();
 const panels=new Map(),credentials=new Map(),tickets=new Map();
 const assetDir=path.dirname(fileURLToPath(import.meta.url));
 const assets={'/':['panel.html','text/html; charset=utf-8'],'/panel.css':['panel.css','text/css'],'/panel.js':['panel.js','text/javascript'],
+  '/storage-ui.js':['storage-ui.js','text/javascript'],'/storage.css':['storage.css','text/css'],
   '/mentions.js':['mentions.cjs','text/javascript'],'/flight.js':['flight.js','text/javascript'],
   '/hive.js':['hive.js','text/javascript'],'/flight.json':['art/flight.json','application/json; charset=utf-8']};
 for(const role of ['queen','scout','builder','verifier','scribe','worker','meadow'])assets['/art/'+role+'.png']=['art/'+role+'.png','image/png'];
@@ -127,8 +129,8 @@ server.on('request',async(req,res)=>{
         const [file,type]=assets[asset];return send(200,fs.readFileSync(path.join(assetDir,file)),type);
       }
     }
-    // No run ID, path or chat selector is accepted from a browser. Both the
-    // scope and permission of a request come only from the supplied token.
+    // A manager can select local storage rows by ID only within this panel's
+    // own workspace. A viewer can never enumerate other runs.
     const panel=credentials.get(token);
     const stateRequest=req.url==='/state'&&req.method==='GET';
     const diagnosticRequest=req.url==='/diagnostics'&&req.method==='GET';
@@ -141,12 +143,14 @@ server.on('request',async(req,res)=>{
       return send(200,{diagnostics,runDir:token===panel.token?panel.dir:undefined});
     }
     panel.touch();
+    if(req.url==='/storage'&&req.method==='POST')
+      return send(200,await storageRequest(panel,await body(req)));
     if(req.url==='/usage-history'&&req.method==='GET')return send(200,await usageHistory(panel.cwd,panel.dir));
     if(stateRequest){
       const viewOnly=token===panel.view,validator=panel.validator(viewOnly);
       res.setHeader('ETag',validator);
       if(req.headers['if-none-match']===validator)return send(304,null);
-      return send(200,{...panel.state(),viewOnly,diagnostics:1});
+      return send(200,{...panel.state(),viewOnly,diagnostics:1,storage:!viewOnly});
     }
     if(req.url==='/ticket'&&req.method==='GET'){
       const ticket=key(24);tickets.set(ticket,{panel,until:Date.now()+90000});

@@ -3,10 +3,11 @@
 import {parentPort,workerData} from 'node:worker_threads';
 import {EventEmitter} from 'node:events';
 import {Codex,Swarm} from './engine.mjs';
-import {atomic,needsExecution,needsPanel,owns,read} from './run-state.mjs';
+import {atomic,completionClock,needsExecution,needsPanel,owns,read} from './run-state.mjs';
 
 const {dir,token,cold,shared,local}=workerData;
 const state=read(dir);
+const trackCompletion=completionClock(state);
 state.runDir=dir;
 state.idleSeconds??=3600;
 state.backendIdleSeconds??=30;
@@ -16,11 +17,13 @@ let timer,closed=false,actions=0,lastWork=Date.now(),writable=!cold||local;
 const send=message=>parentPort.postMessage(message);
 function flush(){
   clearTimeout(timer);timer=null;
+  trackCompletion();
   if(!closed && writable && owns(dir,token))atomic(dir,'state.json',state);
 }
 function save(){
   if(closed)return;
   lastWork=Date.now();
+  trackCompletion(lastWork);
   if(!timer)timer=setTimeout(flush,150);
 }
 const interrupted=[];
@@ -66,6 +69,7 @@ function stop(sleep){
     swarm.stopPending();
   }
   if(shared && state.connection==='ready')state.connection='idle';
+  trackCompletion();
   if(writable && owns(dir,token))atomic(dir,'state.json',state);
   // Keep the run lock through the child's exit, including a slow SIGTERM.
   if(api.process.exitCode===null && api.process.signalCode===null && api.process.pid){

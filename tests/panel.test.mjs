@@ -17,6 +17,21 @@ function hive(globals = {}) {
 }
 const member = (id, status, extra = {}) => ({ id, status, title: id, dependencies: [], ...extra });
 
+test('storage preview respects the exact seven-day and expiration boundaries, unknown dates and pins',()=>{
+  const context=vm.createContext({});
+  vm.runInContext(script('storage-ui.js'),context);
+  const {due,size}=context.SwarmStorage;
+  const day=86400000,at=Date.UTC(2026,9,1,10);
+  assert.equal(due({at},30,at+23*day-1).key,'later');
+  assert.equal(due({at},30,at+23*day).key,'soon');
+  assert.equal(due({at},30,at+30*day-1).key,'soon');
+  assert.equal(due({at},30,at+30*day).key,'expired');
+  assert.equal(due({at},7,at+12*day).key,'expired');
+  assert.equal(due({at:null},7,at+12*day).key,'unknown');
+  assert.equal(due({at,pinned:true},7,at+100*day).key,'pinned');
+  assert.equal(size(1048576),'1 MB');
+});
+
 test('a background tab does not keep an otherwise idle service alive and polls when visible again',()=>{
   let next;
   const requests=[];
@@ -221,15 +236,16 @@ test('every element the scripts look up exists in panel.html exactly once', () =
 });
 
 test('the page only asks for files server.mjs serves', () => {
-  const served = new Set(['/panel.css', '/panel.js', '/flight.js', '/hive.js', '/mentions.js', '/flight.json',
+  const served = new Set(['/panel.css', '/panel.js', '/storage.css', '/storage-ui.js', '/flight.js', '/hive.js', '/mentions.js', '/flight.json',
     ...['queen', 'scout', 'builder', 'verifier', 'scribe', 'worker', 'meadow'].map(r => '/art/' + r + '.png')]);
   const server = script('server.mjs');
   for (const path of served) assert.ok(server.includes("'" + path + "'") || path.startsWith('/art/'), path);
-  const html = script('panel.html'), css = script('panel.css'), js = script('flight.js') + script('hive.js') + script('panel.js');
+  const html = script('panel.html'), css = script('panel.css') + script('storage.css'),
+    js = script('flight.js') + script('hive.js') + script('storage-ui.js') + script('panel.js');
   const wanted = [...html.matchAll(/(?:src|href)="(\/[^"]*)"/g), ...css.matchAll(/url\('?(\/[^')]+)'?\)/g), ...js.matchAll(/'(\/art\/[^']+)'/g)].map(m => m[1]);
   for (const path of wanted) if (!path.endsWith("/'+role+'.png")) assert.ok(served.has(path), path);
   // Scripts stay external (CSP script-src 'self') and in dependency order.
-  assert.deepEqual([...html.matchAll(/<script defer src="\/([^"]+)"><\/script>/g)].map(m => m[1]), ['mentions.js', 'flight.js', 'hive.js', 'panel.js']);
+  assert.deepEqual([...html.matchAll(/<script defer src="\/([^"]+)"><\/script>/g)].map(m => m[1]), ['mentions.js', 'flight.js', 'hive.js', 'storage-ui.js', 'panel.js']);
   assert.doesNotMatch(html, /<script>|\son[a-z]+="/);
 });
 test('partial deliveries while the queen is drafting are not shown as final results',()=>{

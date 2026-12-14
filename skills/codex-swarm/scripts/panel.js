@@ -66,6 +66,13 @@ $('diagnose').onclick=()=>{
 };
 $('refreshDiagnosis').onclick=refreshDiagnosis;
 $('dismissDiagnosis').onclick=()=>$('diagnosis').close();
+$('openStorage').onclick=()=>{
+  if(!state?.storage||state.viewOnly||cursor!==null)return;
+  window.SwarmStorage.mount($('storageDialog'),body=>api('/storage',body),{
+    folder:$('folder').textContent,
+    onClose:()=>{if($('usageHistory').open)$('usageHistory').ontoggle();}
+  });
+};
 function stopMailButton(t,m){
   const b=button(m.stopRequested?'等待回信停止':'停止当前回信',()=>action({op:'stop_mail',id:t.id}));
   b.disabled=!!m.stopRequested;return b;
@@ -78,6 +85,7 @@ function render(){
   $('light').classList.toggle('on',state.connection==='ready');
   const empty=!state.goal;
   const manage=!state.viewOnly && cursor===null;
+  $('openStorage').hidden=!manage||!state.storage;
   $('tabs').hidden=empty;
   const queen=state.queenSettings;
   // Settings are live configuration; a history frame does not know them.

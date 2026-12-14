@@ -2,6 +2,41 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import * as runtime from '../skills/codex-swarm/scripts/run-state.mjs';
 
+test('retention starts only after actual work settles and a later follow-up resets it',()=>{
+  const s={goal:'example',planner:{id:'@plan',status:'done'},tasks:[{id:'w',status:'done'}],messages:[]};
+  const tick=runtime.completionClock(s);
+  tick(50);
+  assert.equal(s.completedAt,undefined,'opening legacy history must not invent a completion date');
+  s.tasks[0].status='running';tick(100);
+  s.tasks[0].status='done';s.messages=[{status:'delivering'}];tick(120);
+  assert.equal(s.completedAt,undefined);
+  s.messages[0].status='handled';tick(140);
+  assert.equal(s.completedAt,140);
+  tick(180);assert.equal(s.completedAt,140);
+  s.messages.push({status:'queued'});tick(200);
+  assert.equal(s.completedAt,undefined);
+  s.messages[1].status='handled';tick(250);
+  assert.equal(s.completedAt,250);
+  const reopened=runtime.completionClock(s);
+  reopened(300);assert.equal(s.completedAt,250);
+  s.tasks[0].worktree={pendingFiles:null};reopened(400);
+  assert.equal(s.completedAt,undefined);
+  s.tasks[0].worktree.pendingFiles=2;reopened(500);
+  assert.equal(s.completedAt,undefined);
+  s.tasks[0].worktree.pendingFiles=0;reopened(600);
+  assert.equal(s.completedAt,600);
+});
+test('failed and paused tasks never start a retention countdown',()=>{
+  const s={goal:'task',planner:{id:'@plan',status:'done'},tasks:[{id:'w',status:'running'}]};
+  const tick=runtime.completionClock(s);
+  s.tasks[0].status='failed';tick(300);
+  assert.equal(s.completedAt,undefined);
+  s.tasks[0].status='done';s.paused=true;tick(400);
+  assert.equal(s.completedAt,undefined);
+  s.paused=false;tick(500);
+  assert.equal(s.completedAt,500);
+});
+
 test('diagnostics explain waits, stalled tasks, blocked review and in-flight mail without exposing payloads',()=>{
   const s={panelVersion:'1.7.0',connection:'ready',turnsUsed:4,paused:false,tasks:[
     {id:'a',status:'running',stalled:true,instruction:'secret'},

@@ -1,5 +1,12 @@
 # Changelog / 更新记录
 
+## v1.8.0 · Development build / 开发版 · 2026-12-14
+
+- Managers can compare per-hive disk use, pin histories and preview a selection before removing verified copies or entire hives. Confirmation checks each selection again. Watch links cannot use storage controls.
+- The default 30-day retention rule only previews due dates. Automatic removal is off. Old records with unknown completion times keep that status.
+- 管理看板新增「数据管理」。可以按蜂巢查看占用、永久保留、预览并手动清理。默认保留历史，整组删除需另行确认。受保护或已变化的记录会跳过。
+- 默认 30 天，可修改。只预览到期情况，不自动删除，不推算老记录的完成时间。此版本等待人工验收，尚未发布。
+
 ## v1.7.0 · 2026-12-14
 
 [Release / 正式版](https://github.com/chd44/codex-swarm/releases/tag/v1.7.0) · [Changes since v1.6.1 / 版本对比](https://github.com/chd44/codex-swarm/compare/v1.6.1...v1.7.0)

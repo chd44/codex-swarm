@@ -68,7 +68,8 @@ with zipfile.ZipFile('skill.zip') as archive:
     {cwd: skill, encoding: 'utf8'});
   assert.equal(loader.status, 0, loader.stderr);
   for (const name of ['SKILL.md', 'agents/openai.yaml', 'scripts/server.mjs',
-    'scripts/panel.html', 'scripts/hive.js', 'scripts/art/queen.png']) {
+    'scripts/panel.html', 'scripts/hive.js', 'scripts/art/queen.png',
+    'scripts/storage.mjs', 'scripts/storage-ui.js', 'scripts/storage.css']) {
     assert.ok(readFileSync(path.join(skill, name)).length, name);
   }
 });

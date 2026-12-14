@@ -1,4 +1,6 @@
-# codex-swarm · v1.7.0
+# codex-swarm · v1.8.0 development build
+
+The installation links below target the published v1.7.0. This checkout adds [workspace storage](#workspace-storage-v180-development-build) and is awaiting review.
 
 [简体中文](README.zh-CN.md) · [Install](#quick-start) · [Download the skill ZIP](https://github.com/chd44/codex-swarm/releases/download/v1.7.0/codex-swarm-v1.7.0.zip) · [Release notes](https://github.com/chd44/codex-swarm/releases/tag/v1.7.0) · [Changelog](CHANGELOG.md) · [Roadmap](#roadmap)
 
@@ -194,6 +196,17 @@ The source installer preserves existing installations. To upgrade a linked check
 - For a verifier to read the writer’s files, use [snapshot review](docs/REVIEW.md). Uncommitted work in the main checkout and ignored files are excluded. Discard a worktree only when you can delete its remaining files.
 - `python3 scripts/swarm.py --status RUN_DIRECTORY` reads saved state. `--resume RUN_DIRECTORY` reopens the run. Closing the service retains state and worktrees. A stall warning appears after 180 seconds without activity by default. `--stall-seconds` changes the threshold for a new run.
 
+### Workspace storage (v1.8.0 development build)
+
+Open **数据管理** at the top of the management panel. A watch link cannot list or change other hives. If a compatible v1.7 service is still serving the panel, finish pending work and reviews, close the old panels, then reopen by ID after that service exits.
+
+1. **Inspect.** Compare history, worker Git worktrees and review snapshots. Sort by size or completion time, filter by status, or search titles and IDs. Sizes estimate allocated file blocks. Actual free space may differ.
+2. **Keep.** **永久保留** protects a hive across sessions. Removing this mark only changes the setting. The default is 30 days after completion, adjustable from 1 to 3650 days. The preview shows expired records and those due in the next seven days. Missing completion dates stay unknown. **Expiry, sleep and closing a panel never delete data automatically.**
+3. **Preview.** Select one or more hives. **仅清大文件** removes verified worktrees and review copies while preserving tasks, letters, replies, timeline and usage. Future edits require a new worktree. **删除整个蜂巢** also removes history and requires a separate acknowledgement. Each preview expires in two minutes. Cancel to keep the files. Back up important data first. Confirmed removal is irreversible.
+4. **Review the result.** The panel skips registered, paused, incomplete, undelivered, unreviewed, unapplied, pinned and uncertain records. A chat binding also prevents deleting the entire hive. Confirmation rechecks each selection, including changes in the delivered files, worker copies and snapshots. Refresh after an interruption to check the result.
+
+Each workspace stores runs in `work/codex-swarm/<run-id>/`. Completion is recorded in `state.json`. Retention and pins live in `work/codex-swarm/.storage-v1.json`. Keep management links private because they can affect other hives in the same workspace. Cleanup leaves project sources, other projects, Codex chat history and shared Git objects alone.
+
 ### Run diagnostics and mail timing (v1.7.0)
 
 Use `$codex-swarm 诊断` in the original chat, select **运行诊断** at the top right of the panel, or run `python3 scripts/swarm.py --workspace . --diagnose` with the original chat and workspace binding. Inspection opens no new panel, wakes no backend and spends no worker turns. Other visible tabs can still renew their own panels.
@@ -232,7 +245,7 @@ Visible manager and watch pages renew their own panel. Hidden tabs and the open 
 
 ## Local data and permissions
 
-The launcher keeps its private listener registration under `$CODEX_HOME/codex-swarm/panel-v<version>/`. Keep those credentials and each run’s `session.json` private. Use a Codex CLI login saved under that home. The shared listener starts with a limited system environment. Project-specific shell variables, including API keys supplied only in the terminal, are not forwarded. Each hive uses its own launch path and chat ID. Hives with write access to the same folder can still edit the same files.
+The launcher keeps its private listener registration under `$CODEX_HOME/codex-swarm/panel-shared/`. Keep those credentials and each run’s `session.json` private. Use a Codex CLI login saved under that home. The shared listener starts with a limited system environment. Project-specific shell variables, including API keys supplied only in the terminal, are not forwarded. Each hive uses its own launch path and chat ID. Hives with write access to the same folder can still edit the same files.
 
 The service binds to `127.0.0.1` on an ephemeral port. It validates the Host header and any supplied Origin. The manager uses a one-time opening ticket. The separate watch link grants read access to the run, including prompts and results. Treat both as private. The agent project sandbox defaults to read-only. `--write` enables project edits. The launcher stores its own run data under `work/codex-swarm/` in the selected workspace in either mode.
 

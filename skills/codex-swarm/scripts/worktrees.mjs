@@ -121,6 +121,16 @@ export function makeSnapshot(state,source,expectedRevision) {
   }finally{fs.rmSync(tmp,{recursive:true,force:true});}
 }
 
+// Feed the same bytes into snapshot and Git blob digests without allocating
+// a second copy of a large export in the panel or its storage worker.
+function hashFile(digest,file,size){
+  const buffer=Buffer.allocUnsafe(Math.min(size+1,65536));
+  const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
+  try{
+    let n;
+    while((n=fs.readSync(fd,buffer,0,buffer.length,null)))digest.update(buffer.subarray(0,n));
+  }finally{fs.closeSync(fd);}
+}
 function snapshotDigest(root) {
   const hash=createHash('sha256');
   function scan(dir) {
@@ -136,7 +146,7 @@ function snapshotDigest(root) {
         if(path.isAbsolute(link)||!within(root,path.resolve(dir,link))||!within(root,target)||within(path.join(root,'.git'),target))
           throw Error('快照链接超出验收目录');
         hash.update(JSON.stringify(link));
-      }else if(st.isFile())hash.update(fs.readFileSync(file));
+      }else if(st.isFile())hashFile(hash,file,st.size);
       else throw Error('快照含不支持的文件');
     }
   }
@@ -223,6 +233,66 @@ export function applyWorktree(state,t,revision) {
   }
   t.worktree.appliedTree=change.tree;
 }
+// Applied worktrees remain dirty relative to HEAD. Prove that their exact
+// contents match our recorded Git tree and that every delivered path still
+// matches in the main workspace. This check must not run git add, change an
+// index, apply filters, or treat ignored files as expendable.
+function matchesBlob(file,entry){
+  const s=fs.lstatSync(file,{throwIfNoEntry:false});
+  if(!entry)return !s;
+  if(!s?.isFile()||s.nlink!==1||fs.realpathSync(file)!==file||
+     !!(s.mode&0o100)!==(entry.mode==='100755'))return false;
+  const digest=createHash(entry.oid.length===64?'sha256':'sha1');
+  digest.update('blob '+s.size+'\0');
+  hashFile(digest,file,s.size);
+  return digest.digest('hex')===entry.oid;
+}
+export function verifyStorageTree(state,t){
+  const dir=verified(state,t),{base,appliedTree}=t.worktree;
+  const check=ok=>{if(!ok)throw Error('工作树或已合回的内容已变化');};
+  const oid=id=>typeof id==='string'&&/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(id);
+  const decode=buffer=>new TextDecoder('utf-8',{fatal:true}).decode(buffer).split('\0').filter(Boolean);
+  const records=git(state.cwd,['worktree','list','--porcelain','-z']).toString().split('\0\0');
+  const registration=records.find(r=>r.startsWith('worktree '+dir+'\0'))?.split('\0');
+  check(oid(base)&&registration?.includes('HEAD '+base)&&registration.includes('detached')&&
+    !registration.some(s=>s.startsWith('locked'))&&!git(dir,['diff','--cached','--name-only','-z','--']).length);
+  if(appliedTree)check(oid(appliedTree)&&value(dir,['rev-parse','--verify',baselineRef(state,t)])===appliedTree);
+  const entries=new Map();
+  for(const row of decode(git(dir,['ls-tree','-r','-z','--full-tree',appliedTree||base]))){
+    const m=/^(100644|100755) blob ([0-9a-f]+)\t(.+)$/s.exec(row);
+    check(m&&oid(m[2])&&!path.isAbsolute(m[3])&&!m[3].split('/').includes('..'));
+    entries.set(m[3],{mode:m[1],oid:m[2]});
+  }
+  if(appliedTree){
+    const root=fs.realpathSync(value(state.cwd,['rev-parse','--show-toplevel']));
+    const files=decode(git(dir,['diff','--no-ext-diff','--no-textconv','--no-renames',
+      '--name-only','-z',base,appliedTree,'--']));
+    for(const name of files){
+      const file=path.join(root,name);
+      check(within(state.cwd,file)&&!within(path.join(state.cwd,'work','codex-swarm'),file)&&
+        canonicalTarget(path.dirname(file))===path.dirname(file)&&matchesBlob(file,entries.get(name)));
+    }
+  }
+  function scan(folder){
+    for(const name of fs.readdirSync(folder)){
+      if(folder===dir&&name==='.git')continue;
+      const file=path.join(folder,name),rel=path.relative(dir,file);
+      if(fs.lstatSync(file).isDirectory())scan(file);
+      else{
+        check(entries.has(rel)&&matchesBlob(file,entries.get(rel)));
+        entries.delete(rel);
+      }
+    }
+  }
+  scan(dir);check(!entries.size);
+}
+
+export function discardStorageTree(state,t){
+  verifyStorageTree(state,t);
+  // Only a byte-for-byte verified applied copy needs Git's dirty-tree option.
+  discardWorktree(state,t,!!t.worktree.appliedTree);
+}
+
 export function requireClean(state,t) {
   if(!t.worktree)return;
   const dir=verified(state,t);
