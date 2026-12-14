@@ -1,8 +1,10 @@
-# codex-swarm · v1.8.0
+# codex-swarm · v1.8.1
 
 [简体中文](README.zh-CN.md) · [Install](#quick-start) · [Download the skill ZIP](https://github.com/chd44/codex-swarm/releases/download/v1.8.0/codex-swarm-v1.8.0.zip) · [Release notes](https://github.com/chd44/codex-swarm/releases/tag/v1.8.0) · [Changelog](CHANGELOG.md) · [Roadmap](#roadmap)
 
 **Run a team of Codex agents from one chat.** Give the queen a goal. She splits the work, and a local pixel-art hive shows who is building, testing or waiting for a reply. Select a bee to follow its handoffs.
+
+**v1.8.1 · Local preview** The queen splits work by independent deliverables, inputs and useful perspectives. She prioritizes independent checks of high-risk findings. Simple tasks may use one worker. Explicit staffing requests, budgets and write protections still apply. The download and install steps below refer to the published v1.8.0.
 
 **New in v1.8.0** · Open [数据管理](#workspace-storage-v180) on the management panel to find the largest hives, pin important records and preview what you can remove. The default retention period is 30 days. **Expiry never deletes files automatically.**
 
@@ -137,7 +139,7 @@ In the [eight-worker replay](https://github.com/chd44/codex-swarm/releases/downl
 
 ## Automatic dispatch and replay
 
-- A simple edit may need one worker. Two independent reviews can start together before a summary, and 15 independent readings can start at once. Actual model throughput depends on the account and service.
+- The queen sizes the team around independent work, up to 20 workers. For a release check, workers can review install instructions, packaging and test coverage in parallel. High-risk conclusions get priority for an independent check using a different method. A single check can use one worker. There are no preset staffing tiers. Additional workers can cost more and take longer. Actual concurrency depends on dependencies, the account and the service.
 - Read-only workers and separate Git checkouts can run in parallel. Writers and replies sharing one directory take turns. Outside Git, ordinary worktree requests use the shared directory. A writer with snapshot verification requires a Git commit and stops before falling back to shared writes.
 - A worker may end its delivery with a separate line such as `@coordinator 请求增援 核对数据来源`. The queen can approve one extra read-only verifier for each original worker. Its downstream tasks wait for the review. Verifiers added this way cannot request another helper.
 - Use **用量保护** in the manager or start a run with `--max-parallel N` or `--turn-budget N`. Blank fields restore automatic dispatch. Every attempt to launch a worker, rerun, helper or independent reply counts as a turn. Initial planning and steering an active turn are excluded. The limit counts turns. Billing depends on your Codex account. Lowering a limit leaves existing work running.

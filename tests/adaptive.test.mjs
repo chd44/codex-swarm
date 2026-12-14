@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
+import {readFileSync} from 'node:fs';
 import {Swarm} from '../skills/codex-swarm/scripts/engine.mjs';
 
 const settle=()=>new Promise(done=>setImmediate(done));
@@ -27,6 +28,30 @@ function hive(fields={}){
   }
   return {engine,s,api,rpc,add,finish};
 }
+
+test('skill passes scope and explicit staffing choices to the queen without a minimum-team bias',()=>{
+  const skill=readFileSync(new URL('../skills/codex-swarm/SKILL.md',import.meta.url),'utf8');
+  assert.doesNotMatch(skill,/smallest useful team/i);
+  assert.match(skill,/independent deliverables/i);
+  assert.match(skill,/explicit staffing/i);
+});
+
+test('initial planning distinguishes useful parallel work from headcount in both modes',async()=>{
+  for(const mode of ['read-only','workspace-write']){
+    const {s,engine,rpc}=hive({mode,goal:'',turnBudget:5,turnsUsed:1,parallelLimit:2});
+    const goal='只派两人，按原授权范围核对安装和测试。';
+    await engine.begin(goal);
+    const prompt=rpc.find(r=>r.method==='turn/start').params.input[0].text;
+    assert.match(prompt,/独立交付/);
+    assert.match(prompt,/高风险.*独立复核/);
+    assert.match(prompt,/单人/);
+    assert.match(prompt,/用户明确指定的分工和人数/);
+    assert.match(prompt,/剩余工蜂与回信轮数预算 4/);
+    assert.ok(prompt.endsWith('用户目标 '+goal));
+    assert.equal(prompt.includes('快照中读取实际文件'),mode==='workspace-write');
+    assert.equal(s.parallelLimit,2);
+  }
+});
 
 for(const count of [1,6,15,20])test('queen starts '+count+' independent branches without a preset',async()=>{
   const {s,engine,finish}=hive({goal:'',maxConcurrency:3});

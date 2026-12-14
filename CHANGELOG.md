@@ -1,5 +1,10 @@
 # Changelog / 更新记录
 
+## v1.8.1 · Unreleased / 未发布
+
+- Forward the full authorized goal and explicit staffing requests. The queen plans independent work in parallel and prioritizes independent checks for high-risk findings. Team size follows the work. Dispatch limits, write protection and reinforcement rules are unchanged.
+- 主对话保留完整授权目标与用户指定的分工。蜂后按独立成果和验证方法安排并行工作，优先复核高风险结论。人数由任务决定。并发限制、写入保护与增援规则保持不变。
+
 ## v1.8.0 · 2026-12-14
 
 [Release / 正式版](https://github.com/chd44/codex-swarm/releases/tag/v1.8.0) · [Changes since v1.7.0 / 版本对比](https://github.com/chd44/codex-swarm/compare/v1.7.0...v1.8.0)
