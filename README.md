@@ -1,12 +1,12 @@
-# codex-swarm · v1.7.0 development build
+# codex-swarm · v1.7.0
 
-[简体中文](README.zh-CN.md) · [Install](#quick-start) · [Download the skill ZIP](https://github.com/chd44/codex-swarm/releases/download/v1.6.1/codex-swarm-v1.6.1.zip) · [Release notes](https://github.com/chd44/codex-swarm/releases/tag/v1.6.1) · [Changelog](CHANGELOG.md) · [Roadmap](#roadmap)
+[简体中文](README.zh-CN.md) · [Install](#quick-start) · [Download the skill ZIP](https://github.com/chd44/codex-swarm/releases/download/v1.7.0/codex-swarm-v1.7.0.zip) · [Release notes](https://github.com/chd44/codex-swarm/releases/tag/v1.7.0) · [Changelog](CHANGELOG.md) · [Roadmap](#roadmap)
 
 **Run a team of Codex agents from one chat.** Give the queen a goal. She splits the work, and a local pixel-art hive shows who is building, testing or waiting for a reply. Select a bee to follow its handoffs.
 
-**Try 1.7 locally** · Open **运行诊断** to check what is keeping a hive open. In **留言板**, select a member to see their mail or a duration to inspect delivery and reply times. The download and installation links still point to the published v1.6.1 release.
+**New in v1.7.0** · Open **运行诊断** to see what is keeping a hive open. In **留言板**, select a member to see their incoming and outgoing mail, or select a duration to see where a letter waited. The full timeline is still available.
 
-**New in v1.6.1** · Find a previous hive with `$codex-swarm 历史` and open **用量** to see tokens and estimated credits by member. Compatible upgrades keep the panel and its watch link working. If the service is replaced, use `$codex-swarm 打开 <ID>` to get a fresh link.
+**Upgrading from v1.6.1?** A compatible panel service can keep showing the previous UI. Finish pending tasks, messages and reviews, then let the old service close. Use `$codex-swarm 历史` to find the hive and `$codex-swarm 打开 <ID>` to reopen it with the new UI.
 
 **Shared panels** · Chats keep separate panels and share one local service. In a browser test, opening 23 simulated histories across four workspaces used **one listener and zero Codex backends**. A follow-up wakes just the selected hive. [How sharing and sleep work](#shared-panels)
 
@@ -31,17 +31,17 @@ You need macOS, Linux or WSL, Node.js 18+, Python 3.10+ and a signed-in Codex CL
 **Upgrading from v1.5.0?** Let tasks, message delivery and reviews finish, then close completed runs from their old panels. The v1.5.0 service needs to exit before the new one can take over. Back up the previous skill outside the discovery directory and keep the project’s `work/codex-swarm/` history. Then install one copy.
 
 1. **From Codex** with the skill installer available, send the following message.
-   > Use $skill-installer to install https://github.com/chd44/codex-swarm/tree/v1.6.1/skills/codex-swarm
-2. **From the [standalone ZIP](https://github.com/chd44/codex-swarm/releases/download/v1.6.1/codex-swarm-v1.6.1.zip)**, extract the single `codex-swarm` folder into `~/.agents/skills/`. The file `~/.agents/skills/codex-swarm/SKILL.md` should exist. The runtime and art are included. [SHA-256 checksums](https://github.com/chd44/codex-swarm/releases/download/v1.6.1/SHA256SUMS.txt)
+   > Use $skill-installer to install https://github.com/chd44/codex-swarm/tree/v1.7.0/skills/codex-swarm
+2. **From the [standalone ZIP](https://github.com/chd44/codex-swarm/releases/download/v1.7.0/codex-swarm-v1.7.0.zip)**, extract the single `codex-swarm` folder into `~/.agents/skills/`. The file `~/.agents/skills/codex-swarm/SKILL.md` should exist. The runtime and art are included. [SHA-256 checksums](https://github.com/chd44/codex-swarm/releases/download/v1.7.0/SHA256SUMS.txt)
 3. **From source**, use the commands below. Keep the checkout in place because the installer links to it.
 
 ```sh
-git clone --depth 1 --branch v1.6.1 https://github.com/chd44/codex-swarm.git
+git clone --depth 1 --branch v1.7.0 https://github.com/chd44/codex-swarm.git
 cd codex-swarm
 python3 install.py codex
 ```
 
-**Verify the installed copy.** Run the command for your installation method. It should print `codex-swarm 1.6.1` without starting workers. This identifies the launcher. A compatible panel may still run an earlier version.
+**Verify the installed copy.** Run the command for your installation method. It should print `codex-swarm 1.7.0` without starting workers. This identifies the launcher. A compatible panel may still run an earlier version.
 
 ```sh
 # Skill installer, using its default destination
@@ -194,7 +194,7 @@ The source installer preserves existing installations. To upgrade a linked check
 - For a verifier to read the writer’s files, use [snapshot review](docs/REVIEW.md). Uncommitted work in the main checkout and ignored files are excluded. Discard a worktree only when you can delete its remaining files.
 - `python3 scripts/swarm.py --status RUN_DIRECTORY` reads saved state. `--resume RUN_DIRECTORY` reopens the run. Closing the service retains state and worktrees. A stall warning appears after 180 seconds without activity by default. `--stall-seconds` changes the threshold for a new run.
 
-### Run diagnostics and mail timing (v1.7.0 development build)
+### Run diagnostics and mail timing (v1.7.0)
 
 Use `$codex-swarm 诊断` in the original chat, select **运行诊断** at the top right of the panel, or run `python3 scripts/swarm.py --workspace . --diagnose` with the original chat and workspace binding. Inspection opens no new panel, wakes no backend and spends no worker turns. Other visible tabs can still renew their own panels.
 

@@ -1,11 +1,15 @@
 # Changelog / 更新记录
 
-## v1.7.0 · Unreleased / 待验收
+## v1.7.0 · 2026-12-14
+
+[Release / 正式版](https://github.com/chd44/codex-swarm/releases/tag/v1.7.0) · [Changes since v1.6.1 / 版本对比](https://github.com/chd44/codex-swarm/compare/v1.6.1...v1.7.0)
 
 - Inspect one hive with `--diagnose` or the read-only panel dialog. Distinguish an idle backend, waiting work and retained files. Offline results are marked as saved.
-- Expand a letter in the board or member details to see recipient wait, queue and delivery, reply time and total. Missing milestones stay unknown.
+- See one row per letter, select a member to browse their incoming and outgoing mail, or switch to the full timeline. Expand a letter to see recipient wait, queue and delivery, reply time and total. Missing milestones stay unknown.
+- Dispatch, pause, retry and upgrade rules are unchanged. A compatible v1.6.1 service may still show the old UI until it exits. Finish pending work before reopening the hive by ID with v1.7.0.
 - 在原聊天或看板检查后台连接、共享看板数量、任务、通信、复核和待合回改动。查询不唤醒工蜂，也不延长看板保留时间。
-- 在留言板和成员详情查看逐封耗时。区分投递确认和有效回执，保留原有派工、暂停、重试和升级规则。
+- 留言板一封一行，点成员名看个人收发，也可切回完整时间线。点耗时看等收件人、排队与投递、等待有效回执各花多久。缺少时间记录时标为未知。
+- 保留原有派工、暂停、重试和升级规则。兼容的 v1.6.1 后台可能仍显示旧界面。处理完待办并让旧后台正常退出后，用原蜂巢编号重开即可。
 
 ## v1.6.1 · 2026-12-14
 
