@@ -7,7 +7,8 @@
   padding:0;box-shadow:0 20px 90px #06090677;overflow:hidden;overflow-wrap:anywhere;
 }
 #storageDialog::backdrop{background:#070c09c9;backdrop-filter:blur(3px)}
-.dsShell{display:flex;flex-direction:column;max-height:93vh;max-height:93dvh;min-width:0;font-size:14px}
+/* The viewport sets the frame. Only the middle section scrolls as results change. */
+.dsShell{display:flex;flex-direction:column;height:min(820px,93vh);height:min(820px,93dvh);min-width:0;font-size:14px}
 .dsShell button{font-size:13px;min-height:32px}
 .dsShell .dsHead,.dsActions,.dsConfirm,.dsName,.dsReminder,.dsPolicy,.dsEdit,.dsGo,.dsReviewLine,.dsReviewTop{
   display:flex;align-items:center;gap:10px;min-width:0;
@@ -17,7 +18,10 @@
 #storageDialog h2{font-size:18px;white-space:nowrap;margin:0}
 .dsFolder{font-size:12px;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;color:var(--soft)}
 .dsHead button{white-space:nowrap}
-.dsBody{min-height:0;overflow:auto;overscroll-behavior:contain;padding:0 var(--ds-pad) 14px;scrollbar-color:var(--seam-2) transparent}
+.dsBody{flex:1;min-height:0;display:flex;flex-direction:column;overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable;padding:0 var(--ds-pad) 14px;scrollbar-color:var(--seam-2) transparent}
+.dsBody>*{flex:none}
+.dsBody>.dsTable{flex-grow:1}
+.dsTable:has(>.dsEmpty){display:grid;align-items:center}
 .dsFoot{padding:14px var(--ds-pad);background:#1e2721;border-top:1px solid var(--seam-2);flex:none}
 .dsShell[aria-busy=true] .dsBody{opacity:.65;cursor:progress}
 .dsError{padding:10px var(--ds-pad);font-size:13px;color:#ffbaa1;background:#492e24;flex:none}
@@ -37,7 +41,7 @@
 .dsPolicy{padding:8px 12px;background:#141b17;border:1px solid var(--seam);border-radius:10px;flex-wrap:wrap;gap:4px 19px}
 .dsPolicy.isEditing{display:block}
 #storageDialog #storageSettings{padding:5px 0;color:var(--honey);border:none;background:none}
-.dsReminder{color:var(--ink);gap:8px;font-size:13px}
+.dsReminder{color:var(--ink);gap:8px;font-size:13px;font-variant-numeric:tabular-nums}
 .dsReminder span+span::before{content:'·';color:var(--soft);margin-right:8px}
 .dsPolicy small{margin-left:auto;color:var(--soft);font-size:12px}
 #storageDialog #storageDays{width:78px;margin:0}
@@ -98,7 +102,7 @@
 }
 @media (max-width:695px){
   #storageDialog{--ds-pad:14px;width:100%;max-height:100dvh;border-radius:13px}
-  .dsShell{max-height:98dvh}
+  .dsShell{height:min(820px,98vh);height:min(820px,98dvh)}
   .dsShell .dsHead{padding-block:10px;gap:6px}
   .dsName{display:block}
   .dsFolder{display:block;max-width:170px}
@@ -132,6 +136,12 @@
   .dsDecision{display:flex;align-items:center;justify-content:space-between;gap:8px;text-align:left}
   .dsConfirm{flex-wrap:wrap;gap:8px}
   .dsConfirm>:is(.dsNote,.dsCheck){flex-basis:100%}
+}
+@media(max-width:460px){
+  .dsPolicy small{flex-basis:100%}
+}
+@media(max-width:410px){
+  .dsActions+.dsNote{min-height:3em;text-wrap:balance}
 }
 @media(max-height:500px){
   .dsFoot .dsNote,.dsActions+.dsWarn{display:none}

@@ -25,6 +25,13 @@ try{
   const checked=i=>click(item(i)+' input[type=checkbox]');
   const visible=()=>e('document.querySelectorAll("[data-storage-id]").length');
   const search=q=>e('(()=>{const t=document.querySelector("#storageSearch");t.value='+JSON.stringify(q)+';t.dispatchEvent(new Event("input"));})()');
+  const rect=s=>e('(()=>{const {x,y,width,height}='+el(s)+'.getBoundingClientRect();return {x,y,width,height};})()');
+  async function checkFrame(frame,step){
+    assert.deepEqual(await rect('#storageDialog'),frame,step+' moved or resized the dialog');
+    assert.ok(await e('document.querySelector("#storageDialog").scrollHeight<=document.querySelector("#storageDialog").clientHeight+1'),step+' clipped the dialog');
+    const foot=await rect('.dsFoot');
+    assert.ok(Math.abs(foot.y+foot.height-frame.y-frame.height)<=2,step+' footer moved away from the bottom');
+  }
   const idle=()=>wait('!document.querySelector("#storageDialog [aria-busy=true]") && !!document.querySelector("[data-storage-id]")');
   async function capture(name,width){
     if(!process.env.SWARM_SHOTS)return;
@@ -37,9 +44,17 @@ try{
   console.log('PASS viewer is isolated');
   await browser.open(sample.links.url,1180,880);
   assert.ok(await e('document.querySelector("#openStorage")?.offsetWidth>0'),'manager needs a data entry point');
-  for(const width of [1180,375]){
-    if(width===375)await send('Emulation.setDeviceMetricsOverride',{width,height:810,deviceScaleFactor:1,mobile:false});
+  for(const width of [1180,414,375]){
+    if(width!==1180)await send('Emulation.setDeviceMetricsOverride',{width,height:810,deviceScaleFactor:1,mobile:false});
     await click('#openStorage');await idle();
+    const frame=await rect('#storageDialog'),filterBox=await rect('#storageFilter'),modeBox=await rect('#storageFilesMode');
+    assert.ok(frame.y>=0&&frame.y+frame.height<=await e('innerHeight'));
+    await e('document.querySelector(".dsBody").scrollTop=document.querySelector(".dsBody").scrollHeight');
+    assert.ok(await e('document.querySelector(".dsBody").scrollTop>0'));
+    const last=await rect('.dsRow:last-child [data-pin]');
+    assert.ok(last.y+last.height<=(await rect('.dsFoot')).y,'last row is reachable above the footer');
+    assert.deepEqual(await rect('#storageFilesMode'),modeBox);
+    await e('document.querySelector(".dsBody").scrollTop=0');
     assert.equal(await e('document.querySelectorAll("[data-storage-id]").length'),11);
     assert.equal(await e('document.querySelector("[data-storage-id]").dataset.storageId'),runId(1));
     assert.match(await txt('#storageDialog'),/工作树/);
@@ -53,18 +68,28 @@ try{
     assert.match(await txt('.dsReminder'),/7 天内到期 1/);
     await choose('#storageFilter','eligible');
     assert.equal(await visible(),2);
+    await checkFrame(frame,'short list');
+    assert.deepEqual(await rect('#storageFilter'),filterBox);
     assert.match(await txt('.dsVisibility'),/已隐藏 9 组\s*·\s*查看全部/);
     await checked(2);
     await click('#storageAllMode');
     assert.equal(await visible(),3);
+    await checkFrame(frame,'whole hive mode');
+    assert.deepEqual(await rect('#storageFilter'),filterBox);
+    assert.deepEqual(await rect('#storageFilesMode'),modeBox);
     assert.match(await txt('.dsVisibility'),/已隐藏 8 组/);
     assert.match(await txt('.dsSelected'),/已选 0 组/);
     await search('图标导出');
     assert.equal(await visible(),0);
+    await checkFrame(frame,'empty list');
+    assert.deepEqual(await rect('#storageFilter'),filterBox);
+    await capture('empty',width);
     assert.match(await txt('.dsVisibility'),/已隐藏 11 组/);
     assert.ok(await e('document.querySelector("#previewStorage").disabled'));
     await click('#storageShowAll');
     assert.equal(await visible(),11);
+    await checkFrame(frame,'show all');
+    assert.deepEqual(await rect('#storageFilter'),filterBox);
     assert.equal(await e('document.querySelector("#storageSearch").value'),'');
     assert.equal(await e('document.querySelector("#storageFilter").value'),'all');
     assert.ok(!await e('document.querySelector("#storageShowAll")?.getClientRects().length'));
@@ -105,6 +130,7 @@ try{
     assert.match(await txt(item(1)),/取消保留/);
     await click(item(1)+' [data-pin]');await wait(el(item(1)+' [data-pin]')+'?.getAttribute("aria-pressed")==="false"');
     await click('#storageSettings');
+    await checkFrame(frame,'retention settings');
     assert.equal(await e(el('#storageDays')+'.value'),'30');
     await choose('#storageDays','7');await click('#saveStorageDays');await idle();
     await wait(el('#storageSettings')+'.innerText.includes("7 天")');
@@ -115,11 +141,14 @@ try{
     await wait(el('#storageSettings')+'.innerText.includes("30 天")');
     await checked(1);await checked(2);await checked(5);
     await click('#previewStorage');await wait('!!'+el('#cancelStorage'));
+    await checkFrame(frame,'preview');
     assert.match(await txt('#storageDialog'),/合回/);
     await capture('preview',width);
     await click('#cancelStorage');await idle();
+    await checkFrame(frame,'cancel preview');
+    console.log('PASS '+width+' stable frame '+JSON.stringify(frame)+' across filtering, mode, settings, preview and return');
     assert.ok(fs.existsSync(path.join(sample.run(1),'worktrees','design')));
-    if(width===1180)await click('#dismissStorage');
+    if(width!==375)await click('#dismissStorage');
     console.log('PASS '+width+' inventory, filter, pin, retention, preview and cancel');
   }
   await click('#previewStorage');await wait('!!'+el('#confirmStorage'));
