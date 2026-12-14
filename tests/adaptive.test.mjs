@@ -68,6 +68,21 @@ test('plan the slowest deliverable first without charging for an extra planning 
   assert.equal(s.turnsUsed,0);
   assert.equal(s.tasks.length,0);
 });
+test('shared behavior reaches each independent writer before implementation',async()=>{
+  const {engine,s,rpc,finish}=hive({goal:'',mode:'workspace-write'});
+  await engine.begin('分开实现过滤和统计，沿用统一数据规则');
+  assert.match(rpc.find(r=>r.method==='turn/start').params.input[0].text,/common.*共同.*边界/);
+  const contract='取消订单不计入任何统计，示例输入给出同一结果';
+  const tasks=['filter','total'].map(id=>({id,title:id,instruction:'仅改 '+id+'.mjs',workspace:'inherit',model:'test',dependencies:[]}));
+  await finish(s.planner,JSON.stringify({title:'统一口径',common:contract,tasks}));
+  assert.equal(s.tasks.length,2);
+  for(const t of s.tasks)assert.ok(engine.prompt(t).includes(contract));
+  await finish(s.tasks[0]);
+  const prompts=rpc.filter(r=>r.method==='turn/start').slice(1).map(r=>r.params.input[0].text);
+  assert.equal(prompts.length,2);
+  assert.ok(prompts.every(p=>p.includes(contract)));
+});
+
 test('read-only planning separates primary findings from duplicate checks',async()=>{
   const {engine,rpc}=hive({goal:''});
   await engine.begin('检查不同模块的业务逻辑。');
