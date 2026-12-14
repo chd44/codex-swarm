@@ -1,11 +1,15 @@
 # Changelog / 更新记录
 
-## v1.8.0 · Development build / 开发版 · 2026-12-14
+## v1.8.0 · 2026-12-14
 
-- Managers can compare per-hive disk use, pin histories and preview a selection before removing verified copies or entire hives. Confirmation checks each selection again. Watch links cannot use storage controls.
+[Release / 正式版](https://github.com/chd44/codex-swarm/releases/tag/v1.8.0) · [Changes since v1.7.0 / 版本对比](https://github.com/chd44/codex-swarm/compare/v1.7.0...v1.8.0)
+
+- Open **数据管理** on the management panel to compare space used by history, Git worktrees and review snapshots. Pin important hives across sessions. Watch links have no storage controls.
+- Preview one or more hives before cleanup. The default mode keeps history. Removing a whole hive requires a separate acknowledgement. The panel explains skipped records and checks each selection again before removal.
 - The default 30-day retention rule only previews due dates. Automatic removal is off. Old records with unknown completion times keep that status.
-- 管理看板新增「数据管理」。可以按蜂巢查看占用、永久保留、预览并手动清理。默认保留历史，整组删除需另行确认。受保护或已变化的记录会跳过。
-- 默认 30 天，可修改。只预览到期情况，不自动删除，不推算老记录的完成时间。此版本等待人工验收，尚未发布。
+- 管理看板新增「数据管理」。可按蜂巢比较历史、工作树和复核快照的占用，给重要蜂巢标记「永久保留」。观看链接没有管理入口。
+- 支持预览并手动清理一组或多组蜂巢。默认保留历史，整组删除需另行确认。切换筛选和预览时窗口大小保持稳定。点「查看全部」可核对跳过原因，确认清理时会逐组复查。
+- 默认 30 天，可修改。只预览到期情况，不自动删除，不推算老记录的完成时间。
 
 ## v1.7.0 · 2026-12-14
 
