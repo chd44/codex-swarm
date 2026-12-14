@@ -44,7 +44,7 @@ export class Mailroom {
   }
   roster(t){
     return '你是 '+address(t)+'。成员：'+this.host.all().map(n=>address(n)+'（'+n.title+'）').join('、')+
-      '。工作途中可在进度消息中单独写一行“发送 @实际成员名 消息正文”，发完可继续工作。常规交付时仍可在最终答复中写“@实际成员名 具体问题或答复”，用一行写全一条留言。调度器在本轮结束后真实投递。已解决时直接结束，避免反复致谢。引用其他人的提及请使用引用行或代码块。';
+      '。工作途中可在进度消息中单独写一行“发送 @实际成员名 消息正文”，发完可继续工作。普通交付直接写结果，无需点名蜂后、报完工或致谢。仅在明确要求通信、需要对方行动或回答具体问题时，才另起一行写“@实际成员名 具体问题或答复”，这会实际投递并可能额外消耗轮次。收件回执和增援仍按要求处理。引用其他人的提及请使用引用行或代码块。';
   }
   // parent may be a letter or a function choosing the letter per recipient.
   route(sender,text,parent=null,liveTurn=null,onlyTo=null){

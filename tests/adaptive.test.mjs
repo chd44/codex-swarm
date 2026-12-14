@@ -53,6 +53,45 @@ test('initial planning distinguishes useful parallel work from headcount in both
   }
 });
 
+test('plan the slowest deliverable first without charging for an extra planning turn',async()=>{
+  const {engine,s,rpc}=hive({goal:'',mode:'workspace-write',turnBudget:7,parallelLimit:2});
+  await engine.begin('接口已定，完成订单 API、页面和测试');
+  const turns=rpc.filter(r=>r.method==='turn/start');
+  assert.equal(turns.length,1);
+  const ask=turns[0].params.input[0].text;
+  assert.match(ask,/最耗时.*再拆/);
+  assert.match(ask,/文件.*唯一/);
+  assert.match(ask,/接口.*测试/);
+  assert.match(ask,/worktree.*HEAD/);
+  assert.match(ask,/共享.*串行/);
+  assert.match(ask,/并发上限 2/);
+  assert.equal(s.turnsUsed,0);
+  assert.equal(s.tasks.length,0);
+});
+test('read-only planning separates primary findings from duplicate checks',async()=>{
+  const {engine,rpc}=hive({goal:''});
+  await engine.begin('检查不同模块的业务逻辑。');
+  const ask=rpc.find(r=>r.method==='turn/start').params.input[0].text;
+  assert.match(ask,/审查.*模块/);
+  assert.match(ask,/独立复核.*证据/);
+  assert.doesNotMatch(ask,/并发上限 \d|共享写入串行/);
+});
+test('ordinary results need no coordinator ping, explicit collaboration stays available',()=>{
+  const {engine,add}=hive();
+  const t=add('build');
+  const body=engine.prompt(t);
+  assert.match(body,/普通交付.*无需点名/);
+  assert.match(body,/发送 @实际成员名/);
+  assert.match(body,/@coordinator 请求增援/);
+  assert.equal(engine.s.messages.length,0);
+});
+test('skill preserves contract and separates delivery counts from verification',()=>{
+  const skill=readFileSync(new URL('../skills/codex-swarm/SKILL.md',import.meta.url),'utf8');
+  assert.match(skill,/interface contracts/i);
+  assert.match(skill,/primary deliverables/i);
+  assert.match(skill,/verification separately/i);
+});
+
 for(const count of [1,6,15,20])test('queen starts '+count+' independent branches without a preset',async()=>{
   const {s,engine,finish}=hive({goal:'',maxConcurrency:3});
   await engine.begin('review');

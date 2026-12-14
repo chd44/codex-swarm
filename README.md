@@ -1,10 +1,10 @@
-# codex-swarm · v1.8.1
+# codex-swarm · v1.8.2
 
 [简体中文](README.zh-CN.md) · [Install](#quick-start) · [Download the skill ZIP](https://github.com/chd44/codex-swarm/releases/download/v1.8.0/codex-swarm-v1.8.0.zip) · [Release notes](https://github.com/chd44/codex-swarm/releases/tag/v1.8.0) · [Changelog](CHANGELOG.md) · [Roadmap](#roadmap)
 
 **Run a team of Codex agents from one chat.** Give the queen a goal. She splits the work, and a local pixel-art hive shows who is building, testing or waiting for a reply. Select a bee to follow its handoffs.
 
-**v1.8.1 · Local preview** The queen splits work by independent deliverables, inputs and useful perspectives. She prioritizes independent checks of high-risk findings. Simple tasks may use one worker. Explicit staffing requests, budgets and write protections still apply. The download and install steps below refer to the published v1.8.0.
+**v1.8.2 · Local build** The queen splits long tasks by feature and file owner. With agreed interfaces and a committed baseline, independent worktrees can develop features and tests together. Dependencies pass reports across worktrees. Integration checks require visible code. Routine completion needs no mail. Report original work and verification separately. The downloads below refer to the published v1.8.0.
 
 **New in v1.8.0** · Open [数据管理](#workspace-storage-v180) on the management panel to find the largest hives, pin important records and preview what you can remove. The default retention period is 30 days. **Expiry never deletes files automatically.**
 

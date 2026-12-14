@@ -1,5 +1,10 @@
 # Changelog / 更新记录
 
+## v1.8.2 · Local build / 本地构建
+
+- Split the slowest work by deliverable and file ownership. Start independent implementation and contract-based tests together when the baseline permits. Keep required reviews and avoid routine completion mail.
+- 蜂后优先细分最耗时的工作，明确每个文件的负责人。条件允许时按已定接口并行实现和编写测试。保留必要复核，减少普通完工回信。
+
 ## v1.8.1 · Unreleased / 未发布
 
 - Forward the full authorized goal and explicit staffing requests. The queen plans independent work in parallel and prioritizes independent checks for high-risk findings. Team size follows the work. Dispatch limits, write protection and reinforcement rules are unchanged.
