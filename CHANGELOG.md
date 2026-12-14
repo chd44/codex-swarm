@@ -1,13 +1,19 @@
 # Changelog / 更新记录
 
-## v1.6.1 · Local build / 本机版 · 2026-12-14
+## v1.6.1 · 2026-12-14
+
+[Release / 正式版](https://github.com/chd44/codex-swarm/releases/tag/v1.6.1) · [Changes since v1.5.0 / 版本对比](https://github.com/chd44/codex-swarm/compare/v1.5.0...v1.6.1)
+
+This release includes the hive history and usage features from the v1.6.0 development build below. When upgrading from v1.5.0, finish pending work and close completed runs from their old panels so the old service can exit.
+
+本次正式版包含下方 v1.6.0 开发版的历史找回与用量统计功能。从 v1.5.0 升级时，请先处理完待办，再从旧看板关闭已完成的运行，让原后台退出。
 
 - Share one panel service across compatible releases. When the panel protocol changes, wait for existing work to finish before replacing the listener.
 - A compatible upgrade keeps the viewing link valid. After the service is replaced, reopen the same hive by ID to get a fresh link and see its saved results.
 - 接口兼容的版本共用一个看板服务。接口不兼容时，等已有任务处理完毕后再由新版接手。
 - 兼容升级时可继续使用原观看链接。更换后台后旧链接失效，用原蜂巢编号重新打开即可查看已保存的结果。
 
-## v1.6.0 · 2026-12-14
+## v1.6.0 · Development build / 开发版 · 2026-12-14
 
 - Reopen a hive by ID or browse the current workspace’s history from chat. View a past run without switching the current team or dispatching new work.
 - Show token totals and estimated purchased credits by model and member. Flag missing or unpriced usage.

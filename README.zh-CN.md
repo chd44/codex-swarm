@@ -1,10 +1,10 @@
 # codex-swarm · v1.6.1
 
-[English](README.md) · [快速安装](#快速安装) · [下载独立技能 ZIP](https://github.com/chd44/codex-swarm/releases/download/v1.5.0/codex-swarm-v1.5.0.zip) · [版本说明](https://github.com/chd44/codex-swarm/releases/tag/v1.5.0) · [更新记录](CHANGELOG.md) · [后续规划](#后续方向)
+[English](README.md) · [快速安装](#快速安装) · [下载独立技能 ZIP](https://github.com/chd44/codex-swarm/releases/download/v1.6.1/codex-swarm-v1.6.1.zip) · [版本说明](https://github.com/chd44/codex-swarm/releases/tag/v1.6.1) · [更新记录](CHANGELOG.md) · [后续规划](#后续方向)
 
 **在一个聊天里指挥一组 Codex 工蜂。** 把目标交给蜂后，她会决定派几只工蜂、各做什么。本机的像素蜂巢会显示谁在写代码、谁在测试、谁在等回信。点一只蜂，就能追踪它的交接过程。
 
-**v1.6.1**　兼容升级时，原看板和任务继续运行。需要更换后台时，等任务结束后用 `$codex-swarm 历史` 找到原蜂巢，再用 `$codex-swarm 打开 <编号>` 获取新链接。
+**v1.6.1**　用 `$codex-swarm 历史` 找回原任务，在「用量」里查看每位成员的 Token 和估算积分。兼容升级保留原看板和观看链接。需要更换后台时，等任务结束后用 `$codex-swarm 打开 <编号>` 获取新链接。
 
 **共享看板**　每个聊天有自己的看板，后台服务可以共用。浏览器测试中，同时打开 4 个工作区的 23 份模拟历史记录，只用了 **1 个看板服务，0 个 Codex 执行后端**。继续追问时，只唤醒对应的蜂群。[了解共享看板和休眠](#shared-panels)
 
@@ -26,18 +26,20 @@
 
 **以下三种方式任选一种。** 已经装过的用户请先[确认安装位置](#三种入口)，避免同时加载多份。
 
+**从 v1.5.0 升级。** 先等任务、消息投递和复核全部完成，再从旧看板关闭已完成的运行，让旧后台退出。把原技能备份到技能扫描目录之外，保留项目中的 `work/codex-swarm/` 运行记录，再选一种方式安装。
+
 1. **让 Codex 帮你装。** 在支持技能安装器的聊天里直接发这句话。
-   > 请用 $skill-installer 安装 https://github.com/chd44/codex-swarm/tree/v1.5.0/skills/codex-swarm
-2. **下载即用。** 下载[独立技能 ZIP](https://github.com/chd44/codex-swarm/releases/download/v1.5.0/codex-swarm-v1.5.0.zip)，把里面的 `codex-swarm` 文件夹解压到 `~/.agents/skills/`。确认文件位置为 `~/.agents/skills/codex-swarm/SKILL.md`，中间不要多套一层目录。包里已含运行脚本和美术素材。[SHA-256 校验值](https://github.com/chd44/codex-swarm/releases/download/v1.5.0/SHA256SUMS.txt)
+   > 请用 $skill-installer 安装 https://github.com/chd44/codex-swarm/tree/v1.6.1/skills/codex-swarm
+2. **下载即用。** 下载[独立技能 ZIP](https://github.com/chd44/codex-swarm/releases/download/v1.6.1/codex-swarm-v1.6.1.zip)，把里面的 `codex-swarm` 文件夹解压到 `~/.agents/skills/`。确认文件位置为 `~/.agents/skills/codex-swarm/SKILL.md`，中间不要多套一层目录。包里已含运行脚本和美术素材。[SHA-256 校验值](https://github.com/chd44/codex-swarm/releases/download/v1.6.1/SHA256SUMS.txt)
 3. **从源码安装。** 在终端执行下列命令。安装器会链接到这份源码，请保留克隆目录。
 
 ```sh
-git clone --depth 1 --branch v1.5.0 https://github.com/chd44/codex-swarm.git
+git clone --depth 1 --branch v1.6.1 https://github.com/chd44/codex-swarm.git
 cd codex-swarm
 python3 install.py codex
 ```
 
-**核对实际安装的版本。** 根据安装方式选一条命令，本地 v1.6.1 应输出 `codex-swarm 1.6.1`。这只显示启动器版本，正在运行的兼容看板可能仍是旧版。上方下载链接仍指向已发布的 v1.5.0。查看版本不会启动工蜂。
+**核对实际安装的版本。** 按安装方式选择下面一条命令，应输出 `codex-swarm 1.6.1`。查看版本不会启动工蜂。这里显示的是启动器版本，仍在运行的兼容看板可能显示旧版。
 
 ```sh
 # 技能安装器默认路径
