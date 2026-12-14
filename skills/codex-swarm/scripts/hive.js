@@ -94,6 +94,108 @@ function schedule(){
 }
 
 // ── Pure derivation ───────────────────────────────────────────────────────
+// Only describe what the current panel snapshot can prove. Never pass the
+// return value into the engine: Swarm.action('retry') checks live state again.
+function retryPreview(s,id){
+  const tasks=s?.tasks, planner=s?.planner;
+  const unknown=reason=>({kind:'unknown',target:null,direct:[],indirect:[],unaffected:null,
+    queued:null,extraTurns:null,messages:null,blockers:[reason],cautions:[]});
+  const finished=t=>['done','failed','stopped'].includes(t.status);
+  const active=t=>['starting','running','stopping'].includes(t.status);
+  const valid=t=>typeof t?.id==='string'&&t.id.trim()&&typeof t.title==='string'&&t.title.trim()&&
+    (finished(t)||active(t)||t.status==='queued');
+  if(!Array.isArray(tasks)||tasks.some(t=>!valid(t)||t.id==='@plan'||!Array.isArray(t.dependencies))||
+      (planner&&(!valid(planner)||planner.id!=='@plan')))
+    return unknown('任务信息不完整，请刷新后再看。');
+  const members=new Map(tasks.map(t=>[t.id,t]));
+  const plan=id==='@plan', target=plan?planner:members.get(id);
+  if(!target)return unknown('找不到这项任务，请重新选择。');
+  const row=t=>({id:t.id,title:t.title,status:t.status,clearsResult:!!t.result,clearsReview:!!(t.verdict||t.acceptance)});
+  const blockers=[],cautions=[];
+  if(s.viewOnly)blockers.push('观看链接只能查看。');
+  if(!finished(target))blockers.push('任务状态已变化，请重新选择。');
+  if(s.connection!=='ready')cautions.push('还不能确认连接状态，请刷新后再看。');
+  const mail=Array.isArray(s.messages)&&s.messages.every(m=>m?.id&&m.from&&m.to&&
+    ['queued','delivering','delivered','handled','failed','superseded'].includes(m.status))?s.messages:null;
+  if(!mail)cautions.push('缺少完整的留言状态，暂时无法核对投递。');
+
+  if(plan){
+    if(tasks.length&&!planner.streaming)blockers.push('已有执行计划，不能直接重新分工。');
+    const retired=planner.streaming?tasks:[];
+    for(const t of retired)if(active(t))blockers.push(t.title+' 还在执行，请等它结束或先停止。');
+    if(mail?.some(m=>m.status==='delivering'&&(planner.streaming||m.to===id||m.from===id)))
+      blockers.push('请等相关成员处理完当前留言。');
+    cautions.push('重新分工可能再次消耗额度。新计划会安排谁、跑几轮，现在还不知道。');
+    return {kind:'plan',target:row(target),retired:retired.map(row),blockers,cautions,extraTurns:null};
+  }
+  if(planner?.streaming)blockers.push('蜂后还在分工，请等计划确定。');
+
+  // Resolve dependencies before classifying. A diamond or an out-of-order
+  // roster must neither double count a task nor mistake a missing edge for zero.
+  const seen=new Set(),affected=new Set([id]);
+  for(let i=0;i<tasks.length;i++)for(const t of tasks){
+    if(!seen.has(t.id)&&t.dependencies.every(d=>seen.has(d))){
+      if(t.dependencies.some(d=>affected.has(d)))affected.add(t.id);
+      seen.add(t.id);
+    }
+  }
+  if(seen.size!==tasks.length)return unknown('任务编号或依赖关系无法核对，请刷新后再看。');
+  const direct=[],indirect=[];
+  for(const t of tasks){
+    if(t===target||!affected.has(t.id))continue;
+    (t.dependencies.includes(id)?direct:indirect).push(row(t));
+    if(active(t))blockers.push(t.title+' 还在使用旧结果，请等它结束或先停止。');
+  }
+
+  let messages=null;
+  if(mail){
+    const chain=m=>m.chain||m.id;
+    const stale=new Set(mail.filter(m=>m.status!=='superseded'&&affected.has(m.from)).map(chain));
+    const busy=mail.some(m=>m.status==='delivering'&&
+      (affected.has(m.to)||affected.has(m.from)||stale.has(chain(m))));
+    if(busy)blockers.push('请等相关成员处理完当前留言。');
+    messages={superseded:0,retained:0};
+    for(const m of mail){
+      if(m.status==='superseded'||m.status==='delivering')continue;
+      if(stale.has(chain(m))||(affected.has(m.to)&&m.status!=='queued'))messages.superseded++;
+      else if(affected.has(m.to))messages.retained++;
+    }
+  }
+
+  if(mail?.some(m=>['delivered','failed'].includes(m.status)&&(affected.has(m.to)||affected.has(m.from))))
+    cautions.push('有留言失败或未收到回执，请先核对。查看预览不会补发。');
+  if(target.reviewOf){
+    const owner=members.get(target.reviewOf);
+    if(!owner)return unknown('找不到这次验收对应的任务。');
+    const group=new Set([owner.id,...tasks.filter(t=>t.reviewOf===owner.id).map(t=>t.id)]);
+    if(owner.worktreeDiscarded)blockers.push(owner.title+' 的工作树已处理，请重新派工。');
+    if(tasks.some(t=>!group.has(t.id)&&t.status!=='queued'&&t.dependencies.some(d=>group.has(d))))
+      blockers.push('已有后续任务使用了旧结果，请先检查相关任务。');
+    cautions.push('重跑复核可能重新打开「'+owner.title+'」的验收，提交时还要核对工作树。');
+  }
+  const reset=tasks.filter(t=>affected.has(t.id));
+  const queued=reset.filter(t=>t.status==='queued').length;
+  const turns=reset.length-queued;
+  const trees=reset.filter(t=>t.worktree);
+  if(trees.length)cautions.push(trees.map(t=>t.title).join('、')+' 涉及独立工作树，提交时还要检查文件和提交记录。');
+  const prerequisites=new Set(reset.flatMap(t=>t.dependencies).filter(d=>!affected.has(d)));
+  const waiting=[...prerequisites].map(d=>members.get(d)).filter(t=>t.status!=='done'||t.worktreeDiscarded);
+  if(waiting.length)cautions.push('重做前还要等这些前置任务就绪。'+waiting.map(t=>t.title).join('、'));
+  if(s.paused)cautions.push(s.pausedBeforeClose===false?'上次关闭时暂停，空闲蜂巢确认后可能恢复调度。':'当前暂停调度。重新排队不等于立即开工。');
+  // Retry releases reservations on reset members. Remaining reservations are
+  // not available to ordinary workers (see Dispatch.available).
+  const reserved=tasks.filter(t=>t.status==='queued'&&t.recheckReserved&&!affected.has(t.id)).length;
+  if(reset.some(t=>t.recheckReserved))cautions.push('重排会取消这些任务原有的复验预留。');
+  const overBudget=s.turnBudget!=null&&(!Number.isSafeInteger(s.turnBudget)||!Number.isSafeInteger(s.turnsUsed)||
+    s.turnsUsed<0||s.turnBudget-s.turnsUsed-reserved<reset.length);
+  if(overBudget)cautions.push('剩余预算可能不够完成这些任务，请核对轮次上限。');
+  const uncertain=blockers.length||!mail||s.connection!=='ready'||trees.length||target.reviewOf||waiting.length||overBudget;
+  const extraTurns=uncertain?null:turns;
+  cautions.push('按需要重做的任务各跑一轮估算，已排队的不重复计入。额外回信、返工和复验另算。');
+  return {kind:'tasks',target:row(target),direct,indirect,unaffected:tasks.length-reset.length,
+    queued,extraTurns,messages,blockers,cautions};
+}
+
 function posts(data){
   const out=[];
   data.forEach((e,i)=>{
