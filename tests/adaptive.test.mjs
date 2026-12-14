@@ -106,6 +106,35 @@ test('read-only goals do not receive the writer prompt',()=>{
   assert.doesNotMatch(engine.prompt(add('inspect')),/实际写入/);
 });
 
+test('shared predicates use one expression and distinguishing examples even after an ambiguous plan',async()=>{
+  const {engine,s,rpc,finish}=hive({goal:'',mode:'workspace-write'});
+  await engine.begin('分开完成筛选和展示，遵循现有配置约定。');
+  const plan=rpc.find(r=>r.method==='turn/start').params.input[0].text;
+  assert.match(plan,/判定式.*正反例/);
+  const common='只有开关为真时展示。';
+  const tasks=['filter','render'].map(id=>({id,title:id,instruction:'实现 '+id,workspace:'inherit',model:'test',dependencies:[]}));
+  await finish(s.planner,JSON.stringify({title:'同一开关',common,tasks}));
+  await finish(s.tasks[0]);
+  const prompts=rpc.filter(r=>r.method==='turn/start').slice(1).map(r=>r.params.input[0].text);
+  assert.equal(prompts.length,2);
+  for(const prompt of prompts){
+    assert.ok(prompt.includes(common));
+    assert.match(prompt,/已有类型.*共同判定式/);
+    assert.match(prompt,/条件语义.*严格相等/);
+    assert.doesNotMatch(prompt,/void|订单|rank[.]mjs/);
+  }
+});
+
+test('a single writer with read-only peers gets no multi-writer instructions',()=>{
+  const {engine,add}=hive({mode:'workspace-write'});
+  const task=add('single',[],'worktree');
+  const read=add('inspect',[],'read-only');
+  assert.doesNotMatch(engine.prompt(task),/共同判定式/);
+  add('another',[],'worktree');
+  assert.match(engine.prompt(task),/共同判定式/);
+  assert.doesNotMatch(engine.prompt(read),/共同判定式/);
+});
+
 test('read-only planning separates primary findings from duplicate checks',async()=>{
   const {engine,rpc}=hive({goal:''});
   await engine.begin('检查不同模块的业务逻辑。');

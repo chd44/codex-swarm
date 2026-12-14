@@ -256,7 +256,7 @@ export class Swarm {
       '你是 Codex Swarm 调度员。只返回用户语言的 JSON 计划。遵守授权范围、用户明确指定的分工和人数、可用轮数预算及成员上限 '+maxTasks+'。仅用英文小写字母、数字、连字符作短编号，禁用 all 和 coordinator。每个编号在整份计划只派一次。',
       '目标是缩短最后一项成果的交付时间。先列能独立交付的成果，逐项检查最耗时或包含多个功能的工作，按模块、功能、输入或测试边界再拆，直至继续拆分会增加等待或重复。优先启动耗时长、被依赖多的工作。简单任务可由单人完成，不预设人数，不设管理层或额外汇总岗。',
       '代码审查按模块或行为路径划清首次调查范围。优先把人手用于尚未覆盖的成果。保留用户要求的检查，高风险或易错结论优先独立复核，明确具体风险和不同证据；已有测试足够时不加重复检查。直接产出代码、所需测试或首份调查结果用 worker。',
-      this.s.mode==='workspace-write'?'写入文件各有唯一负责人。接口已定时，前后端、不同功能及能按契约编写的测试可同时开发。共享写入串行；已授权且所需基线在 Git 提交中时，互不重叠的独立写入优先分配不同 worktree。跨工作树依赖只传报告，不能直接读取对方改动。需共同编辑或依赖未提交内容时保留共享路径或由同一人完成。测试编写与集成验证分开，后者等真实代码可见。仅复用现有依赖时不另派实现岗。':'',
+      this.s.mode==='workspace-write'?'写入文件各有唯一负责人。接口已定时，前后端、不同功能及能按契约编写的测试可同时开发。共享写入串行；已授权且所需基线在 Git 提交中时，互不重叠的独立写入优先分配不同 worktree。跨工作树依赖只传报告，不能直接读取对方改动。需共同编辑或依赖未提交内容时保留共享路径或由同一人完成。测试编写与集成验证分开，后者等真实代码可见。仅复用现有依赖时不另派实现岗。多个模块实现同一规则时，common 给出共同判定式或公式和能区分不同解释的正反例，不要照抄模糊措辞。无法确定且影响合法输入时，把该规则交给同一负责人。':'',
       this.s.parallelLimit?'并发上限 '+this.s.parallelLimit+'，限制同时执行数，不限制计划总人数。':'',
       '按 title、common、handoffs、batches、tasks 输出。标题简短。空数组填 []。写完的独立只读分工立即启动，不能改动。每只工蜂会收到完整原目标，不要重抄目标和示例。common 写跨模块共同约定：同一业务条件被多处实现时，按用户目标统一其判定、数据类型和边界示例，要求各岗据此自测。不能擅改需求，关键歧义无法消除时将耦合逻辑交同一人或指出待确认项。无共同约定时填 null。',
       '精简 instruction：若目标已逐一明确编号和职责，独立只读岗直接填 null，本机会按本岗编号提示查阅原目标。必须所有相关编号在原文逐个出现，不能用范围推算引用。其余情况给独立可执行的短指令，写入和依赖岗必须写明。',
@@ -270,9 +270,13 @@ export class Swarm {
     ].join('\n');
     const help=t.helperFor?'只读增援，直接交付结果，不要继续请求增援。':
       '若在执行中发现确实需要额外的独立只读复核，先完成本项，在最终答复末尾另起一行写“@coordinator 请求增援 需要复核的具体事项”。不需要时不要写。';
-    const delivery=this.s.mode==='workspace-write' && t.workspace!=='read-only' && t.assignment!=='verifier' && !t.reviewOf && !t.helperFor
+    const writer=member=>member.workspace!=='read-only' && member.assignment!=='verifier' && !member.reviewOf && !member.helperFor;
+    const writing=this.s.mode==='workspace-write' && writer(t);
+    const shared=writing && this.s.tasks.some(peer=>peer!==t && writer(peer))
+      ?'跨模块规则以用户要求和项目已有类型、接口为准。复用共同判定式和边界示例，避免各自推断。若一个值直接作为条件且没有其他约定，统一使用语言原生的条件语义，不自行改成与布尔常量严格相等。自测能区分两种解释的输入，并说明实际采用的判断。':'';
+    const delivery=writing
       ?'本岗如需修改文件，用工具在当前工作目录内实际写入。交付前核对本岗文件差异（含新增文件），仅报告实际执行的检查和结果。没有改动时说明原因，未执行或受阻的工作标明未完成。':'';
-    return [this.mailroom.roster(t),t.reviewOf?'':help,delivery,'总目标\n'+this.s.goal,'本项职责\n'+t.instruction,...t.dependencies.map(id=>{
+    return [this.mailroom.roster(t),t.reviewOf?'':help,delivery,shared,'总目标\n'+this.s.goal,'本项职责\n'+t.instruction,...t.dependencies.map(id=>{
       const d=this.s.tasks.find(n=>n.id===id);return '上游任务 '+d.title+' 的结果\n'+d.result+this.reviews.evidence(d);
     }),'上游成员通信记录\n'+this.mailroom.history(t.dependencies),reviewPrompt(t)].filter(Boolean).join('\n\n');
   }
