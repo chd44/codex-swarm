@@ -849,17 +849,48 @@ async function upgradeLauncher(f,version,panelProtocol){
 
 test('different releases using the same protocol share the original listener during active work',async ctx=>{
   const f=sharedFixture(ctx),a=f.fixture('active'),b=f.fixture('history');
-  await a.open();
+  const {watch}=await a.open();
   const pid=a.read().pid;
   const future=await upgradeLauncher(f,'2.5.0',1);
   await a.follow('KEEP_RUNNING');
   await until(()=>f.calls().some(e=>e.event==='turn'),'mock work did not begin');
   await b.useLauncher(future,'--resume-chat','--panel');
   assert.equal(b.read().pid,pid);
+  assert.equal((await fetch(watch,{redirect:'manual'})).status,302);
+  assert.equal((await a.view('view-'+watch.split('/').pop())).goal,'only-active');
   assert.equal((await a.view()).messages[0].status,'delivering');
   assert.equal((await b.view()).panelVersion,(await a.view()).panelVersion);
   assert.equal(f.calls().filter(e=>e.event==='turn').length,1);
   await b.close();await a.close();
+});
+
+test('handoff checks saved queues and unfinished reviews even while the execution backend sleeps',async ctx=>{
+  const f=sharedFixture(ctx),a=f.fixture('sleeping');
+  await a.open();
+  const original=a.read();
+  const {token}=JSON.parse(readFileSync(path.join(f.cwd,'codex-swarm','panel-shared','hub.json')));
+  const saved=JSON.parse(a.saved);
+  // Simulate durable work between backend shutdown and the next launch.
+  for(const pending of [
+    {tasks:[{id:'next',status:'queued'}]},
+    {messages:[{status:'queued'}]},
+    {messages:[{status:'delivering'}]},
+    {pendingProgress:[{body:'pending'}]},
+    {tasks:[{id:'writer',status:'done',acceptance:{stage:'checking'}}]},
+    {tasks:[{id:'writer',status:'done',acceptance:{stage:'reworking'}}]},
+    {tasks:[{id:'writer',status:'done',acceptance:{waitingForLimits:true}}]},
+  ]){
+    const state=JSON.stringify({...saved,...pending});
+    writeFileSync(a.state,state);
+    const response=await a.api('/handoff',{protocol:2},token);
+    assert.equal(response.status,200);
+    assert.equal((await response.json()).status,'busy',JSON.stringify(pending));
+    assert.deepEqual(a.read(),original);
+    assert.equal(readFileSync(a.state,'utf8'),state);
+  }
+  assert.deepEqual(f.calls(),[]);
+  writeFileSync(a.state,a.saved);
+  await a.close();
 });
 
 test('an incompatible upgrade waits for work, preserves histories and starts only one new listener',async ctx=>{
@@ -867,7 +898,7 @@ test('an incompatible upgrade waits for work, preserves histories and starts onl
   const d=f.fixture('pending-diff',f.cwd,{
     tasks:[{id:'writer',status:'done',worktree:{pendingFiles:2}}],
   });
-  await Promise.all([a.open(),d.open()]);
+  const [{watch}]=await Promise.all([a.open(),d.open()]);
   const pid=a.read().pid,original=a.read();
   const registry=path.join(f.cwd,'codex-swarm','panel-shared','hub.json');
   const admin=JSON.parse(readFileSync(registry));
@@ -897,6 +928,13 @@ test('an incompatible upgrade waits for work, preserves histories and starts onl
   assert.equal(b.read().pid,c.read().pid);
   assert.equal((await b.view()).panelVersion,'2.5.0');
   assert.equal(a.read().pid,b.read().pid);
+  // A new listener issues a fresh viewing link for the same saved run.
+  const reopened=results[2].value.watch;
+  assert.notEqual(reopened,watch);
+  assert.equal((await a.api('/state',null,'view-'+watch.split('/').pop())).status,401);
+  const restored=await a.view('view-'+reopened.split('/').pop());
+  assert.equal(restored.viewOnly,true);
+  assert.equal(restored.messages.find(m=>m.id===pending.message).reply,'answer active');
   assert.equal(existsSync(d.session),false);
   assert.equal(readFileSync(d.state,'utf8'),d.saved);
   assert.equal(JSON.parse(readFileSync(a.state)).messages.find(m=>m.id===pending.message).status,'handled');

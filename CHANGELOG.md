@@ -1,9 +1,11 @@
 # Changelog / 更新记录
 
-## Unreleased / 未发布
+## v1.6.1 · Local build / 本机版 · 2026-12-14
 
 - Share one panel service across compatible releases. When the panel protocol changes, wait for existing work to finish before replacing the listener.
+- A compatible upgrade keeps the viewing link valid. After the service is replaced, reopen the same hive by ID to get a fresh link and see its saved results.
 - 接口兼容的版本共用一个看板服务。接口不兼容时，等已有任务处理完毕后再由新版接手。
+- 兼容升级时可继续使用原观看链接。更换后台后旧链接失效，用原蜂巢编号重新打开即可查看已保存的结果。
 
 ## v1.6.0 · 2026-12-14
 

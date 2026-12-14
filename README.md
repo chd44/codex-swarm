@@ -1,10 +1,10 @@
-# codex-swarm · v1.6.0
+# codex-swarm · v1.6.1
 
 [简体中文](README.zh-CN.md) · [Install](#quick-start) · [Download the skill ZIP](https://github.com/chd44/codex-swarm/releases/download/v1.5.0/codex-swarm-v1.5.0.zip) · [Release notes](https://github.com/chd44/codex-swarm/releases/tag/v1.5.0) · [Changelog](CHANGELOG.md) · [Roadmap](#roadmap)
 
 **Run a team of Codex agents from one chat.** Give the queen a goal. She splits the work, and a local pixel-art hive shows who is building, testing or waiting for a reply. Select a bee to follow its handoffs.
 
-**New in v1.6.0** · Send `$codex-swarm 打开` to reopen the current hive or `$codex-swarm 历史` to find an earlier one. The usage tab shows tokens and estimated credits by member.
+**New in v1.6.1** · Compatible upgrades keep the original panel and tasks running. If the service needs replacing, let the work finish, find the hive with `$codex-swarm 历史`, then get a new link with `$codex-swarm 打开 <ID>`.
 
 **Shared panels** · Chats keep separate panels and share one local service. In a browser test, opening 23 simulated histories across four workspaces used **one listener and zero Codex backends**. A follow-up wakes just the selected hive. [How sharing and sleep work](#shared-panels)
 
@@ -37,7 +37,7 @@ cd codex-swarm
 python3 install.py codex
 ```
 
-**Verify the installed copy.** Run the command for your installation method. The local build prints `codex-swarm 1.6.0` without starting workers. The download links above still point to the published v1.5.0.
+**Verify the installed copy.** Run the command for your installation method. The local build prints `codex-swarm 1.6.1` without starting workers. This identifies the launcher. A compatible panel may still run an earlier version. The download links above still point to the published v1.5.0.
 
 ```sh
 # Skill installer, using its default destination

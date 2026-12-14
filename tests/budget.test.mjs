@@ -2,6 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
+import {readFileSync} from 'node:fs';
 const script=fileURLToPath(new URL('../skills/codex-swarm/scripts/swarm.py',import.meta.url));
 test('new launcher run persists custom guardrails before its local service starts',()=>{
  const program=`
@@ -22,7 +23,8 @@ with tempfile.TemporaryDirectory() as tmp, patch.dict('os.environ',CODEX_HOME=tm
 test('the installed launcher reports the release version without opening a panel',()=>{
  const run=spawnSync('python3',[script,'--version'],{encoding:'utf8'});
  assert.equal(run.status,0,run.stderr);
- assert.equal(run.stdout.trim(),'codex-swarm 1.6.0');
+ const {version}=JSON.parse(readFileSync(new URL('../package.json',import.meta.url),'utf8'));
+ assert.equal(run.stdout.trim(),'codex-swarm '+version);
 });
 
 test('status reveals provisional and unsent messages for manual recovery',()=>{
