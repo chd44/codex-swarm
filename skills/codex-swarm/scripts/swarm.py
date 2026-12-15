@@ -16,7 +16,13 @@ from pathlib import Path
 from uuid import uuid4
 
 
-ENGINE_VERSION = json.loads((Path(__file__).resolve().parents[1] / 'package.json').read_text())['version']
+PACKAGE = json.loads((Path(__file__).resolve().parents[1] / 'package.json').read_text())
+ENGINE_VERSION = PACKAGE['version']
+ENGINE_BUILD = PACKAGE.get('engineBuild', 1)
+
+
+def matching_engine(info):
+    return info.get('version') == ENGINE_VERSION and info.get('engineBuild', 1) == ENGINE_BUILD
 
 
 def read(path):
@@ -76,7 +82,8 @@ def existing_session(run, browse=False, protocol=1):
             raise ValueError('面板登记已变化')
         if 'runDir' in state and Path(state['runDir']).resolve() != run.resolve():
             raise ValueError('面板属于另一运行目录')
-        if not browse and state.get('panelVersion') != ENGINE_VERSION and (session.get('shared') or state.get('panelVersion') or state.get('swarmVersion')):
+        if (not browse and (session.get('shared') or state.get('panelVersion') or state.get('swarmVersion'))
+                and not matching_engine(dict(version=state.get('panelVersion'), engineBuild=state.get('engineBuild', 1)))):
             sys.exit('现有蜂巢由其他版本管理。请先用 --open-history 查看，待原任务完成并关闭原面板后再接续，未发送新请求。')
         connection = state['connection']
         if not isinstance(connection, str) or not connection or not isinstance(state.get('messages', []), list):
@@ -194,12 +201,12 @@ LEGACY_PROTOCOL_1 = {'panel-v1.6.0', 'panel-v1.6.0-preview.3'}
 
 
 def attach_to_hub(home, hub, run, browse, protocol):
-    if hub.get('version') != ENGINE_VERSION:
+    if not matching_engine(hub):
         raise ValueError('引擎版本不一致，未派工')
     wait_for_service_exit(run)
     request(hub, '/attach', {'run': str(run), 'thread': os.getenv('CODEX_THREAD_ID'),
                              'path': os.environ.get('PATH', os.defpath),
-                             'browse': browse, 'protocol': protocol, 'version': ENGINE_VERSION})
+                             'browse': browse, 'protocol': protocol, 'version': ENGINE_VERSION, 'engineBuild': ENGINE_BUILD})
     session = read(run / 'session.json')
     if (session['pid'] != hub['pid'] or session['url'] != hub['url'] or not session.get('shared')
             or session.get('protocol', 1) != protocol
@@ -210,7 +217,7 @@ def attach_to_hub(home, hub, run, browse, protocol):
 
 def attach_isolated(root, run, node, protocol, browse):
     # A compatible transport can still run an older planner. Never evict it.
-    key = hashlib.sha256(f'{protocol}:{ENGINE_VERSION}'.encode()).hexdigest()[:20]
+    key = hashlib.sha256(f'{protocol}:{ENGINE_VERSION}:{ENGINE_BUILD}'.encode()).hexdigest()[:20]
     home = root / ('engine-' + key)
     home.mkdir(mode=0o700, exist_ok=True)
     with launch_lock(home):
@@ -243,7 +250,7 @@ def attach(run, node, protocol, browse=False):
                         if reported is not None and (type(reported) is not int or reported < 1):
                             raise ValueError('看板接口版本无效')
                         if reported == protocol or (reported is None and protocol == 1 and home.name in LEGACY_PROTOCOL_1):
-                            if hub.get('version') != ENGINE_VERSION:
+                            if not matching_engine(hub):
                                 print('共享引擎版本不同，使用独立的 '+ENGINE_VERSION+' 服务，原面板保持运行。', file=sys.stderr)
                                 return attach_isolated(root, run, node, protocol, browse)
                             return attach_to_hub(home, hub, run, browse, protocol)
@@ -474,8 +481,7 @@ def diagnose(run, state):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    package = read(Path(__file__).resolve().parents[1] / 'package.json')
-    version, protocol = package['version'], package['panelProtocol']
+    version, protocol = ENGINE_VERSION, PACKAGE['panelProtocol']
     parser.add_argument('--version', action='version', version='codex-swarm ' + version)
     parser.add_argument('--workspace', type=Path, default=Path.cwd())
     group = parser.add_mutually_exclusive_group()

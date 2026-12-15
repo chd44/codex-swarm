@@ -955,7 +955,7 @@ test('legacy registration without engine version is kept alive but cannot dispat
   const f=sharedFixture(ctx),a=f.fixture('legacy');
   const legacy=await upgradeLauncher(f,'1.6.0',1);
   const file=path.join(path.dirname(legacy),'server.mjs');
-  const js=readFileSync(file,'utf8').replace('token:admin,protocol,version','token:admin');
+  const js=readFileSync(file,'utf8').replace('token:admin,protocol,version,engineBuild','token:admin');
   writeFileSync(file,js);
   const oldDir=path.join(f.cwd,'codex-swarm','panel-v1.6.0');
   mkdirSync(oldDir,{recursive:true,mode:0o700});
@@ -1109,4 +1109,17 @@ test('offline review revisions distinguish an absent field from explicit null',c
   assert.equal(p.status,0,p.stderr);
   const {reviews}=JSON.parse(p.stdout);
   for(const t of tasks)assert.equal(reviews[t.id].stage,reviewStage(t),JSON.stringify(t));
+});
+
+test('same release but stale build cannot run a new request',async ctx=>{
+  const f=sharedFixture(ctx),a=f.fixture('old-build'),b=f.fixture('new-build');
+  const {version}=JSON.parse(readFileSync(path.join(path.dirname(launcher),'../package.json')));
+  const old=await upgradeLauncher(f,version,1);
+  await a.useLauncher(old,'--resume-chat','--panel');
+  await b.open();
+  assert.notEqual(a.read().pid,b.read().pid);
+  await assert.rejects(a.follow('must not start'),/其他版本/);
+  assert.equal((await b.view()).engineBuild,2);
+  assert.deepEqual(f.calls(),[]);
+  await b.close();await a.close();
 });

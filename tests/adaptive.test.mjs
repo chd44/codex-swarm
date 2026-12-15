@@ -404,3 +404,20 @@ test('a second return cannot exceed the writer cap',async()=>{
   await complete(v,small,[0]);await complete(w,'new answer');await complete(v,small,[0]);
   assert.equal(v.status,'failed');assert.equal(w.reworkCount,1);assert.equal(s.turnsUsed,3);
 });
+
+test('two independent naming returns share one recheck under a single execution slot',async()=>{
+  const {w,other,v,s,complete}=textReview({parallelLimit:1,turnBudget:4});await settle();
+  await complete(v,'复核 退回 [小修:dev,other:命名] 两个导入均缺少各自的前缀',[0]);
+  assert.equal(w.status,'running');assert.equal(other.status,'queued');assert.equal(v.status,'queued');
+  await complete(w,'prefix dev');assert.equal(other.status,'running');
+  await complete(other,'prefix other');assert.equal(v.status,'running');
+  await complete(v,'复核 通过 两岗前缀已修正',[0]);
+  assert.equal(v.verdict.kind,'pass');assert.equal(v.verdict.recheck,true);
+  assert.equal(s.turnsUsed,4);assert.equal(w.reworkCount,1);assert.equal(other.reworkCount,1);
+});
+for(const [owners,limit] of [['dev,foreign',6],['other,dev',3],['dev,dev',5]])
+  test('multi-owner return is all or nothing '+owners,async()=>{
+    const {w,other,v,s,complete}=textReview({turnBudget:limit});await settle();
+    await complete(v,'复核 退回 [小修:'+owners+':格式] 样例',[0]);
+    assert.equal(s.turnsUsed,1);assert.equal(v.status,'failed');assert.equal(w.status,'done');assert.equal(other.status,'done');
+  });

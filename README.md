@@ -4,7 +4,7 @@
 
 **Run a team of Codex agents from one chat.** Give the queen a goal. She splits the work, and a local pixel-art hive shows who is building, testing or waiting for a reply. Select a bee to follow its handoffs.
 
-**v1.9.2 · Local build** Group ordinary checks and isolate high-risk algorithms. Reviews distinguish environment, test script, deliverable and unknown failures. A verified, single-owner text return such as `复核 退回 [小修:dev:命名] evidence` can send naming or formatting corrections to the original contributor and recheck affected results within existing limits. Consumed results and joint worktree decisions still require manual handling.
+**v1.9.2 · Local build** Group ordinary checks and isolate high-risk algorithms. Reviews distinguish environment, test script, deliverable and unknown failures. A verified, explicitly attributed text return such as `复核 退回 [小修:dev:命名] evidence` can send naming or formatting corrections to the original contributor and recheck affected results within existing limits. Consumed results and joint worktree decisions still require manual handling.
 
 **v1.9.1 · Local build** For new skill goals the current chat explains and handles work directly when delegation adds little. No separate pricing call. Say “force a team” to insist on a hive. Navigation, follow-ups and direct CLI launches are unchanged. The queen keeps the chat settings and prefers available Sol for code, Terra for visual tasks, Luna for routine organization and Astra for hard reasoning. Explicit choices take priority.
 

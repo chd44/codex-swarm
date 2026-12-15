@@ -2,6 +2,7 @@
   "name": "codex-swarm",
   "version": "1.9.2",
   "panelProtocol": 1,
+  "engineBuild": 2,
   "license": "MIT",
   "engines": {
     "node": ">=18"

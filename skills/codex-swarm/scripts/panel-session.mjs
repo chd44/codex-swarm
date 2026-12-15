@@ -5,7 +5,7 @@ import {createHash} from 'node:crypto';
 import {Worker} from 'node:worker_threads';
 import {atomic,checkLegacy,checkOwner,key,lock,needsExecution,needsPanel,owns,read,registration} from './run-state.mjs';
 
-const {version,panelProtocol:protocol}=createRequire(import.meta.url)('../package.json');
+const {version,panelProtocol:protocol,engineBuild=1}=createRequire(import.meta.url)('../package.json');
 const offline=new Set(['pause','limits','worktree_diff','worktree_apply','worktree_discard','remove']);
 export class Panel {
   constructor(dir,url,shared,context){
@@ -51,7 +51,7 @@ export class Panel {
   state(){
     const s=read(this.dir);
     return {...s,runDir:this.dir,models:s.models||[],messages:s.messages||[],idleSeconds:this.idleSeconds,
-      backendIdleSeconds:s.backendIdleSeconds??30,panelVersion:version,
+      backendIdleSeconds:s.backendIdleSeconds??30,panelVersion:version,engineBuild,
       connection:this.error || (!this.runner||this.runner.local?'idle':this.runner.ready?s.connection:'正在连接')};
   }
   wake(cold,local=false){
