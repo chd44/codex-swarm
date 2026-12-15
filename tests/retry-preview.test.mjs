@@ -6,7 +6,7 @@ import vm from 'node:vm';
 import {Swarm} from '../skills/codex-swarm/scripts/engine.mjs';
 
 const context=vm.createContext({});
-for(const f of ['mentions.cjs','review-state.js','hive.js'])
+for(const f of ['mentions.cjs','retry.js','review-state.js','hive.js'])
   vm.runInContext(readFileSync(new URL('../skills/codex-swarm/scripts/'+f,import.meta.url),'utf8'),context);
 const member=(id,status='done',dependencies=[],extra={})=>({
   id,title:'任务 '+id,status,dependencies,events:[],instruction:'private instructions',
@@ -170,7 +170,11 @@ test('all 64 ordered four-member dependency graphs and four targets match paused
     const p=preview(s,key);
     await engine.action({op:'retry',id:key});
     const actual=s.timeline.filter(e=>e.kind==='retry').map(e=>e.agent.id).sort();
-    assert.deepEqual(ids([p.target,...p.direct,...p.indirect]).sort(),actual);
+    // Independent oracle: follow each member's inputs back to the chosen root.
+    const uses=t=>t.id===key||t.dependencies.some(d=>uses(tasks.find(x=>x.id===d)));
+    const expected=ids(tasks.filter(uses)).sort();
+    assert.deepEqual(actual,expected);
+    assert.deepEqual(ids([p.target,...p.direct,...p.indirect]).sort(),expected);
     assert.equal(p.extraTurns,actual.length);
     assert.equal(p.unaffected,4-actual.length);
     assert.deepEqual(calls,[]);
@@ -255,4 +259,76 @@ test('a newly active hop after preview blocks retry without consuming a reservat
   assert.deepEqual(s.messages.map(m=>m.status),['superseded','queued','superseded']);
   assert.deepEqual(ids(s.tasks.filter(t=>t.recheckReserved)),['v']);
   assert.deepEqual([engine.dispatch.available(),s.turnsUsed,calls],[2,3,[]]);
+});
+
+test('retry clears obsolete stalls, command evidence and thread ownership only for reset members',async()=>{
+  const prior={stalled:true,lastActivityAt:10,thread:'worker',mailThread:'reply',checkEvidence:{commands:[]},
+    verdict:{kind:'blocked'},mailModel:'old',recheckReserved:true};
+  const {engine,s}=paused([member('a','failed',[],prior),member('b','queued',['a'],{stalled:true}),
+    member('x','queued',[],{recheckReserved:true})]);
+  for(const id of ['worker','reply','other'])engine.mailroom.threads.add(id);
+  await engine.action({op:'retry',id:'a'});
+  const [a,b,x]=s.tasks;
+  assert.ok(!a.stalled&&!b.stalled);
+  assert.equal(a.lastActivityAt,undefined);
+  assert.ok(!a.verdict&&!a.checkEvidence&&!a.mailModel&&!a.recheckReserved);
+  assert.deepEqual([...engine.mailroom.threads],['other']);
+  assert.ok(x.recheckReserved);
+});
+
+test('preview does not promise a turn when an outside check finished but returned its input',()=>{
+  const p=preview(snapshot([member('a','stopped',['v']),
+    member('v','done',[],{checkKind:'workspace',verdict:{kind:'return'}})]));
+  assert.equal(p.extraTurns,null);
+  assert.match(p.cautions.join(' '),/@v/);
+});
+
+test('retry rejects a dependency cycle introduced after preview before touching mail or threads',async()=>{
+  const {engine,s,calls}=paused([member('a'),member('b','done',['a'])]);
+  s.messages.push(letter('one','a','b','handled'));
+  assert.equal(preview(s).extraTurns,2);
+  s.tasks[0].dependencies=['b'];
+  const before=structuredClone(s);
+  await assert.rejects(engine.action({op:'retry',id:'a'}),/依赖/);
+  assert.deepEqual(s,before);
+  assert.deepEqual(calls,[]);
+});
+
+test('legacy chain IDs and queued external mail keep their original direction on retry',async()=>{
+  const {engine,s}=paused([member('a'),member('x'),member('y')]);
+  const start=letter('first','a','x','delivered');
+  delete start.chain;
+  s.messages.push(start,letter('forward','x','y','queued','first'),letter('keep','x','a','queued'),
+    letter('already','x','a','superseded'),letter('outside','y','x','handled','keep'));
+  assert.deepEqual(preview(s).messages,{superseded:2,retained:1});
+  await engine.action({op:'retry',id:'a'});
+  assert.deepEqual(s.messages.map(m=>m.status),['superseded','superseded','queued','superseded','handled']);
+});
+
+test('an outside consumer of a sibling review prevents reusing the old group',async()=>{
+  const {engine,s}=paused([member('writer'),member('a','done',['writer'],{reviewOf:'writer'}),
+    member('peer','done',['writer'],{reviewOf:'writer'}),member('later','done',['peer'])]);
+  assert.ok(preview(s).blockers.length);
+  const before=structuredClone(s);
+  await assert.rejects(engine.action({op:'retry',id:'a'}),/下游/);
+  assert.deepEqual(s,before);
+});
+
+test('replanning keeps the partial roster while a worker-to-worker letter is in flight',async()=>{
+  const {engine,s,calls}=paused([member('x'),member('y')]);
+  s.planner=member('@plan','failed',[],{streaming:true});
+  s.messages.push(letter('hop','x','y','delivering'));
+  assert.match(preview(s,'@plan').blockers.join(' '),/留言/);
+  const before=structuredClone(s);
+  await assert.rejects(engine.action({op:'retry',id:'@plan'}),/留言/);
+  assert.deepEqual(s,before);
+  assert.deepEqual(calls,[]);
+});
+
+test('an orphaned reviewer cannot be retried without the original writer',async()=>{
+  const {engine,s}=paused([member('a','failed',[],{reviewOf:'missing'})]);
+  assert.equal(preview(s).kind,'unknown');
+  const before=structuredClone(s);
+  await assert.rejects(engine.action({op:'retry',id:'a'}),/验收/);
+  assert.deepEqual(s,before);
 });

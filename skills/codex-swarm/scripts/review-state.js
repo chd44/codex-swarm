@@ -31,10 +31,17 @@ function reviewStage(t){
   return kind==='pass'&&t.status==='done'&&execution==='done'?'passed':'blocked';
 }
 
+// Once any member outside the group consumes its result, retrying a
+// single verifier cannot safely reopen the original delivery.
+function reviewConsumed(tasks,writer){
+  const group=new Set([writer.id,...tasks.filter(t=>t.reviewOf===writer.id).map(t=>t.id)]);
+  return tasks.some(t=>!group.has(t.id)&&t.status!=='queued'&&t.dependencies.some(id=>group.has(id)));
+}
+
 function deliveryReady(t){
   if(t?.status!=='done')return false;
   const stage=reviewStage(t);
   return stage===null||stage==='passed'&&t.verdict?.kind==='pass';
 }
 
-if(typeof module!=='undefined')module.exports={reviewStage,deliveryReady,executionStatus,evidenceProblem};
+if(typeof module!=='undefined')module.exports={reviewConsumed,reviewStage,deliveryReady,executionStatus,evidenceProblem};

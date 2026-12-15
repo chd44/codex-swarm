@@ -1,3 +1,4 @@
+import {activeTask as active,dependencyOrder,retryImpact} from './retry.js';
 import {deliveryReady} from './review-state.js';
 import { createRequire } from 'node:module';
 import { spawn } from 'node:child_process';
@@ -74,7 +75,6 @@ export class Codex extends EventEmitter {
 
 const textInput = text => [{type:'text',text}];
 const maxTasks = 20;
-const active = t => ['starting','running','stopping'].includes(t.status);
 function validateMember(id,workspace){
   if(typeof id!=='string'||!/^[a-zA-Z0-9_-]+$/.test(id)||['all','coordinator'].includes(id))
     throw Error('成员编号只能包含英文、数字、下划线和连字符；all 和 coordinator 为保留名称');
@@ -88,18 +88,7 @@ export function validatePlan(tasks) {
     if(typeof t.id!=='string'||!t.id.trim()||typeof t.title!=='string'||!t.title.trim()||typeof t.instruction!=='string'||!t.instruction.trim()||!Array.isArray(t.dependencies)) throw Error('任务缺少编号、标题、要求或依赖');
     if(t.dependencies.some(d=>!ids.has(d))) throw Error('依赖指向不存在的任务');
   }
-  const ready=new Set();
-  for(let i=0;i<tasks.length;i++) for(const t of tasks) if(t.dependencies.every(d=>ready.has(d))) ready.add(t.id);
-  if(ready.size!==ids.size) throw Error('任务依赖形成循环');
-}
-// A report dependency stays a report. Only an independent read-only verifier
-// of a single isolated writer receives files and can request bounded rework.
-function reviewParent(t,tasks){
-  if(t.checkKind==='combined'||t.assignment!=='verifier'||t.workspace!=='read-only')return;
-  const writer=tasks.find(x=>x.workspace==='worktree'&&t.dependencies.includes(x.id));
-  if(!writer)return;
-  if(t.dependencies.length!==1)throw Error('每项快照验收只能依赖一个独立工作树，请拆分验收任务');
-  return writer.id;
+  if(!dependencyOrder(tasks)) throw Error('任务依赖形成循环');
 }
 export class Swarm {
   constructor(api,state,save,checkpoint=save) {
@@ -148,6 +137,13 @@ export class Swarm {
     };
     for(const t of this.all())if(active(t))check(t,t,{});
     for(const j of this.mailroom.jobs.values())check(j.t,j.m,{mailId:j.m.id});
+  }
+  resetTurn(t){
+    this.mailroom.threads.delete(t.thread);
+    this.mailroom.threads.delete(t.mailThread);
+    delete t.lastActivityAt;delete t.checkEvidence;delete t.recheckReserved;delete t.snapshot;delete t.verdict;
+    delete t.mailThreadEffectiveModel;delete t.mailThreadModel;
+    Object.assign(t,{status:'queued',result:'',error:'',thread:null,turn:null,mailThread:null,effectiveModel:null,stalled:false});
   }
   resetWorkspace(t,force){
     discardWorktree(this.s,t,force);
@@ -305,14 +301,13 @@ export class Swarm {
       const task=this.task({...x,workspace,...settings});
       if(plan.review&&x.assignment==='verifier'){
         if(x.workspace!=='read-only')throw Error('独立复核应使用只读工作区');
-        if(!x.dependencies.length)task.checkKind='independent';
+        if(partial&&!x.dependencies.length)task.checkKind='independent';
       }
       return {spec:x,signature,task};
     });
     if(!partial){
       const tasks=prepared.map(p=>p.task);
-      if(plan.review)this.reviews.bind(tasks);
-      for(const t of tasks)t.reviewOf=reviewParent(t,tasks);
+      this.reviews.bind(tasks,!!plan.review);
     }
     return prepared;
   }
@@ -577,11 +572,11 @@ export class Swarm {
     const helper=this.task({id:'review-'+n,title:'增援 · '+source.title.slice(0,12),
       instruction:request,role:'verifier',assignment:'verifier',workspace:'read-only',
       helperFor:source.id,dependencies:[source.id],model:source.model,effort:source.effort});
-    if(source.workspace==='worktree'){
+    helper.reviewOf=this.reviews.binding(helper,[source]).reviewOf;
+    if(helper.reviewOf){
       if(!source.worktree||this.reviews.consumed(source)||source.acceptance?.stage==='applied'){
         this.log(source,'当前工作树无法追加验收','mailLimited');return;
       }
-      helper.reviewOf=source.id;
     }
     source.reviewAssigned=helper.id;
     for(const t of this.s.tasks){
@@ -637,7 +632,7 @@ export class Swarm {
       const previous=this.s.tasks, next=[...previous,...additions];
       validatePlan(next);
       for(const task of additions){
-        task.reviewOf=reviewParent(task,next);this.reviews.checkBinding(task);
+        task.reviewOf=this.reviews.binding(task,next).reviewOf;this.reviews.checkBinding(task);
       }
       const length=this.s.timeline.length, version=this.s.version;
       try{
@@ -728,7 +723,7 @@ export class Swarm {
         if(t.workspace!==edit.workspace||t.assignment!==edit.assignment||JSON.stringify(t.dependencies)!==JSON.stringify(edit.dependencies))
           throw Error('不能拆开已安排的独立复核与交付');
       }
-      const links=updated.map(x=>reviewParent(x,updated));
+      const links=updated.map(x=>this.reviews.binding(x,updated).reviewOf);
       const link=links[updated.indexOf(edit)];
       if(t.reviewOf!==link){
         if(t.reviewOf&&this.reviews.source(t)?.worktree)throw Error('已派工的验收不能脱离原工作树');
@@ -754,21 +749,18 @@ export class Swarm {
     if(a.op==='retry' && ['failed','stopped','done'].includes(t.status)){
       if(t===this.s.planner && this.s.tasks.length&&!t.streaming)throw Error('已有执行计划');
       if(t.reviewOf)this.reviews.checkBinding(t);
-      const downstream=new Set([t.id]);
-      for(let i=0;i<this.s.tasks.length;i++)for(const x of this.s.tasks)if(x.dependencies.some(d=>downstream.has(d)))downstream.add(x.id);
-      if(this.s.tasks.some(x=>x!==t&&downstream.has(x.id)&&active(x)))throw Error('请先停止正在使用旧结果的下游任务');
-      // Chains a rerun member took part in as a sender are the old run's conversations, including
-      // later hops between other members and replies still coming back.
-      const chainOf=m=>m.chain||m.id;
-      const staleChains=new Set(this.s.messages.filter(m=>m.status!=='superseded'&&downstream.has(m.from)).map(chainOf));
-      if([...this.mailroom.jobs.values()].some(j=>downstream.has(j.t.id)||downstream.has(j.m.from))||
-         [...this.mailroom.injections.values()].some(m=>downstream.has(m.to)||downstream.has(m.from)||staleChains.has(chainOf(m)))||
-         this.s.messages.some(m=>m.status==='delivering'&&(downstream.has(m.to)||downstream.has(m.from)||staleChains.has(chainOf(m)))))
+      // Recompute against live state, including RPCs not visible in a saved panel.
+      const impact=retryImpact(this.s.tasks,t,this.s.messages);
+      if(!impact)throw Error('任务编号或依赖关系无法核对');
+      const {reset,running,involved,delivering,superseded}=impact;
+      if(running.length)throw Error('请先停止正在使用旧结果的下游任务');
+      if(delivering||[...this.mailroom.jobs.values()].some(j=>involved(j.m))||
+         [...this.mailroom.injections.values()].some(involved))
         throw Error('请等相关成员处理完当前留言');
       const model=this.model(a.model||t.model);
       const settings=this.memberSettings(model,a.effort===undefined?this.effort(model,t.effort):a.effort);
       if(t===this.s.planner&&t.streaming)this.resetPartial();
-      const isolated=this.s.tasks.filter(x=>downstream.has(x.id)&&x.worktree);
+      const isolated=reset.filter(x=>x.worktree);
       for(const x of isolated)requireClean(this.s,x);
       const snapshots=isolated.map(x=>({task:x,tree:x.worktree}));
       try{
@@ -784,18 +776,11 @@ export class Swarm {
           effortSource:a.effort==='' || a.effort===null?'default':settings.effort===t.effort?(prior.effortSource||'default'):'manual'};
         Object.assign(t,this.s.queenSettings);
       }else Object.assign(t,settings);
-      for(const m of this.s.messages){
-        if(!['queued','handled','delivered','failed'].includes(m.status))continue;
-        // Letters a newer, unrelated chain addressed to a rerun member stay queued for its new run.
-        const staleReply=downstream.has(m.to) && m.status!=='queued';
-        if(staleChains.has(chainOf(m)) || staleReply)m.status='superseded';
-      }
+      for(const m of superseded)m.status='superseded';
       this.thawIdle();
-      for(const x of this.all())if(downstream.has(x.id)){
-        this.mailroom.threads.delete(x.thread);this.mailroom.threads.delete(x.mailThread);
-        delete x.recheckReserved;delete x.checkEvidence;delete x.snapshot;delete x.verdict;delete x.acceptance;
-        delete x.worktreeDiscarded;delete x.mailModel;delete x.mailThreadEffectiveModel;delete x.mailThreadModel;x.mailThread=null;
-        x.status='queued';x.result='';x.error=''; x.thread=null;x.turn=null;x.effectiveModel=null;
+      for(const x of reset){
+        this.resetTurn(x);
+        delete x.acceptance;delete x.worktreeDiscarded;delete x.mailModel;
         this.log(x,'已重新排队','retry');
       }
       this.reviews.reopen(t);

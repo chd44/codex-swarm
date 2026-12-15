@@ -43,7 +43,7 @@ function finish({s,engine},id,status,answer,exitCode){
 }
 function view(state){
   const ui=vm.createContext({state});
-  for(const file of ['mentions.cjs','review-state.js','hive.js','flight.js']){
+  for(const file of ['mentions.cjs','retry.js','review-state.js','hive.js','flight.js']){
     const url=new URL('../skills/codex-swarm/scripts/'+file,import.meta.url);
     vm.runInContext(readFileSync(url,'utf8'),ui);
   }

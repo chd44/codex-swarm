@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync,existsSync} from 'node:fs';
 import vm from 'node:vm';
 const ctx=vm.createContext({Blob,atob});
-for(const f of ['review-state.js','flight.js','hive.js']){
+for(const f of ['retry.js','review-state.js','flight.js','hive.js']){
   const file=new URL('../skills/codex-swarm/scripts/'+f,import.meta.url);
   if(existsSync(file))vm.runInContext(readFileSync(file,'utf8'),ctx);
 }

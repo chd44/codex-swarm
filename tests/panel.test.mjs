@@ -12,6 +12,7 @@ const plain = value => JSON.parse(JSON.stringify(value));
 function hive(globals = {}) {
   const context = vm.createContext({ ...globals });
   vm.runInContext(script('mentions.cjs'), context);
+  vm.runInContext(script('retry.js'),context);
   vm.runInContext(script('review-state.js'),context);
   vm.runInContext(script('hive.js'), context);
   return context;
@@ -237,7 +238,7 @@ test('every element the scripts look up exists in panel.html exactly once', () =
 });
 
 test('the page only asks for files server.mjs serves', () => {
-  const served = new Set(['/panel.css', '/panel.js', '/storage.css', '/storage-ui.js', '/review-state.js', '/flight.js', '/hive.js', '/mentions.js', '/flight.json',
+  const served = new Set(['/panel.css', '/panel.js', '/storage.css', '/storage-ui.js', '/retry.js', '/review-state.js', '/flight.js', '/hive.js', '/mentions.js', '/flight.json',
     ...['queen', 'scout', 'builder', 'verifier', 'scribe', 'worker', 'meadow'].map(r => '/art/' + r + '.png')]);
   const server = script('server.mjs');
   for (const path of served) assert.ok(server.includes("'" + path + "'") || path.startsWith('/art/'), path);
@@ -246,7 +247,7 @@ test('the page only asks for files server.mjs serves', () => {
   const wanted = [...html.matchAll(/(?:src|href)="(\/[^"]*)"/g), ...css.matchAll(/url\('?(\/[^')]+)'?\)/g), ...js.matchAll(/'(\/art\/[^']+)'/g)].map(m => m[1]);
   for (const path of wanted) if (!path.endsWith("/'+role+'.png")) assert.ok(served.has(path), path);
   // Scripts stay external (CSP script-src 'self') and in dependency order.
-  assert.deepEqual([...html.matchAll(/<script defer src="\/([^"]+)"><\/script>/g)].map(m => m[1]), ['mentions.js', 'review-state.js', 'flight.js', 'hive.js', 'storage-ui.js', 'panel.js']);
+  assert.deepEqual([...html.matchAll(/<script defer src="\/([^"]+)"><\/script>/g)].map(m => m[1]), ['mentions.js', 'retry.js', 'review-state.js', 'flight.js', 'hive.js', 'storage-ui.js', 'panel.js']);
   assert.doesNotMatch(html, /<script>|\son[a-z]+="/);
 });
 test('partial deliveries while the queen is drafting are not shown as final results',()=>{

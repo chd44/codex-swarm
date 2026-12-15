@@ -21,6 +21,7 @@ const panels=new Map(),credentials=new Map(),tickets=new Map();
 const assetDir=path.dirname(fileURLToPath(import.meta.url));
 const assets={'/':['panel.html','text/html; charset=utf-8'],'/panel.css':['panel.css','text/css'],'/panel.js':['panel.js','text/javascript'],
   '/storage-ui.js':['storage-ui.js','text/javascript'],'/storage.css':['storage.css','text/css'],
+  '/retry.js':['retry.js','text/javascript'],
   '/review-state.js':['review-state.js','text/javascript'],
   '/mentions.js':['mentions.cjs','text/javascript'],'/flight.js':['flight.js','text/javascript'],
   '/hive.js':['hive.js','text/javascript'],'/flight.json':['art/flight.json','application/json; charset=utf-8']};

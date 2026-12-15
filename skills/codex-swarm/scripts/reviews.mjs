@@ -1,4 +1,4 @@
-import {reviewStage,deliveryReady,evidenceProblem} from './review-state.js';
+import {reviewConsumed,reviewStage,deliveryReady,evidenceProblem} from './review-state.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import recipients from './mentions.cjs';
@@ -52,22 +52,27 @@ export class Reviews {
     this.final=new WeakMap();
   }
   source(t){return this.s.tasks.find(x=>x.id===t.reviewOf);}
-  // The planner names the people and the evidence. A reviewer is a role,
-  // not an avatar. Never substitute a report for an isolated implementation.
-  bind(tasks){
-    for(const t of tasks){
-      if(t.assignment!=='verifier'||!t.dependencies.length)continue;
-      const inputs=t.dependencies.map(id=>tasks.find(w=>w.id===id));
+  // Only explicit review plans grant joint or non-snapshot checks. Legacy
+  // plans, edits and reinforcements may bind one read-only verifier to one tree.
+  binding(t,tasks,planned=false){
+    if(t.assignment!=='verifier'||t.checkKind==='combined')return {};
+    const inputs=t.dependencies.map(id=>tasks.find(w=>w.id===id));
+    const trees=inputs.filter(w=>w.workspace==='worktree');
+    if(planned){
       if(new Set(inputs).size!==inputs.length)throw Error('独立复核的来源重复');
-      const trees=inputs.filter(w=>w.workspace==='worktree');
-      if(trees.length){
-        if(inputs.length!==trees.length)throw Error('工作树与其他来源需分开复核');
-        if(trees.length>1)t.checkKind='combined';
-      }else{
+      if(!trees.length){
         const shared=this.s.mode==='workspace-write'&&inputs.some(w=>w.workspace==='inherit');
-        t.checkKind=shared?'workspace':'independent';
+        return {checkKind:shared?'workspace':'independent'};
       }
+      if(inputs.length!==trees.length)throw Error('工作树与其他来源需分开复核');
+      if(trees.length>1)return {checkKind:'combined'};
     }
+    if(t.workspace!=='read-only'||!trees.length)return {};
+    if(inputs.length!==1)throw Error('每项快照验收只能依赖一个独立工作树，请拆分验收任务');
+    return {reviewOf:trees[0].id};
+  }
+  bind(tasks,planned=true){
+    for(const t of tasks)Object.assign(t,this.binding(t,tasks,planned));
   }
   jointChecks(w){
     return this.s.tasks.filter(t=>t.checkKind==='combined'&&t.dependencies.includes(w.id));
@@ -108,15 +113,13 @@ export class Reviews {
     }catch(e){this.block(w,e.message);}
     return false;
   }
-  consumed(w){
-    const group=[w,...this.group(w)];
-    return this.s.tasks.some(t=>t.status!=='queued'&&!group.includes(t)&&group.some(x=>t.dependencies.includes(x.id)));
-  }
+  consumed(w){return reviewConsumed(this.s.tasks,w);}
   checkBinding(t){
     if(!t.reviewOf)return;
     const w=this.source(t);
-    if(w&&(w.worktreeDiscarded||this.stillApplied(w)))throw Error('这个工作树已处理，请重新派工');
-    if(w&&this.consumed(w))throw Error('已有下游使用旧结果，请先处理相关任务');
+    if(!w)throw Error('找不到这次验收对应的任务');
+    if(w.worktreeDiscarded||this.stillApplied(w))throw Error('这个工作树已处理，请重新派工');
+    if(this.consumed(w))throw Error('已有下游使用旧结果，请先处理相关任务');
   }
   holds(t){
     const blocked=new Set(this.discarded(t));
@@ -308,12 +311,6 @@ export class Reviews {
     this.stopQueued(w,reason);
     this.state(w,'blocked',reason,revision,'reviewHold',waitingForLimits);
   }
-  reset(t){
-    this.host.mailroom.threads.delete(t.thread);
-    this.host.mailroom.threads.delete(t.mailThread);
-    delete t.recheckReserved;delete t.snapshot;delete t.verdict;delete t.mailThreadEffectiveModel;delete t.mailThreadModel;
-    Object.assign(t,{status:'queued',result:'',error:'',thread:null,turn:null,mailThread:null,effectiveModel:null,stalled:false});
-  }
   recheck(w,expectedRevision){
     const checks=this.group(w);
     const recover=w.reworkCount>0&&w.acceptance?.stage==='blocked'&&['failed','stopped'].includes(w.status);
@@ -327,14 +324,14 @@ export class Reviews {
     if(recover){
       // Only the user's full recheck can resubmit an interrupted repair. Never
       // route the aborted answer as a delivery or replay the interrupted write.
-      this.reset(w);
+      this.host.resetTurn(w);
       w.status='done';
       w.result='已人工保留返工现场，重新提交快照 '+revision.slice(0,12)+'。请以本次复验为准。';
       this.host.record(w,'retry',w.result,null,{revision,round:w.reworkCount});
     }
     w.acceptance={stage:'checking',revision};
     for(const v of checks){
-      this.reset(v);this.host.log(v,'重新核验当前代码','retry');
+      this.host.resetTurn(v);this.host.log(v,'重新核验当前代码','retry');
     }
     this.host.changed();this.host.checkpoint();this.host.tick();
   }
@@ -394,8 +391,8 @@ export class Reviews {
       const feedback=returns.map(t=>({id:t.id,reason:t.verdict.reason}));
       w.reworkCount=(w.reworkCount||0)+1;
       w.acceptance={stage:'reworking',revision:rev,feedback};
-      this.reset(w);
-      for(const t of checks){this.reset(t);t.recheckReserved=true;}
+      this.host.resetTurn(w);
+      for(const t of checks){this.host.resetTurn(t);t.recheckReserved=true;}
       this.host.record(w,'rework','第 '+w.reworkCount+' 次返工 · '+returns.length+' 份意见',null,
         {revision:rev,round:w.reworkCount,feedback});
       for(const t of checks)this.host.log(t,'等待第 '+w.reworkCount+' 次返工交付','retry');

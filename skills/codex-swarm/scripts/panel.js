@@ -115,7 +115,7 @@ function render(){
   if(state.pendingProgress?.length)text.push('暂存 '+state.pendingProgress.length+' 封，等待确认');
   if(state.cooldownUntil>Date.now())text.push('限流中，暂缓新任务');
   else if(state.recoveryLimit)text.push('逐步恢复 · 并发 '+state.recoveryLimit);
-  const reserved=(state.tasks||[]).filter(t=>t.status==='queued'&&t.recheckReserved).length;
+  const reserved=reservedRechecks(state.tasks||[]);
   if(state.turnBudget&&reserved)text.push('复验预留 '+reserved+' 轮');
   if(state.mailBudget)text.push('处理 '+state.mailBudget.pending+' 封回信还差 '+state.mailBudget.needed+' 轮'+(manage?'，请打开用量保护':'，等待调整预算'));
   else if(state.turnBudget&&used>=state.turnBudget)text.push('轮次已用完');

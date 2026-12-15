@@ -5,6 +5,7 @@ import {execFileSync} from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import {retryImpact} from '../skills/codex-swarm/scripts/retry.js';
 import {Swarm} from '../skills/codex-swarm/scripts/engine.mjs';
 
 const settle=()=>new Promise(r=>setImmediate(r));
@@ -286,4 +287,34 @@ test('a shared writer does not serialize independent Git checkouts in the same p
   const dirs=calls.filter(c=>c.method==='thread/start').map(c=>c.params.cwd);
   assert.deepEqual(dirs,[repo,a.worktree.path,b.worktree.path]);
   assert.equal(new Set(dirs).size,3);
+});
+
+test('manual review edits bind one worktree only and never grant a joint snapshot implicitly',async()=>{
+  const {add,act,s}=fixture({mode:'workspace-write'});
+  await add('a',{workspace:'worktree'});
+  await add('b',{workspace:'worktree'});
+  await add('report');
+  const check=await add('qa',{workspace:'read-only',assignment:'verifier',dependencies:['report']});
+  assert.equal(check.reviewOf,undefined);
+  assert.equal(check.checkKind,undefined);
+  await act('edit','qa',{instruction:'check a',dependencies:['a']});
+  assert.equal(check.reviewOf,'a');
+  const before=structuredClone(s);
+  await assert.rejects(act('edit','qa',{instruction:'check both',dependencies:['a','b']}),/工作树/);
+  assert.deepEqual(s,before);
+});
+
+test('files edited after forecasting cancel the whole retry before either worktree is removed',async ctx=>{
+  const {add,act,h,s}=repository(ctx);
+  const a=await add('a',{workspace:'worktree'});
+  const b=await add('b',{workspace:'worktree',dependencies:['a']});
+  for(const t of [a,b]){await h.launch(t);t.status='done';}
+  assert.deepEqual(retryImpact(s.tasks,a,s.messages).reset.map(t=>t.id),['a','b']);
+  const file=path.join(b.worktree.path,'local.txt');
+  fs.writeFileSync(file,'keep');
+  const before=structuredClone(s);
+  await assert.rejects(act('retry','a'),/工作树/);
+  assert.deepEqual(s,before);
+  assert.ok(fs.existsSync(a.worktree.path));
+  assert.equal(fs.readFileSync(file,'utf8'),'keep');
 });
