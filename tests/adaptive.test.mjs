@@ -285,3 +285,36 @@ test('a released one-turn ceiling does not discard the stored budget',async()=>{
   await engine.action({op:'limits',parallelLimit:null});await settle();
   assert.equal(s.turnBudget,2);assert.equal(s.turnsUsed,2);
 });
+
+test('skill routes only new goals before launch and keeps explicit and recovery paths',()=>{
+  const skill=readFileSync(new URL('../skills/codex-swarm/SKILL.md',import.meta.url),'utf8');
+  const route=skill.split('## Decide before launch')[1].split('## Chat entry')[0];
+  for(const phrase of ['before any launcher call','Do not call a separate model','强制启动蜂巢','这次没启动蜂巢','Complete the work now','No hive','follow-ups'])assert.ok(route.includes(phrase));
+  for(const flag of ['--resume-chat','--open-history','--diagnose','--goal-file'])assert.ok(skill.includes(flag));
+});
+
+test('one planner turn gets available role preferences and dispatch preserves its explicit settings',async()=>{
+  const ids=['gpt-6.2-sol','gpt-6.1-terra','gpt-6-luna','gpt-6.3-astra'];
+  const models=[...ids,'gpt-6.1-sol'].reverse().map(id=>({id,efforts:['medium','high'],defaultEffort:'medium'}));
+  const {s,engine,rpc,finish}=hive({goal:'',models,chatProfile:{model:ids[3],effort:'high'}});
+  await engine.begin('代码、截图、整理、推理。另指定第五岗用 Astra medium。');
+  const calls=rpc.filter(r=>r.method==='turn/start');
+  assert.equal(calls.length,1);
+  const text=calls[0].params.input[0].text;
+  for(const [i,id] of ids.entries())assert.ok(text.includes('优先 '+id+(i===2?' medium':' high')));
+  assert.ok(!text.includes('优先 gpt-6.1-sol'));
+  const tasks=[...ids,ids[3]].map((model,i)=>({id:'w'+i,title:'职责',instruction:'核对',model,effort:i===2||i===4?'medium':'high',dependencies:[]}));
+  await finish(s.planner,JSON.stringify({title:'分配',tasks}));
+  assert.deepEqual(s.tasks.map(t=>[t.model,t.effort]),tasks.map(t=>[t.model,t.effort]));
+  assert.equal(s.planner.model,ids[3]);
+  assert.equal(s.planner.effort,'high');
+});
+
+test('unavailable specialists and unsupported efforts never enter recommendations',()=>{
+  const {s,engine}=hive({models:[{id:'gpt-6-luna',efforts:['low'],defaultEffort:'low'}]});
+  const prompt=engine.prompt(s.planner);
+  assert.match(prompt,/优先 gpt-6-luna/);
+  assert.doesNotMatch(prompt,/gpt-6-luna medium|gpt-6\.1-terra|gpt-6\.2-sol|gpt-6\.3-astra/);
+  assert.equal(engine.memberSettings(null,null).effort,'low');
+  assert.throws(()=>engine.memberSettings('gpt-6.2-sol','high'),/可用列表/);
+});

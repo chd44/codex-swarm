@@ -1,5 +1,10 @@
 # Changelog / 更新记录
 
+## v1.9.1 · Local build / 本地构建
+
+- Route new skill goals before launch and recommend available models by duty without a separate model call.
+- 新任务先判断分工收益，直接处理时说明理由。蜂王按当前目录混合选型，保留用户指定与原有验收条件。
+
 ## v1.9.0 · Local build / 本地构建
 
 - The panel distinguishes returned work, blocked reviews and execution errors. Retry previews and execution share the same rules. Independent checks still require evidence for the current revision.

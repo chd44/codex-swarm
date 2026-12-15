@@ -4,7 +4,7 @@ import { createRequire } from 'node:module';
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { EventEmitter } from 'node:events';
-import { Usage } from './usage.mjs';
+import { Usage, modelGuidance } from './usage.mjs';
 import { Dispatch, validateLimits } from './dispatch.mjs';
 import { planSchema, expandPlan, PlanReader } from './plan.mjs';
 import { Mailroom } from './messages.mjs';
@@ -274,7 +274,9 @@ export class Swarm {
       '独立只读工蜂间有明确的进度交接时优先用 handoffs，先安排互相通信的成员。每组只写一次 sender 和 receiver 模板，先写两侧，再按合作关系尽早输出 links。每项 from 是一个或多个发件编号，to 是唯一收件编号。多个发件岗给同一收件岗需合并为一项。系统逐项同时派出收发双方，补入对应编号、交接对象和回执要求。原目标已经指定各编号职责时同侧可以共用模板，即使检查内容不同。不要重复列入其他数组。',
       '原目标已逐个编号的同类独立只读岗可用 batches，共用一份说明，ids 放末尾。其余分工使用明确的独立指令。需要上游结果、写入、交接关系重叠或其他个别分工用 tasks。只为真实前置条件填 dependencies，可引用其他数组的编号。调研和验收选 read-only，共享目录修改选 inherit，独立写入可选 worktree（从 Git HEAD 开始，需审阅合回）。写入分开文件。',
       this.s.mode==='workspace-write'?'检查代码时，verifier 用 read-only，dependencies 列出需要检查的实现岗。依赖同一基线的一个或多个 worktree 时，可在独立快照中读取实际文件并联测，无需逐人配对。共享目录另查。普通跨工作树依赖只传报告。不要手动合回。':'',
-      'assignment 独立验收用 verifier，否则 worker。role 选对应形象。尊重用户指定的模型和推理强度，仅用可用 ID 和支持的档位，无档位填 null。简单整理优先基础模型和低强度，复杂工作按需提高。',
+      'assignment 独立验收用 verifier，否则 worker。role 选对应形象。尊重用户指定的模型和推理强度，仅用可用 ID 和支持的档位，无档位填 null。',
+      modelGuidance(this.s.models),
+      '共用已知环境信息，不把目标兼容版本改成唯一允许的自测版本。部署前置条件与正式验收分开，避免每岗重复找解释器。复核实际实现时依赖对应实现岗，独立推导不能替代代码验收。',
       this.s.mode==='workspace-write'?'未指定时，即使只改少量代码或测试，也优先选擅长使用工具的编程模型，使用可用的中等或以上推理强度。不要把代码写入当成简单的文字整理。':'',
       this.s.turnBudget?'剩余工蜂与回信轮数预算 '+(this.s.turnBudget-this.s.turnsUsed):'',
       '默认模型 '+this.defaultModel(),'当前模式 '+this.s.mode,'可用模型 '+JSON.stringify(this.s.models.map(m=>({model:m.id,label:m.label,efforts:m.efforts||[],defaultEffort:m.defaultEffort}))),'用户目标 '+this.s.goal
