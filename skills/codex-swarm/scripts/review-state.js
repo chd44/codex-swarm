@@ -9,11 +9,40 @@ function executionStatus(t){
 }
 
 // Same evidence rules at verdict creation and after restoring a saved turn.
+// Accept a verbatim command or the app server's exact shell wrapper.
+// A trailing operator, a different command or a substring is not evidence.
+function matchesCommand(actual,expected){
+  if(!actual||!expected)return false;
+  if(actual===expected)return true;
+  const shell=/^(?:\/(?:usr\/)?bin\/)?(?:ba|z)?sh -(?:l?c) (.+)$/u.exec(actual);
+  if(!shell)return false;
+  // The CLI switches between quoted fragments around ! and apostrophes.
+  // Decode exactly one literal argument. No expansion or trailing operator.
+  const word=shell[1];
+  let value='',quote='';
+  for(let i=0;i<word.length;i++){
+    const c=word[i];
+    if(!quote){
+      if(c==="'"||c==='"')quote=c;
+      else if(c==='\\'&&word[i+1]==="'"){value+="'";i++;}
+      else return false;
+    }else if(c===quote)quote='';
+    else if(quote==='"'&&c==='\\'){
+      if(!/^[\\$"`]$/u.test(word[++i]??''))return false;
+      value+=word[i];
+    }else if(quote==='"'&&/[!$`]/u.test(c))return false;
+    else value+=c;
+  }
+  return !quote&&value===expected;
+}
 function evidenceProblem(t,pass){
   const record=t.snapshot||t.checkEvidence;
   if(!Array.isArray(record?.commands)||record.invalidCheck||record.pendingChecks?.length)
     return '检查记录不完整、冲突或不在验收快照内';
   if(!record.commands.length&&t.checkKind!=='independent')return '没有观察到检查命令执行完成';
+  if((t.phase||record.scriptRetry)&&(!Array.isArray(record.required)||!record.required.length||
+      record.required.some(cmd=>!record.commands.some(c=>matchesCommand(c.command,cmd)))))
+    return '指定回归或历史反例未完整执行';
   if(pass&&record.commands.some(c=>c?.exitCode!==0||c.status!=='completed'))
     return '本轮有检查未成功完成，无法确认通过';
 }
@@ -49,4 +78,4 @@ function deliveryState(t){
 }
 function deliveryReady(t){return t?.status==='done'&&deliveryState(t).ready;}
 
-if(typeof module!=='undefined')module.exports={deliveryState,reviewConsumed,reviewStage,deliveryReady,executionStatus,evidenceProblem};
+if(typeof module!=='undefined')module.exports={deliveryState,reviewConsumed,reviewStage,deliveryReady,executionStatus,evidenceProblem,matchesCommand};

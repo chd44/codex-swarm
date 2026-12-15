@@ -389,6 +389,38 @@ def execution_status(t):
     return v.get('execution', t.get('status'))
 
 
+def checked_command(actual, expected):
+    if not isinstance(actual, str) or not isinstance(expected, str) or not expected:
+        return False
+    if actual == expected:
+        return True
+    shell = re.fullmatch(r"(?:/(?:usr/)?bin/)?(?:ba|z)?sh -l?c (.+)", actual)
+    if not shell:
+        return False
+    # Mirror review-state.js, without shell evaluation or argument splitting.
+    word, quote, value = iter(shell[1]), '', []
+    for c in word:
+        if not quote:
+            if c in ("'", '"'):
+                quote = c
+            elif c == '\\' and next(word, None) == "'":
+                value.append("'")
+            else:
+                return False
+        elif c == quote:
+            quote = ''
+        elif quote == '"' and c == '\\':
+            escaped = next(word, None)
+            if not escaped or escaped not in '\\$"`':
+                return False
+            value.append(escaped)
+        elif quote == '"' and c in '!$`':
+            return False
+        else:
+            value.append(c)
+    return not quote and ''.join(value) == expected
+
+
 def check_stage(t):
     # Offline equivalent of review-state.js. Never infer a pass from a reply.
     v, status = t.get('verdict') or {}, t.get('status')
@@ -410,6 +442,11 @@ def check_stage(t):
                 or (not commands and t.get('checkKind') != 'independent')
                 or any(not isinstance(c, dict) or isinstance(c.get('exitCode'), bool) or c.get('exitCode') != 0 or c.get('status') != 'completed' for c in commands)):
             return 'blocked'
+        if t.get('phase') or record.get('scriptRetry'):
+            required = record.get('required')
+            if not isinstance(required, list) or not required or any(
+                    not any(checked_command(c.get('command'), cmd) for c in commands) for cmd in required):
+                return 'blocked'
     return 'passed' if status == 'done' and v.get('kind') == 'pass' and v.get('execution', 'done') == 'done' else 'blocked'
 
 
@@ -423,6 +460,8 @@ def review_status(state):
                                       sources=task.get('dependencies', []))
             if task.get('verdict'):
                 reviews[task['id']]['execution'] = execution_status(task)
+                if task['verdict'].get('severity'):
+                    reviews[task['id']]['severity'] = task['verdict']['severity']
                 if task['verdict'].get('recheck'):
                     reviews[task['id']]['recheck'] = True
     pending = [key for key, review in reviews.items() if review.get('stage') in ('checking', 'reworking')]
@@ -479,6 +518,93 @@ def diagnose(run, state):
                 files=files, reason=reason, next='先核对原看板或历史记录，不要重复派工。')
 
 
+def has_git_baseline(workspace):
+    env = os.environ.copy()
+    for key in ('GIT_DIR', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE', 'GIT_WORK_TREE'):
+        env.pop(key, None)
+    try:
+        result = subprocess.run(['git', '-C', str(workspace), 'rev-parse', '--is-inside-work-tree',
+                                 '--verify', 'HEAD^{commit}'], env=env, timeout=10,
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return result.returncode == 0 and result.stdout.startswith(b'true\n')
+
+
+def parallel_base(workspace):
+    env = os.environ.copy()
+    for key in ('GIT_DIR', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE', 'GIT_WORK_TREE'):
+        env.pop(key, None)
+    def git(*args):
+        return subprocess.check_output(['git', '-C', str(workspace), *args], env=env,
+                                       timeout=10, stderr=subprocess.DEVNULL).strip()
+    try:
+        base = git('rev-parse', '--verify', 'HEAD^{commit}')
+        if not git('status', '--porcelain', '--untracked-files=normal', '--', '.', ':(exclude)work/codex-swarm'):
+            return base.decode('ascii')
+    except (OSError, subprocess.SubprocessError, UnicodeError):
+        pass
+    return None
+
+
+def select_route(args, workspace):
+    # The current chat supplies project facts. Never parse the goal as flags,
+    # infer authorization from prose, or call a model to classify a request.
+    units = args.parallel_units or 1
+    review = args.needs_review or args.shared_core or bool(args.regression)
+    choice = args.strategy or 'auto'
+    base, fallback = None, None
+    if choice == 'auto' and units > 1 and not args.shared_core:
+        if args.lightweight:
+            fallback = '整体工作量小，分工和复核开销可能超过直接完成'
+        elif args.heavy_units < 2:
+            fallback = '不足两组重任务，预计并行节省难覆盖规划、交接和联合验收'
+        elif args.max_parallel == 1:
+            fallback = '并发上限为 1，无法同时派工'
+        elif args.write and args.turn_budget is not None and args.turn_budget < 4:
+            fallback = '预算不足以同时安排蜂后、两名开发和验收'
+        elif args.write:
+            base = parallel_base(workspace)
+            if not base:
+                fallback = '未确认干净的 Git 基线，无法隔离并行写入'
+    if choice != 'auto':
+        selected, reason = choice, '按明确指定的模式执行'
+    elif units > 1 and not args.shared_core and not fallback:
+        selected, reason = 'swarm', f'{units} 组独立工作中有 {args.heavy_units} 组重任务，预计并行收益足以覆盖协调成本'
+    elif review and args.write:
+        selected = 'independent'
+        reason = '多处修改共用核心逻辑，集中开发再独立验收' if args.shared_core else '改动需要独立验证，交给一人开发并复核'
+    elif review:
+        selected, reason = 'swarm', '只读任务需要独立核对，不启动写入岗'
+    else:
+        selected, reason = 'direct', '没有可独立拆分的交付或额外复核需求，当前聊天直接处理'
+    if fallback:
+        reason = fallback + ('，保留独立验证' if review else '，当前聊天直接处理')
+    if selected == 'swarm' and args.write and units > 1:
+        review = True
+    if selected == 'direct' and review:
+        reason += '，仅做本地自测，未安排独立复核'
+    blocker = None
+    if selected == 'independent':
+        review = True
+        if not args.write:
+            blocker = '独立验收需要已授权的 --write'
+        elif not args.regression:
+            blocker = '独立验收缺少已授权、可在只读快照中执行的 --regression 命令'
+        elif args.turn_budget is not None and args.turn_budget < 3:
+            blocker = '独立验收至少需要开发、盲审和回归三轮'
+        elif not has_git_baseline(workspace):
+            blocker = '独立验收需要有提交的 Git 工作区，请核对 HEAD'
+        elif fallback and not parallel_base(workspace):
+            blocker = '请确认验收输入已在干净的 Git 基线中，不能跳过复核'
+    capacity = min(units, args.max_parallel or units) if base else None
+    if capacity:
+        reason += f'，隔离写入并发上限 {capacity}'
+    return dict(heavyUnits=args.heavy_units, lightweight=args.lightweight, parallelBase=base, writerCapacity=capacity,
+                selected=selected, requested=choice, reason=reason, ready=not blocker,
+                blocker=blocker, parallelUnits=units, sharedCore=args.shared_core, needsReview=review)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     version, protocol = ENGINE_VERSION, PACKAGE['panelProtocol']
@@ -511,8 +637,57 @@ def main():
     presentation = parser.add_mutually_exclusive_group()
     presentation.add_argument('--no-open', action='store_true')
     presentation.add_argument('--panel', action='store_true', help='Print one-time URL for the Codex side panel')
+    parser.add_argument('--independent', action='store_true', help='One Git writer, blind check, then fixed regression in isolated read-only snapshots')
+    parser.add_argument('--regression', action='append', help='Exact authorized check command, repeatable with --independent')
+    parser.add_argument('--review-model', help='Available model ID for both read-only checks')
+    parser.add_argument('--plan-repairs', type=int, choices=[0,1,2], help='Extra planner attempts on correctable errors (default 2)')
+    parser.add_argument('--strategy', choices=['auto','direct','independent','swarm'],
+                        help='New goals only. Auto uses task facts supplied by the current chat')
+    parser.add_argument('--heavy-units', type=int, help='Independent multi-stage or long-running units with a clear payoff from parallel work')
+    parser.add_argument('--lightweight', action='store_true', help='A short single-author pass covers the whole bundle')
+    parser.add_argument('--parallel-units', type=int, help='Number of independently deliverable units, not files or workers')
+    parser.add_argument('--shared-core', action='store_true', help='Complex changes share one invariant or state machine')
+    parser.add_argument('--needs-review', action='store_true', help='Require an independent check')
+    parser.add_argument('--explain-route', action='store_true', help='Preview the decision without creating a run')
     args = parser.parse_args()
+    routed = (args.strategy or args.explain_route or args.independent or
+              args.parallel_units is not None or args.shared_core or args.needs_review or args.lightweight or args.heavy_units is not None)
     workspace = args.workspace.resolve(strict=True)
+    routing = None
+    if routed:
+        if (args.history or args.open_history is not None or args.resume or args.resume_chat or args.diagnose
+                or args.status or args.chat_status or args.continue_file or args.begin_file or args.to or args.bind_chat):
+            parser.error('三档选择仅适用于新目标，原任务沿用原分工')
+        if args.parallel_units is not None and args.parallel_units < 1:
+            parser.error('--parallel-units 至少为 1')
+        args.heavy_units = args.heavy_units or 0
+        if not 0 <= args.heavy_units <= (args.parallel_units or 1):
+            parser.error('--heavy-units 必须介于 0 和独立交付组数之间')
+        if args.lightweight and args.heavy_units:
+            parser.error('轻量任务不能同时包含重任务')
+        if args.independent:
+            if args.strategy not in (None, 'independent'):
+                parser.error('--independent 和 --strategy 冲突')
+            args.strategy = 'independent'
+        if not args.explain_route and not (args.goal_file or (args.goal or '').strip()):
+            parser.error('新任务需要 --goal 或 --goal-file')
+        routing = select_route(args, workspace)
+        args.independent = routing['selected'] == 'independent'
+        if args.plan_repairs is not None and routing['selected'] != 'swarm':
+            parser.error('--plan-repairs 只用于蜂后规划')
+        if not args.explain_route and routing['blocker']:
+            parser.error(routing['blocker'])
+    if args.plan_repairs is not None and not (args.explain_route or args.goal_file or (args.goal or '').strip()):
+        parser.error('规划纠错设置需要新任务 --goal 或 --goal-file')
+    if not args.independent and (args.regression or args.review_model is not None):
+        parser.error('固定回归和验收模型只适用于独立验收，请核对 --strategy independent')
+    if args.review_model is not None and not args.review_model.strip():
+        parser.error('--review-model 不能为空')
+    if any(not c.strip() or len(c)>4096 or '\n' in c or '\r' in c for c in args.regression or []):
+        parser.error('回归命令须为非空单行，最多 4096 个字符')
+    if routing and (args.explain_route or routing['selected'] == 'direct'):
+        print(json.dumps(routing, ensure_ascii=False))
+        return
     link = chat_link(workspace)
     if args.diagnose:
         if (args.write or args.begin_file or args.continue_file or args.to or args.bind_chat or args.panel or args.no_open
@@ -586,7 +761,7 @@ def main():
             if run:
                 state = read(run / 'state.json')
                 summary = dict(run=str(run), reopen=reopen_command(run), usage=state.get('usage'), goal=state.get('goal') or state.get('initialGoal'),
-                               mode=state['mode'], swarmVersion=state.get('swarmVersion'), idleSeconds=state.get('idleSeconds'),
+                               mode=state['mode'], routing=state.get('routing'), swarmVersion=state.get('swarmVersion'), idleSeconds=state.get('idleSeconds'),
                                backendIdleSeconds=state.get('backendIdleSeconds', 30),
                                turnsUsed=state.get('turnsUsed', 0), turnBudget=state.get('turnBudget'),
                                maxReworks=state.get('maxReworks'),
@@ -608,7 +783,7 @@ def main():
         parser.error('--begin-file requires --resume')
     if args.status:
         s = read(args.status / 'state.json')
-        print(json.dumps({**review_status(s), **{k: s.get(k) for k in ('goal','paused','planner','tasks','usage','swarmVersion','turnsUsed','parallelLimit','turnBudget','maxReworks','cooldownUntil','recoveryLimit')}, 'connection':s.get('connection','正在连接'), 'queenSettings':s.get('queenSettings'), 'stallSeconds':s.get('stallSeconds',180), 'messages':s.get('messages',[]),
+        print(json.dumps({**review_status(s), **{k: s.get(k) for k in ('goal','paused','planner','tasks','usage','routing','independent','planRepairLimit','swarmVersion','turnsUsed','parallelLimit','turnBudget','maxReworks','cooldownUntil','recoveryLimit')}, 'connection':s.get('connection','正在连接'), 'queenSettings':s.get('queenSettings'), 'stallSeconds':s.get('stallSeconds',180), 'messages':s.get('messages',[]),
                           'idleSeconds':s.get('idleSeconds'), 'backendIdleSeconds':s.get('backendIdleSeconds',30), 'pendingProgress':s.get('pendingProgress',[]), 'unsent':s.get('unsent',[])}, ensure_ascii=False))
         return
     try:
@@ -622,10 +797,12 @@ def main():
                                      and run.parent != workspace.resolve() / 'work' / 'codex-swarm'):
             parser.error('工作区或运行目录已移动，请核对原路径')
     else:
+        goal = args.goal_file.read_text() if args.goal_file else args.goal
+        if (routing or args.independent or args.plan_repairs is not None) and not (goal or '').strip():
+            parser.error('目标不能为空')
         run = workspace / 'work' / 'codex-swarm' / (time.strftime('%Y%m%d-%H%M%S') + '-' + uuid4().hex[:6])
         run.mkdir(mode=0o700, parents=True)
-        goal = args.goal_file.read_text() if args.goal_file else args.goal
-        state = dict(cwd=str(workspace), mode='workspace-write' if args.write else 'read-only',
+        state = dict(cwd=str(workspace), gradedReviews=True, mode='workspace-write' if args.write else 'read-only',
                      maxReworks=2 if args.max_reworks is None else args.max_reworks,
                      parallelLimit=args.max_parallel, turnBudget=args.turn_budget, chatProfile=chat_profile(),
                      defaultModel=(args.default_model or os.getenv('CODEX_SWARM_DEFAULT_MODEL', '')).strip(),
@@ -633,6 +810,13 @@ def main():
                      idleSeconds=3600 if args.idle_seconds is None else args.idle_seconds,
                      backendIdleSeconds=args.backend_idle_seconds or 30,
                      initialGoal=goal, goal='', tasks=[], planner=None, paused=False, version=1)
+        if routing:
+            state['routing'] = routing
+            print(json.dumps(routing, ensure_ascii=False), flush=True)
+        if args.independent:
+            state['independent'] = dict(commands=list(dict.fromkeys(c.strip() for c in args.regression)), model=args.review_model)
+        else:
+            state['planRepairLimit'] = 2 if args.plan_repairs is None else args.plan_repairs
         file = run / 'state.json'
         file.touch(mode=0o600)
         file.write_text(json.dumps(state))

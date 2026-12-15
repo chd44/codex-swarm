@@ -33,19 +33,28 @@ function verified(state,t) {
     throw Error('工作树路径或 Git 登记已变化，请检查后再操作');
   return dir;
 }
+export function verifyParallelBase(state){
+  const expected=state.routing?.parallelBase;
+  if(!expected)return;
+  if(value(state.cwd,['rev-parse','--verify','HEAD^{commit}'])!==expected||
+     value(state.cwd,['--no-literal-pathspecs','status','--porcelain','--untracked-files=normal','--','.',':(exclude)work/codex-swarm']))
+    throw Error('并行基线已变化，请重新确认分工');
+}
+
 export function taskCwd(state,t) {
   if(t.reviewOf||t.checkKind==='combined')return snapshotCwd(state,t);
   if(t.worktreeDiscarded)throw Error('该工作树已丢弃，请显式重跑成员以从当前 HEAD 重建');
   if(!t.worktree && (state.mode!=='workspace-write' || t.workspace!=='worktree'))return state.cwd;
   let root;
   try { root=value(state.cwd,['rev-parse','--show-toplevel']); }
-  catch(e){if(!t.worktree && e.message.includes('not a git repository'))return state.cwd;throw e;}
+  catch(e){if(!state.routing?.parallelBase&&!t.worktree && e.message.includes('not a git repository'))return state.cwd;throw e;}
   const subdir=path.relative(fs.realpathSync(root),fs.realpathSync(state.cwd));
   let dir;
   const newTree=!t.worktree;
   if(t.worktree){
     dir=verified(state,t);
   }else{
+    verifyParallelBase(state);
     dir=location(state,t);
     const base=value(root,['rev-parse','--verify','HEAD^{commit}']);
     if(fs.existsSync(dir))throw Error('工作树目标目录已存在，请先检查');
@@ -133,13 +142,35 @@ export function jointSnapshot(state,sources){
 
 // An earlier manual application may have advanced one writer's baseline.
 // Accept it only while the reviewed files still match the actual workspace.
-export function checkJoint(state,task){
+export function reportStamp(state,id){
+  const t=state.tasks.find(w=>w.id===id);
+  if(!t||t.workspace!=='read-only'||t.status!=='done'||!t.turn||
+     ((t.reviewOf||t.checkKind)&&t.verdict?.kind!=='pass'))throw Error('@'+id+' 的报告未就绪');
+  return createHash('sha256').update(JSON.stringify([id,t.turn,t.result,t.verdict,t.snapshot?.revision])).digest('hex');
+}
+export function checkJoint(state,task,seen=new Map()){
+  if(seen.get(task)==='checked')return;
+  if(seen.has(task))throw Error('联合验收的来源存在循环');
+  seen.set(task,'checking');
   const parts=task.snapshot?.parts;
-  if(!parts?.length||parts.length!==task.dependencies.length)throw Error('联合验收缺少来源记录');
+  const code=task.codeSources||task.dependencies;
+  if(task.reportSources){
+    const reports=task.reportSources;
+    if(!task.codeSources||reports.length!==task.snapshot?.reports?.length||
+      new Set([...code,...reports]).size!==task.dependencies.length||
+      task.dependencies.some(id=>!code.includes(id)&&!reports.includes(id))||
+      reports.some((id,i)=>reportStamp(state,id)!==task.snapshot.reports[i]))
+      throw Error('只读报告已变化，请重新联合验收');
+    for(const id of reports){
+      const upstream=state.tasks.find(x=>x.id===id);
+      if(upstream.checkKind==='combined')checkJoint(state,upstream,seen);
+    }
+  }
+  if(!parts?.length||parts.length!==code.length)throw Error('联合验收缺少来源记录');
   snapshotCwd(state,task);
   for(const [i,p] of parts.entries()){
     const w=state.tasks.find(x=>x.id===p.id);
-    if(!w?.worktree||w.id!==task.dependencies[i]||w.status!=='done'||w.worktreeDiscarded)
+    if(!w?.worktree||w.id!==code[i]||w.status!=='done'||w.worktreeDiscarded)
       throw Error('联合验收的来源已变化');
     const delta=review(state,w);
     if(delta.revision===p.revision&&delta.tree===p.tree)continue;
@@ -154,6 +185,7 @@ export function checkJoint(state,task){
     }
     throw Error('@'+w.id+' 的改动已变化，请重新联合验收');
   }
+  seen.set(task,'checked');
 }
 function exportSnapshot(state,dir,{revision,tree,files}){
   const root=fs.realpathSync(value(state.cwd,['rev-parse','--show-toplevel']));

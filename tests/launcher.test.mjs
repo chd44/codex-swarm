@@ -1119,7 +1119,151 @@ test('same release but stale build cannot run a new request',async ctx=>{
   await b.open();
   assert.notEqual(a.read().pid,b.read().pid);
   await assert.rejects(a.follow('must not start'),/其他版本/);
-  assert.equal((await b.view()).engineBuild,2);
+  assert.equal((await b.view()).engineBuild,5);
   assert.deepEqual(f.calls(),[]);
   await b.close();await a.close();
+});
+
+test('independent CLI validates setup and saved command evidence like the panel',ctx=>{
+  const dir=mkdtempSync(path.join(tmpdir(),'swarm-single-'));
+  ctx.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const run=(...args)=>spawnSync('python3',['-B',launcher,'--workspace',dir,...args],{encoding:'utf8'});
+  for(const args of [['--independent'],['--regression','check'],['--plan-repairs','3'],
+    ['--independent','--write','--regression','test','--turn-budget','2']]){
+    assert.equal(run('--goal','build',...args).status,2);
+  }
+  const tasks=["/bin/zsh -lc 'node test.js'","node test.js || true"].map((command,i)=>({
+    id:'check'+i,phase:'regression',status:'done',turn:'x',reviewOf:'build',
+    verdict:{kind:'pass',execution:'done',turn:'x',revision:'rev'},
+    snapshot:{revision:'rev',required:['node test.js'],commands:[{command,exitCode:0,status:'completed'}]}}));
+  writeFileSync(path.join(dir,'state.json'),JSON.stringify({tasks,independent:{commands:['node test.js']}}));
+  const report=run('--status',dir);
+  assert.equal(report.status,0,report.stderr);
+  const result=JSON.parse(report.stdout);
+  assert.deepEqual(result.independent.commands,['node test.js']);
+  assert.deepEqual(tasks.map(t=>result.reviews[t.id].stage),['passed','blocked']);
+  assert.deepEqual(tasks.map(t=>reviewStage(t)),['passed','blocked']);
+});
+
+test('three strategies use structural facts, respect overrides and never launch during preview',ctx=>{
+  const dir=mkdtempSync(path.join(tmpdir(),'swarm-route-'));
+  ctx.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const cli=(...args)=>spawnSync('python3',['-B',launcher,'--workspace',dir,...args],{encoding:'utf8'});
+  const preview=(...args)=>{
+    const r=cli('--explain-route',...args);
+    assert.equal(r.status,0,r.stderr);
+    return JSON.parse(r.stdout);
+  };
+  const parallel=['--parallel-units','3'],core=['--shared-core','--write'],fixed=['--regression','node tests/known.js'];
+  for(const [mode,args] of [
+    ['direct',[]],['direct',['--write']],['direct',['--strategy','direct',...parallel]],
+    ['direct',parallel],['swarm',[...parallel,'--heavy-units','2']],['swarm',['--needs-review']],['independent',['--write',...parallel,'--needs-review']],
+    ['swarm',['--strategy','swarm',...core]],['independent',core],
+    ['independent',[...parallel,...core]],['independent',['--write','--needs-review']],
+    ['independent',['--strategy','independent','--write',...parallel]]
+  ]){
+    const route=preview(...args);
+    assert.equal(route.selected,mode,args.join(' '));assert.ok(route.reason);
+    assert.equal(route.ready,mode!=='independent');
+  }
+  assert.equal(preview(...parallel,'--write').selected,'direct');
+  assert.equal(preview(...parallel,'--write','--lightweight','--needs-review').selected,'independent');
+  assert.equal(preview(...parallel,'--lightweight').selected,'direct');
+  assert.equal(preview(...parallel,'--lightweight','--strategy','swarm').selected,'swarm');
+  assert.equal(preview('--strategy','direct',...core).selected,'direct');
+  assert.equal(preview('--strategy','independent',...fixed).ready,false);
+  assert.equal(cli('--strategy','swarm','--independent','--goal','conflict').status,2);
+  assert.match(preview(...core,...fixed).blocker,/Git/);
+  assert.match(preview(...core).blocker,/regression/);
+  assert.match(preview(...core,...fixed,'--turn-budget','2').blocker,/三轮/);
+  assert.equal(cli('--strategy','auto','--goal','fix',...core,...fixed).status,2);
+  for(const flags of [['--history'],['--resume-chat'],['--status',dir],['--diagnose']])
+    assert.equal(cli('--strategy','auto',...flags).status,2);
+  assert.equal(cli('--explain-route','--parallel-units','0').status,2);
+  const plain=cli('--strategy','auto','--write','--goal','把文案中的“全员并行”改成“独立验收”');
+  assert.equal(plain.status,0,plain.stderr);
+  assert.equal(JSON.parse(plain.stdout).selected,'direct');
+  assert.deepEqual(readdirSync(dir),[]);
+  for(const args of [['init','-q'],['-c','user.name=Tester','-c','user.email=test@example.invalid','commit','--allow-empty','-qm','base']])
+    assert.equal(spawnSync('git',['-c','core.hooksPath=/dev/null','-C',dir,...args]).status,0);
+  const heavy=[...parallel,'--heavy-units','2'];
+  assert.equal(preview(...parallel,'--write').selected,'direct');
+  assert.equal(preview(...parallel,'--write','--heavy-units','1').selected,'direct');
+  assert.equal(preview(...parallel,'--write','--needs-review',...fixed).selected,'independent');
+  assert.equal(preview(...heavy,...core,...fixed).selected,'independent');
+  assert.equal(preview(...parallel,'--strategy','swarm').selected,'swarm');
+  for(const flags of [['--heavy-units','-1'],['--heavy-units','4'],['--heavy-units','2','--lightweight']])
+    assert.equal(cli('--explain-route',...parallel,...flags).status,2);
+  const ready=preview(...heavy,'--write','--max-parallel','2');
+  assert.equal(ready.heavyUnits,2);
+  assert.equal(ready.writerCapacity,2);assert.equal(ready.selected,'swarm');assert.equal(ready.needsReview,true);
+  for(const flags of [['--max-parallel','1'],['--turn-budget','3']])
+    assert.equal(preview(...heavy,'--write',...flags).selected,'direct');
+  writeFileSync(path.join(dir,'pending'),'pending');
+  assert.equal(preview(...heavy,'--write').selected,'direct');
+  assert.equal(preview(...heavy,'--write','--needs-review',...fixed).ready,false);
+});
+
+test('actual launch uses the automatic decision, preserves binding for direct and bypasses queen for coupled work',async ctx=>{
+  const f=sharedFixture(ctx),workspace=path.join(f.cwd,'repo'),a=f.fixture('route',workspace);
+  const git=(...args)=>{
+    const p=spawnSync('git',['-c','core.hooksPath=/dev/null','-C',workspace,...args],{encoding:'utf8'});
+    assert.equal(p.status,0,p.stderr);
+  };
+  git('init','-q');
+  writeFileSync(path.join(workspace,'known.js'),'process.exit(0)');
+  git('add','known.js');git('-c','user.name=Test','-c','user.email=test@example.invalid','commit','-qm','fixture');
+  const goal=path.join(f.cwd,'new-goal.txt');writeFileSync(goal,'KEEP_RUNNING');
+  const launch=(...flags)=>a.cli('--strategy','auto','--goal-file',goal,'--no-open',...flags);
+  await launch('--write');
+  assert.equal((await a.cli('--chat-status')).run,a.run);assert.equal(f.calls().length,0);
+  for(const [mode,flags] of [
+    ['independent',['--write','--shared-core','--regression','node known.js']],
+    ['swarm',['--parallel-units','2','--needs-review']]
+  ]){
+    const before=f.calls().filter(e=>e.event==='turn').length;
+    await launch(...flags);
+    await until(()=>f.calls().filter(e=>e.event==='turn').length>before,'no first turn');
+    const status=await a.cli('--chat-status');
+    assert.equal(status.routing.selected,mode);
+    const info=await a.cli('--status',status.run);
+    assert.equal(JSON.parse(readFileSync(path.join(status.run,'state.json'))).gradedReviews,true);
+    assert.deepEqual(info.routing,status.routing);
+    const turns=f.calls().filter(e=>e.event==='turn').slice(before);
+    assert.equal(turns.length,1);
+    if(mode==='independent'){
+      assert.deepEqual(info.tasks.map(t=>t.id),['build','blind','regression']);
+      assert.equal(info.planner.thread,null);assert.match(turns[0].text,/单人|本工作树/);
+    }else{
+      assert.match(turns[0].text,/调度员/);assert.equal(info.planRepairLimit,2);
+      assert.match(turns[0].text,/必须安排只读/);
+    }
+    const s=JSON.parse(readFileSync(path.join(status.run,'session.json')));
+    const res=await fetch(s.url+'/action',{method:'POST',headers:{Authorization:'Bearer '+s.token},body:JSON.stringify({op:'close'})});
+    assert.equal(res.status,200);
+    await until(()=>!existsSync(path.join(status.run,'session.json')),'not detached');
+  }
+});
+
+test('mixed quote wrappers must decode to one exact argument in both live and offline review',async()=>{
+  const {matchesCommand}=await import('../skills/codex-swarm/scripts/review-state.js');
+  const expected="node -e 'if(!ok)fail()'";
+  const actual="/bin/zsh -c \"node -e 'if(\"'!ok)fail()'\"'\"";
+  const cases=[
+    [actual,expected,true],
+    ["/bin/bash -lc 'node smoke.cjs'",'node smoke.cjs',true],
+    ["/bin/sh -c 'node -e '\\''x'\\'''","node -e 'x'",true],
+    [actual+' || true',expected,false],[actual+' "more"',expected,false],
+    [actual.slice(0,-1),expected,false],[actual,expected+' ',false],
+    ['/bin/sh -c "echo $HOME"','echo $HOME',false],
+    ['/bin/sh -c "echo $(date)"','echo $(date)',false],
+    ['/bin/sh -c "echo \\$HOME"','echo $HOME',true],
+    ['/bin/sh -c "echo \\n"','echo n',false]
+  ];
+  const p=spawnSync('python3',['-B','-c',
+    'import json,sys,runpy;f=runpy.run_path(sys.argv[1])["checked_command"];print(json.dumps([f(a,b) for a,b,_ in json.load(sys.stdin)]))',launcher],
+    {encoding:'utf8',input:JSON.stringify(cases)});
+  assert.equal(p.status,0,p.stderr);
+  assert.deepEqual(cases.map(([a,b])=>matchesCommand(a,b)),cases.map(x=>x[2]));
+  assert.deepEqual(JSON.parse(p.stdout),cases.map(x=>x[2]));
 });

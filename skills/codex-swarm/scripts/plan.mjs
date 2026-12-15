@@ -34,7 +34,7 @@ function checkShape(item,schema,strict){
   }
 }
 
-export function expandPlan(plan,partial=false,goal=''){
+export function expandPlan(plan,partial=false,goal='',deferReview=false){
   if(!plan||typeof plan!=='object'||Array.isArray(plan)||Object.keys(plan).some(k=>!Object.hasOwn(planSchema.properties,k))||
      (plan.title!=null&&typeof plan.title!=='string')||(!partial&&!Array.isArray(plan.tasks))||
      ['handoffs','batches','tasks'].some(k=>k in plan&&!Array.isArray(plan[k])))throw Error('计划格式无效');
@@ -91,7 +91,7 @@ export function expandPlan(plan,partial=false,goal=''){
     checkShape(item,single,partial);
     add(item);
   }
-  if(!partial&&plan.review?.needed&&!tasks.some(t=>t.assignment==='verifier'&&t.workspace==='read-only'))
+  if(!partial&&!deferReview&&plan.review?.needed&&!tasks.some(t=>t.assignment==='verifier'&&t.workspace==='read-only'))
     throw Error('已明确需要独立复核，却没有安排只读复核。请调整分工或说明受限条件');
   return tasks;
 }
@@ -144,4 +144,64 @@ export class PlanReader {
     }
     return snapshot;
   }
+}
+
+// Only a complete, unambiguous roster is repairable. Never guess a missing
+// task body or a permission. Keep the task contracts fixed across attempts.
+export function planIssues(tasks,review,verifyWrites=false){
+  const issues=[],ids=new Set(tasks.map(t=>t.id));
+  if(ids.size!==tasks.length||tasks.length>20||!review)return issues;
+  const edges=new Map(tasks.map(t=>[t.id,t.dependencies]));
+  const visits=(id,target,seen)=>{
+    if(id===target)return true;
+    if(seen.has(id))return false;
+    seen.add(id);
+    return edges.get(id)?.some(x=>visits(x,target,seen));
+  };
+  for(const t of tasks){
+    const seen=new Set();
+    for(const id of t.dependencies){
+      if(seen.has(id))issues.push([t.id,'依赖重复',id]);
+      else if(!ids.has(id))issues.push([t.id,'依赖不存在',id]);
+      else if(visits(id,t.id,new Set()))issues.push([t.id,'循环依赖',id]);
+      seen.add(id);
+    }
+  }
+  const checks=tasks.filter(t=>t.assignment==='verifier'&&t.workspace==='read-only');
+  if(review.needed&&!checks.length)issues.push(['@plan','缺少只读独立复核']);
+  if(verifyWrites&&checks.length){
+    const covered=new Set(checks.flatMap(t=>t.dependencies));
+    const missed=tasks.filter(t=>t.assignment!=='verifier'&&t.workspace!=='read-only'&&!covered.has(t.id));
+    if(missed.length)issues.push(['@plan','缺少实际交付的只读复核',...missed.map(t=>t.id)]);
+  }
+  return issues;
+}
+
+export function assertCorrection(original,plan,tasks){
+  if(!original)return;
+  const {contracts,review,affected}=original;
+  if(review.needed!==plan.review?.needed||review.reason!==plan.review.reason)
+    throw Error('纠错不能改变复核要求');
+  if(tasks.length>contracts.length+1||contracts.some((x,i)=>x.id!==tasks[i]?.id))
+    throw Error('纠错不得更换原岗位或调整顺序，最多追加一个缺失的只读复核');
+  for(const t of tasks){
+    const prior=contracts.find(x=>x.id===t.id);
+    if(!prior){
+      if(!affected.includes('@plan')||t.assignment!=='verifier'||t.workspace!=='read-only')
+        throw Error('纠错不能追加无关岗位');
+      continue;
+    }
+    const coverage=original.issues.find(([,kind])=>kind==='缺少实际交付的只读复核');
+    const canExtend=coverage&&prior.assignment==='verifier'&&prior.dependencies.length>0&&
+      t.dependencies.every(id=>prior.dependencies.includes(id)||coverage.slice(2).includes(id));
+    if(['title','workspace','role','assignment','model','effort','instruction'].some(k=>t[k]!==prior[k])||
+      (!canExtend&&!affected.includes(t.id)&&JSON.stringify(t.dependencies)!==JSON.stringify(prior.dependencies)))
+      throw Error('纠错改变了原任务约定：'+t.id);
+    const removable=new Set(original.issues.filter(([id,kind])=>id===t.id&&kind!=='依赖重复').map(x=>x[2]));
+    if(prior.dependencies.some(id=>!removable.has(id)&&!t.dependencies.includes(id)))
+      throw Error('纠错不能删除有效依赖：'+t.id);
+    if(t.assignment==='verifier'&&prior.dependencies.length&&!t.dependencies.length)
+      throw Error('纠错不能清空验收来源');
+  }
+  if(contracts.some(x=>!tasks.some(t=>t.id===x.id)))throw Error('纠错不能移除已有岗位');
 }

@@ -30,6 +30,7 @@ async function setup(ctx,{nested=false,repo=true,count=1,extra=[],review,custom,
   };
   const s={cwd,runDir,mode:'workspace-write',tasks:[],version:0,connection:'ready',
     models:[{id:'one',default:true}],...config};
+  if(config.routing?.parallelBase==='fixture')s.routing.parallelBase=git('rev-parse','HEAD').trim();
   const h=new Swarm(api,s,()=>{});
   await h.begin('Build and verify independently.');
   function emit(t,method,p){api.emit('notice',method,{threadId:t.thread,turnId:t.turn,...p});}
@@ -40,7 +41,7 @@ async function setup(ctx,{nested=false,repo=true,count=1,extra=[],review,custom,
   }
   const spec=(id,workspace,assignment,dependencies=[])=>({id,title:id,instruction:'task '+id,role:assignment==='worker'?'builder':'verifier',assignment,workspace,model:'one',effort:null,dependencies});
   const specs=custom?.(spec)??[spec('build','worktree','worker'),...Array.from({length:count},(_,i)=>spec('qa'+i,'read-only','verifier',['build'])),...extra];
-  await finish(s.planner,JSON.stringify({title:'code',review,tasks:specs}));
+  if(!s.independent)await finish(s.planner,JSON.stringify({title:'code',review,tasks:specs}));
   const [b,v,v2]=s.tasks;
   const dirs=()=>calls.filter(c=>c.method==='thread/start').map(c=>c.p.cwd);
   function write(content='changed'){
@@ -1068,4 +1069,298 @@ for(const outcome of ['first','last','return','changed'])test('joint sources sta
   if(outcome==='changed')f.put(f.dirs()[1],'tracked','edited');
   await vote(f,joint,'通过');
   assert.equal((await diff()).canApply,outcome!=='changed');
+});
+
+const direct={independent:{commands:['node tests/known.js']},models:[{id:'one',default:true},{id:'gpt-6.2-sol',efforts:['high']}]};
+async function directVote(f,v,command,kind='通过'){
+  const cwd=taskCwd(f.s,v);
+  f.emit(v,'item/completed',{item:{id:'run-'+v.turn,type:'commandExecution',cwd,command,status:kind==='通过'?'completed':'failed',exitCode:kind==='通过'?0:1}});
+  const witness=v.phase==='blind'?'反例命令 '+command+'\n':'';
+  await f.finish(v,witness+'验收 '+v.snapshot.revision.slice(0,12)+' '+kind+' boundary proof');
+}
+test('independent mode skips planner, hides writer and regression, gates the identical revision',async ctx=>{
+  const f=await setup(ctx,direct),{s,b,v,v2,h}=f;
+  assert.equal(s.planner.thread,null);assert.equal(f.dirs().length,1);
+  assert.equal(v.status,'queued');assert.equal(b.model,'one');
+  f.put(b.worktree.path,'tracked','first');await f.finish(b,'secret proof\n@blind trust me');
+  assert.equal(s.messages.length,0);
+  assert.equal(v.model,'gpt-6.2-sol');assert.equal(v.effort,'high');
+  assert.equal(v.status,'running');assert.equal(v2.status,'queued');
+  assert.doesNotMatch(h.prompt(v),/secret proof|trust me|known.js/);
+  await assert.rejects(h.action({op:'steer',id:'blind',text:'hint'}),/固定/);
+  await directVote(f,v,'node -e test');
+  assert.equal(v2.status,'running');assert.equal(v.snapshot.revision,v2.snapshot.revision);
+  assert.notEqual(v.thread,v2.thread);
+  assert.doesNotMatch(h.prompt(v2),/secret proof/);
+  assert.match(h.prompt(v2),/known.js/);
+  await directVote(f,v2,"/bin/zsh -lc 'node tests/known.js'");
+  assert.equal(b.acceptance.stage,'passed',b.acceptance.reason);
+  assert.equal((await h.action({op:'worktree_diff',id:b.id})).canApply,true);
+  assert.equal(s.turnsUsed,3);
+});
+test('independent mode will not accept a missing or substituted fixed command',async ctx=>{
+  const f=await setup(ctx,direct);
+  f.put(f.b.worktree.path,'tracked','one');await f.finish(f.b);
+  await directVote(f,f.v,'node -e probe');
+  await directVote(f,f.v2,'node tests/known.js || true');
+  assert.equal(f.v2.verdict.kind,'blocked');
+  assert.equal(f.b.acceptance.stage,'blocked');
+});
+test('independent return keeps the writer tree and requires replaying the counterexample',async ctx=>{
+  const f=await setup(ctx,direct),{b,v,v2}=f,tree=b.worktree.path;
+  f.put(tree,'tracked','bad');await f.finish(b);
+  await directVote(f,v,'node probe.js','退回');
+  await directVote(f,v2,'node tests/known.js');
+  assert.equal(b.reworkCount,1);assert.equal(b.worktree.path,tree);
+  f.put(tree,'tracked','fixed');await f.finish(b);
+  assert.deepEqual(v.snapshot.required,['node probe.js']);
+  await directVote(f,v,'node probe.js');
+  await directVote(f,v2,'node tests/known.js');
+  assert.equal(b.acceptance.stage,'passed');
+  assert.equal(f.s.turnsUsed,6);
+});
+test('reports stay out of combined code and invalidate a prior pass on change',async ctx=>{
+  const f=await combined(ctx,{custom:spec=>[
+    spec('a','worktree','worker'),spec('audit','read-only','worker'),
+    spec('joint','read-only','verifier',['audit','a'])]});
+  const {s,h,b,v:audit,v2:joint}=f;
+  assert.equal(s.planner.status,'done',s.planner.error);
+  f.put(b.worktree.path,'tracked','new');await f.finish(b);
+  assert.equal(joint.status,'queued');await f.finish(audit,'reference only');
+  assert.deepEqual(joint.snapshot.parts.map(p=>p.id),['a']);
+  assert.match(h.prompt(joint),/reference only/);
+  await vote(f,joint,'通过');
+  const diff=()=>h.action({op:'worktree_diff',id:'a'});
+  assert.equal((await diff()).canApply,true);
+  audit.result='changed';
+  assert.equal((await diff()).canApply,false);
+  assert.match(joint.error,/报告/);
+});
+
+test('20-member incident graph joins code, audits and upstream checks without dropping a source',async ctx=>{
+  // Only the dependency graph from the incident, no project files or prompts.
+  const f=await combined(ctx,{planRepairLimit:2,custom:spec=>[
+    spec('archive','worktree','worker'),
+    spec('identity','worktree','worker'),
+    spec('recovery','worktree','worker'),
+    spec('report','worktree','worker'),
+    spec('realtime','worktree','worker'),
+    spec('media','worktree','worker'),
+    spec('http','worktree','worker'),
+    spec('account','worktree','worker'),
+    spec('interact','worktree','worker'),
+    spec('maps','worktree','worker'),
+    spec('share','worktree','worker'),
+    spec('runtime','worktree','worker'),
+    spec('integration','worktree','worker'),
+    {...spec('audit-data','read-only','worker'),role:'scout'},
+    {...spec('audit-app','read-only','worker'),role:'scout'},
+    {...spec('audit-infra','read-only','worker'),role:'scout'},
+    {...spec('docs','worktree','worker',['http','realtime','media','account','interact','runtime','archive','identity','recovery','report']),role:'scribe'},
+    spec('verify-data','read-only','verifier',['archive','identity','recovery','audit-data']),
+    spec('verify-network','read-only','verifier',['http','realtime','media','account','interact','report','recovery','identity','archive','runtime','integration']),
+    spec('verify-release','read-only','verifier',['archive','identity','recovery','report','realtime','media','http','account','interact','maps','share','runtime','integration','audit-data','audit-app','audit-infra','docs','verify-data','verify-network']),
+  ]});
+  const {s,h}=f;
+  assert.equal(s.planner.status,'done',s.planner.error);
+  assert.equal(s.tasks.length,20);assert.equal(s.planner.corrections,undefined);
+  const [data,network,release]=s.tasks.slice(-3);
+  for(const t of s.tasks.slice(0,-3)){
+    assert.equal(t.status,'running',t.id);
+    if(t.worktree)f.put(t.worktree.path,t.id+'.txt','review me');
+    await f.finish(t,'result '+t.id);
+  }
+  assert.equal(data.snapshot.parts.length,3);assert.equal(data.snapshot.reports.length,1);
+  assert.equal(network.snapshot.parts.length,11);
+  await vote(f,data,'通过');assert.equal(release.status,'queued');
+  await vote(f,network,'通过');
+  assert.equal(release.snapshot.parts.length,14);assert.equal(release.snapshot.reports.length,5);
+  await vote(f,release,'通过');assert.equal(release.verdict.kind,'pass');
+  assert.equal(h.reviews.jointReady(release),true);
+  s.tasks.find(t=>t.id==='audit-data').result='revision';
+  assert.equal(h.reviews.jointReady(release),false);
+});
+
+test('independent blind check without reproducible evidence stops the queued regression',async ctx=>{
+  const f=await setup(ctx,direct);
+  f.put(f.b.worktree.path,'tracked','bug');await f.finish(f.b);
+  await vote(f,f.v,'通过');
+  assert.equal(f.v.verdict.kind,'blocked');assert.equal(f.v2.status,'stopped');
+  assert.equal(f.b.acceptance.stage,'blocked');
+});
+
+test('independent snapshot runs a real boundary assertion before and after a targeted repair',async ctx=>{
+  const fixed='node -e "require(\'assert\').equal(require(\'./page.cjs\')(1),1)"';
+  const probe=fixed.replace('(1),1','(-1),0');
+  const f=await setup(ctx,{...direct,independent:{commands:[fixed]}});
+  const {b,v,v2}=f;
+  function run(t,cmd){
+    return execFileSync('/bin/sh',['-c',cmd],{cwd:taskCwd(f.s,t),stdio:'pipe'});
+  }
+  f.put(b.worktree.path,'page.cjs','module.exports = n => n');
+  await f.finish(b);
+  assert.throws(()=>run(v,probe),e=>e.status===1&&e.stderr.toString().includes('AssertionError'));
+  await directVote(f,v,probe,'退回');
+  run(v2,fixed);await directVote(f,v2,fixed);
+  assert.match(f.h.prompt(b),/page.cjs/);
+  f.put(b.worktree.path,'page.cjs','module.exports = n => Math.max(0,n)');
+  await f.finish(b);
+  run(v,probe);await directVote(f,v,probe);
+  run(v2,fixed);await directVote(f,v2,fixed);
+  assert.equal(b.acceptance.stage,'passed');
+  assert.equal(fs.existsSync(path.join(f.cwd,'page.cjs')),false);
+});
+
+test('automatic parallel writes isolate inherited roots before either writer starts',async ctx=>{
+  const f=await setup(ctx,{routing:{selected:'swarm',needsReview:true,parallelBase:'fixture'},custom:spec=>[
+    spec('a','inherit','worker'),spec('b','inherit','worker'),spec('joint','read-only','verifier',['a','b'])]});
+  assert.equal(f.s.planner.status,'done',f.s.planner.error);
+  assert.equal(f.s.routing.expectedWriters,2);
+  assert.equal(f.b.status,'running');assert.equal(f.v.status,'running');
+  assert.notEqual(f.b.worktree.path,f.v.worktree.path);
+  assert.equal(f.v2.checkKind,'combined');
+});
+test('automatic parallel plan refuses serial writers before dispatch',async ctx=>{
+  const f=await setup(ctx,{routing:{selected:'swarm',needsReview:true,parallelBase:'fixture'},custom:spec=>[
+    spec('a','inherit','worker'),spec('b','inherit','worker',['a']),spec('joint','read-only','verifier',['a','b'])]});
+  assert.match(f.s.planner.error,/并行/);assert.equal(f.s.tasks.length,0);
+});
+
+const corrected="node -e 'require(\"node:assert\")(1)'";
+async function scriptError(f,v,mode='correct'){
+  const cwd=taskCwd(f.s,v);
+  const command=(id,command,exitCode,aggregatedOutput)=>f.emit(v,'item/completed',{item:{
+    id,type:'commandExecution',cwd,command,exitCode,aggregatedOutput,status:exitCode?'failed':'completed'}});
+  command('fail',"node -e 'secret_private'",mode==='environment'?127:1,mode==='unknown'?'unknown':'AssertionError private_payload');
+  if(mode!=='missing')command('ok','/bin/zsh -c '+JSON.stringify(corrected),0,'ok');
+  await f.finish(v,'复验命令 '+corrected+'\n验收 '+v.snapshot.revision.slice(0,12)+' 受阻 [脚本] 已纠正排序断言');
+}
+test('one fresh script retry pins the corrected check, preserves failure and still runs fixed regression',async ctx=>{
+  const f=await setup(ctx,{...direct,turnBudget:4}),{b,v,v2}=f;
+  f.put(b.worktree.path,'tracked','one');await f.finish(b);
+  const thread=v.thread,rev=v.snapshot.revision;
+  await scriptError(f,v);
+  assert.equal(v.status,'running',b.acceptance.reason);assert.notEqual(v.thread,thread);
+  assert.deepEqual(v.snapshot.required,[corrected]);assert.equal(v.snapshot.revision,rev);
+  assert.equal(v.reviewAttempts[0].commands[0].failure,'断言失败');
+  assert.doesNotMatch(JSON.stringify(v.reviewAttempts),/secret_private|private_payload/);
+  assert.equal(v2.status,'queued');await directVote(f,v,corrected);
+  assert.equal(v2.status,'running');await directVote(f,v2,'node tests/known.js');
+  assert.equal(b.acceptance.stage,'passed');assert.equal(f.s.turnsUsed,4);
+});
+for(const mode of ['environment','missing','unknown','budget','twice','substitute','changed'])test('script retry fails closed '+mode,async ctx=>{
+  const f=await setup(ctx,{...direct,turnBudget:mode==='budget'?3:6}),{b,v,v2}=f;
+  f.put(b.worktree.path,'tracked','one');await f.finish(b);
+  if(mode==='changed')f.put(b.worktree.path,'tracked','two');
+  await scriptError(f,v,mode);
+  if(mode==='twice')await scriptError(f,v);
+  if(mode==='substitute')await directVote(f,v,'node -e true');
+  assert.equal(b.acceptance.stage,'blocked');assert.equal(v2.status,'stopped');
+  assert.equal(f.s.turnsUsed,['twice','substitute'].includes(mode)?3:2);
+});
+
+test('script retry also pins the combined revision and keeps both worktrees gated',async ctx=>{
+  const f=await joined(ctx),{h,a,b,v}=f;
+  const rev=v.snapshot.revision;
+  await scriptError(f,v);
+  assert.equal(v.status,'running');assert.equal(v.snapshot.revision,rev);
+  for(const t of [a,b])assert.equal((await h.action({op:'worktree_diff',id:t.id})).canApply,false);
+  await directVote(f,v,corrected);
+  assert.equal(h.reviews.jointReady(v),true);
+  for(const t of [a,b])assert.equal((await h.action({op:'worktree_diff',id:t.id})).canApply,true);
+});
+test('script retry cannot replace a failing fixed command or a previously returned counterexample',async ctx=>{
+  for(const fixed of [true,false]){
+    const f=await setup(ctx,direct),{b,v,v2}=f;
+    f.put(b.worktree.path,'tracked','one');await f.finish(b);
+    if(fixed)await directVote(f,v,'node -e test');
+    else v.snapshot.required=["node -e 'secret_private'"];
+    await scriptError(f,fixed?v2:v);
+    assert.equal(b.acceptance.stage,'blocked');
+    assert.equal(f.s.turnsUsed,fixed?3:2);
+  }
+});
+test('shared checks retain failure context without copying arguments or output into the log',async ctx=>{
+  const f=await setup(ctx,{review:risk,custom:spec=>[spec('a','inherit','worker'),spec('check','read-only','verifier',['a'])]});
+  await f.finish(f.b);
+  f.emit(f.v,'item/completed',{item:{id:'cmd',type:'commandExecution',command:"node -e 'private_input'",cwd:f.cwd,status:'failed',exitCode:1,aggregatedOutput:'AssertionError private_output'}});
+  await f.finish(f.v,'复核 通过 自述成功');
+  assert.equal(f.v.verdict.kind,'blocked');
+  const c=f.v.checkEvidence.commands[0];
+  assert.match(c.summary,/node 内联检查 #[a-f0-9]{12}/);assert.equal(c.failure,'断言失败');
+  assert.doesNotMatch(JSON.stringify([c,f.s.timeline]),/private_input|private_output/);
+});
+
+test('script retry reproduces a reversed JS sort assertion using real Node exits',async ctx=>{
+  const f=await setup(ctx,{...direct,turnBudget:4}),{b,v,v2}=f;
+  f.put(b.worktree.path,'sort.cjs','module.exports = items => items.slice().sort();');
+  await f.finish(b);
+  const execute=(id,expected)=>{
+    const cwd=taskCwd(f.s,v);
+    const body='require("node:assert/strict").deepEqual(require("./sort.cjs")(["é","t"]),'+JSON.stringify(expected)+')';
+    const cmd="node -e '"+body+"'";
+    const actual='/bin/zsh -c '+JSON.stringify(cmd);
+    let exitCode=0,aggregatedOutput='';
+    try{execFileSync(process.execPath,['-e',body],{cwd,stdio:'pipe'});}
+    catch(e){exitCode=e.status;aggregatedOutput=e.stderr.toString();}
+    f.emit(v,'item/completed',{item:{id,type:'commandExecution',cwd,command:actual,exitCode,aggregatedOutput,status:exitCode?'failed':'completed'}});
+    return cmd;
+  };
+  execute('wrong',['é','t']);
+  const cmd=execute('fixed',['t','é']);
+  assert.deepEqual(v.snapshot.commands.map(c=>c.exitCode),[1,0]);
+  await f.finish(v,'复验命令 '+cmd+'\n验收 '+v.snapshot.revision.slice(0,12)+' 受阻 [脚本] JS 默认排序预期倒置，已修正');
+  assert.equal(v.status,'running');assert.equal(v.reviewAttempts[0].commands[0].exitCode,1);
+  execute('replay',['t','é']);
+  await f.finish(v,'反例命令 '+cmd+'\n验收 '+v.snapshot.revision.slice(0,12)+' 通过 原样重跑排序反例');
+  assert.equal(v2.status,'running');
+  await directVote(f,v2,'node tests/known.js');
+  assert.equal(b.acceptance.stage,'passed');
+});
+
+const graded={...direct,gradedReviews:true};
+const violation='[缺陷] 依据：同版删除优先｜预期：删除记录不可见｜实际：测试中仍然可见';
+async function gradedVote(f,v,decision,reason,exitCode=0){
+  const cwd=taskCwd(f.s,v),command=v.phase==='regression'?'node tests/known.js':'node -e probe';
+  f.emit(v,'item/completed',{item:{type:'commandExecution',id:'grade',cwd,command,exitCode,status:exitCode?'failed':'completed'}});
+  await f.finish(v,(v.phase==='blind'?'反例命令 '+command+'\n':'')+'验收 '+v.snapshot.revision.slice(0,12)+' '+decision+' '+reason);
+}
+test('graded advice preserves evidence, runs regression and never reworks the writer',async ctx=>{
+  const f=await setup(ctx,graded),{b,v,v2,h}=f;
+  f.put(b.worktree.path,'tracked','one');await f.finish(b);
+  assert.match(h.prompt(v),/通过 \[建议\]/);
+  await gradedVote(f,v,'通过','[建议] 满足排序要求，建议约定同值顺序');
+  assert.equal(v.verdict.severity,'advisory');
+  assert.equal(v2.status,'running');assert.equal(b.acceptance.stage,'checking');
+  await gradedVote(f,v2,'通过','回归正常');
+  assert.equal(b.acceptance.stage,'passed');assert.equal(v2.verdict.severity,'clean');
+  assert.equal(f.s.turnsUsed,3);assert.equal(b.reworkCount||0,0);
+});
+for(const [decision,reason,exitCode] of [
+  ['退回','[建议] 未约定的行为',0],['退回','可选的变化',0],
+  ['退回','[缺陷] 依据：规则｜预期：不可见｜实际：',1],
+  ['通过',violation,0],['通过','[建议] 非阻断',1],
+  ['退回',violation,127],['受阻','[待确认] 未知风险',0]
+])test('graded verdict fails closed '+decision+reason+exitCode,async ctx=>{
+  const f=await setup(ctx,graded),{b,v}=f;
+  f.put(b.worktree.path,'tracked','one');await f.finish(b);
+  await gradedVote(f,v,decision,reason,exitCode);
+  assert.equal(v.verdict.severity,'blocked');assert.equal(b.acceptance.stage,'blocked');
+  assert.equal(f.s.turnsUsed,2);assert.equal(b.reworkCount||0,0);
+});
+test('graded defect still triggers repair and keeps prior checks',async ctx=>{
+  const f=await setup(ctx,graded),{b,v,v2}=f;
+  f.put(b.worktree.path,'tracked','one');await f.finish(b);
+  await gradedVote(f,v,'退回',violation,1);assert.equal(v.verdict.severity,'defect');
+  await gradedVote(f,v2,'通过','回归正常');assert.equal(b.reworkCount,1);
+  assert.equal(b.acceptance.feedback[0].reason,violation);
+  f.put(b.worktree.path,'tracked','two');await f.finish(b);
+  assert.deepEqual(v.snapshot.required,['node -e probe']);
+  await gradedVote(f,v,'通过','复验正常');await gradedVote(f,v2,'通过','回归正常');
+  assert.equal(b.acceptance.stage,'passed');
+});
+test('graded joint advice needs a successful check and protects both patches',async ctx=>{
+  const f=await joined(ctx,{gradedReviews:true});
+  await gradedVote(f,f.v,'通过','[建议] 界面文案可优化');
+  assert.equal(f.v.verdict.severity,'advisory');assert.equal(f.h.reviews.jointReady(f.v),true);
 });

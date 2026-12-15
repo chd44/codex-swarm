@@ -644,3 +644,87 @@ test('a later invalid plan prefix cannot unpause pending provisional work',async
   assert.equal(s.turnsUsed,1);
   finish(q,null,'failed');h.tick();assert.equal(s.turnsUsed,1);
 });
+
+const repl=(tasks,needed=false)=>JSON.stringify({title:'repair',common:null,review:{needed,reason:'scope'},tasks});
+test('planner repairs all bad links in one round without repeating an early audit',async()=>{
+  const f=await start({planRepairLimit:2}),{q,s,finish,delta,calls}=f;
+  const a=task('audit'),b=task('b',{dependencies:['missing','absent']});
+  const old=repl([a,b]);delta(old.slice(0,old.indexOf('},{')+1));await wait();
+  const audit=s.tasks[0];finish(audit,'completed audit');await wait();
+  finish(q,old);await wait();
+  assert.equal(q.status,'running');assert.equal(q.corrections.length,1);
+  assert.match(calls.at(-1).p.input[0].text,/missing.*absent/);
+  f.begin();delta(repl([a,task('b')]).slice(0,-2));await wait();
+  assert.equal(s.tasks.length,1);
+  finish(q,repl([a,task('b',{dependencies:['audit']})]));await wait();
+  assert.equal(q.status,'done',q.error);assert.equal(s.tasks[0],audit);
+  assert.equal(s.tasks[1].status,'running');
+  assert.equal(s.turnsUsed,3);assert.equal(calls.filter(c=>c.method==='thread/start').length,4);
+});
+test('planner repair cap, repeated mistakes, pause, stopped and unfunded runs',async()=>{
+  for(const mode of ['same','cap','pause','budget','off','stop','contract']){
+    const {s,q,finish}=await start({planRepairLimit:mode==='off'?0:2});
+    if(mode==='pause')s.paused=true;
+    if(mode==='budget'){s.turnBudget=1;s.turnsUsed=1;}
+    const invalid=id=>repl([task('item',{dependencies:[id]})]);
+    finish(q,invalid('x'),mode==='stop'?'interrupted':'completed');await wait();
+    if(['same','cap','contract'].includes(mode)){
+      finish(q,mode==='contract'?repl([task('item',{instruction:'changed'})]):invalid(mode==='same'?'x':'y'));await wait();
+      if(mode==='cap'){finish(q,invalid('z'));await wait();}
+    }
+    assert.equal(q.status,mode==='stop'?'stopped':'failed',mode);
+    assert.equal(q.corrections?.length||0,mode==='cap'?2:['same','contract'].includes(mode)?1:0);
+    assert.equal(s.tasks.length,0);
+  }
+});
+test('corrector can supply a missing verifier but cannot downgrade a required review',async()=>{
+  for(const keep of [false,true]){
+    const {q,finish}=await start({planRepairLimit:2});
+    finish(q,repl([task('a')],true));await wait();
+    finish(q,repl([task('a'),task('check',{assignment:'verifier',dependencies:['a']})],keep));await wait();
+    assert.equal(q.status,keep?'done':'failed',q.error);
+  }
+});
+
+test('repair preserves valid sources, can break a cycle, and respects a one-turn limit',async()=>{
+  for(const mode of ['drop','cycle','one','stopping']){
+    const {q,finish,s}=await start({planRepairLimit:1});
+    const a=task('a'),b=task('b',{dependencies:['a','missing']});
+    if(mode==='stopping')q.status='stopping';
+    finish(q,repl(mode==='cycle'?[{...a,dependencies:['b']},{...b,dependencies:['a']}]:[a,b]));
+    await wait();
+    if(mode==='stopping'){assert.equal(q.status,'stopped');assert.equal(q.corrections,undefined);continue;}
+    finish(q,repl([a,{...b,dependencies:mode==='drop'?[]:mode==='one'?['a','other']:['a']}]));
+    await wait();
+    assert.equal(q.corrections.length,1);
+    assert.equal(q.status,mode==='cycle'?'done':'failed',mode);
+    if(mode==='drop')assert.match(q.error,/有效依赖/);
+    if(mode==='one')assert.equal(s.tasks.length,0);
+  }
+});
+
+test('routing review requirement survives a planner opting out and uses bounded correction',async()=>{
+  const {s,q,finish}=await start({routing:{selected:'swarm',needsReview:true},planRepairLimit:1});
+  finish(q,repl([task('a'),task('b')],false));await wait();
+  assert.equal(q.corrections?.length,1);
+  assert.equal(s.tasks.length,0);
+  finish(q,repl([task('a'),task('b'),task('check',{assignment:'verifier',dependencies:['a','b']})],true));await wait();
+  assert.equal(q.status,'done',q.error);
+  assert.equal(q.review.needed,true);assert.equal(s.tasks[2].checkKind,'independent');
+});
+
+test('parallel write review covers every writer before dispatch and can extend a queued verifier',async()=>{
+  for(const limit of [0,1]){
+    const {s,q,finish}=await start({mode:'workspace-write',routing:{selected:'swarm',needsReview:true},planRepairLimit:limit});
+    const writers=['core','client'].map(id=>task(id,{workspace:'inherit'}));
+    const plan=deps=>repl([...writers,task('reviewer',{assignment:'verifier',dependencies:deps})],false);
+    finish(q,plan(['core']));await wait();
+    assert.equal(s.tasks.length,0);
+    if(!limit){assert.equal(q.status,'failed');assert.match(q.error,/client/);continue;}
+    assert.equal(q.corrections.length,1);
+    finish(q,plan(['core','client']));await wait();
+    assert.equal(q.status,'done',q.error);
+    assert.equal(s.tasks[2].checkKind,'workspace');
+    assert.deepEqual(s.tasks[2].dependencies,['core','client']);
+  }
+});
