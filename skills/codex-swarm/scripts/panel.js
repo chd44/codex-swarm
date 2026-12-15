@@ -256,6 +256,16 @@ function detail(){
   if(usage)b.append(element('p','usageLine',usageLabel(usage)),usageMetrics(usage));
   const deps=dependencyChips(t,true);if(deps)b.append(deps);
   const w=waitInfo(t,tasks(),state.paused);if(w)b.append(waitLine(w));
+  if(t===state.planner&&t.review)b.append(element('p','info',(t.review.needed?'需要独立复核 · ':'复核判断 · ')+t.review.reason));
+  const joint=tasks().filter(x=>x.checkKind==='combined'&&x.dependencies.includes(t.id));
+  for(const x of joint)b.append(element('p','info','联合复核 · @'+x.id+' · '+
+    (x.status==='done'&&x.verdict?.kind==='pass'?'通过':['stopped','failed'].includes(x.status)?'尚未通过':'等待结果')));
+  if(t.checkKind){
+    const title=t.checkKind==='combined'?'联合复核':'独立复核';
+    const verdict=({pass:'通过',return:'退回',blocked:'受阻'})[t.verdict?.kind];
+    b.append(element('p','info',title+' · '+(verdict||'尚未通过')+
+      ' · 检查命令 '+(t.snapshot?.commands||t.checkEvidence?.commands||[]).length+' 条'+(t.verdict?.reason?' · '+t.verdict.reason:'')));
+  }
   const wtask=t.reviewOf?tasks().find(x=>x.id===t.reviewOf):t;
   const checks=wtask?tasks().filter(x=>x.reviewOf===wtask.id):[];
   if(checks.length)b.append(reviewCard(wtask,checks,true));

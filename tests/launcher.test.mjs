@@ -1053,3 +1053,22 @@ test('diagnostics do not contact an old listener or trust a session copied from 
   await assert.rejects(a.cli('--diagnose','--goal','never run'));
   await assert.rejects(a.cli('--diagnose','--continue-file',a.state));
 });
+
+test('saved status distinguishes an independent check from primary completion',ctx=>{
+  const dir=mkdtempSync(path.join(tmpdir(),'swarm-checks-'));
+  ctx.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const planned=[
+    {id:'contract',checkKind:'combined',dependencies:['stock','api'],status:'queued'},
+    {id:'check',checkKind:'workspace',status:'done',verdict:{kind:'pass'}},
+    {id:'second',checkKind:'independent',status:'failed',verdict:{kind:'blocked'}},
+    {id:'miss',checkKind:'combined',status:'done'},
+    {id:'legacy',status:'done',acceptance:{stage:'passed'}}];
+  writeFileSync(path.join(dir,'state.json'),JSON.stringify({tasks:planned,goal:'example'}));
+  const proc=spawnSync('python3',['-B',launcher,'--status',dir],{encoding:'utf8'});
+  assert.equal(proc.status,0,proc.stderr);
+  const s=JSON.parse(proc.stdout);
+  assert.deepEqual(s.pendingReviews,['contract']);
+  assert.deepEqual(s.reviews.contract,{stage:'checking',scope:'combined',sources:['stock','api']});
+  assert.equal(s.reviews.check.stage,'passed');assert.equal(s.reviews.second.stage,'blocked');
+  assert.equal(s.reviews.miss.stage,'blocked');assert.equal(s.reviews.legacy.stage,'passed');
+});

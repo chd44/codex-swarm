@@ -94,7 +94,7 @@ export function validatePlan(tasks) {
 // A report dependency stays a report. Only an independent read-only verifier
 // of a single isolated writer receives files and can request bounded rework.
 function reviewParent(t,tasks){
-  if(t.assignment!=='verifier'||t.workspace!=='read-only')return;
+  if(t.checkKind==='combined'||t.assignment!=='verifier'||t.workspace!=='read-only')return;
   const writer=tasks.find(x=>x.workspace==='worktree'&&t.dependencies.includes(x.id));
   if(!writer)return;
   if(t.dependencies.length!==1)throw Error('每项快照验收只能依赖一个独立工作树，请拆分验收任务');
@@ -209,6 +209,7 @@ export class Swarm {
   record(t,kind,message,from=null,extra={}){
     const agent={id:t.id,title:t.title,assignment:t.assignment||(t.role==='verifier'?'verifier':'worker'),role:t.id==='@plan'?'queen':(t.role||'worker'),model:t.effectiveModel||t.model,effort:t.effort,status:t.status,dependencies:[...t.dependencies]};
     if(t.reviewOf)agent.reviewOf=t.reviewOf;
+    if(t.checkKind)agent.checkKind=t.checkKind;
     if(t.reworkCount)agent.reworkCount=t.reworkCount;
     if(t.acceptance)agent.reviewStage=t.acceptance.stage;
     if(t.verdict)agent.verdictKind=t.verdict.kind;
@@ -255,14 +256,15 @@ export class Swarm {
     if(t===this.s.planner)return [
       '你是 Codex Swarm 调度员。只返回用户语言的 JSON 计划。遵守授权范围、用户明确指定的分工和人数、可用轮数预算及成员上限 '+maxTasks+'。仅用英文小写字母、数字、连字符作短编号，禁用 all 和 coordinator。每个编号在整份计划只派一次。',
       '目标是缩短最后一项成果的交付时间。先列能独立交付的成果，逐项检查最耗时或包含多个功能的工作，按模块、功能、输入或测试边界再拆，直至继续拆分会增加等待或重复。优先启动耗时长、被依赖多的工作。简单任务可由单人完成，不预设人数，不设管理层或额外汇总岗。',
-      '代码审查按模块或行为路径划清首次调查范围。优先把人手用于尚未覆盖的成果。保留用户要求的检查，高风险或易错结论优先独立复核，明确具体风险和不同证据；已有测试足够时不加重复检查。直接产出代码、所需测试或首份调查结果用 worker。',
-      this.s.mode==='workspace-write'?'写入文件各有唯一负责人。接口已定时，前后端、不同功能及能按契约编写的测试可同时开发。共享写入串行；已授权且所需基线在 Git 提交中时，互不重叠的独立写入优先分配不同 worktree。跨工作树依赖只传报告，不能直接读取对方改动。需共同编辑或依赖未提交内容时保留共享路径或由同一人完成。测试编写与集成验证分开，后者等真实代码可见。仅复用现有依赖时不另派实现岗。多个模块实现同一规则时，common 给出共同判定式或公式和能区分不同解释的正反例，不要照抄模糊措辞。无法确定且影响合法输入时，把该规则交给同一负责人。':'',
+      '按风险决定复核的范围、人数和时机。简单可靠的改动可自测。用户要求、核心逻辑、复杂重构和高风险或易错结论要独立复核，用不同证据核实，不能为赶时间省略。多模块尤其关注接口与整体行为。自测和外部验收不能代替必要的独立复核。',
+      this.s.mode==='workspace-write'?'写入文件各有唯一负责人。接口已定时，前后端、不同功能和测试可并行。共享写入串行，已授权且基线在 Git HEAD 时，独立写入优先用不同 worktree。需共编或依赖未提交内容时用共享路径。多处实现同一规则时，common 给出判定式或公式和有区分度的正反例。无法明确时把耦合逻辑交同一人或指出疑问。':'',
       this.s.parallelLimit?'并发上限 '+this.s.parallelLimit+'，限制同时执行数，不限制计划总人数。':'',
-      '按 title、common、handoffs、batches、tasks 输出。标题简短。空数组填 []。写完的独立只读分工立即启动，不能改动。每只工蜂会收到完整原目标，不要重抄目标和示例。common 写跨模块共同约定：同一业务条件被多处实现时，按用户目标统一其判定、数据类型和边界示例，要求各岗据此自测。不能擅改需求，关键歧义无法消除时将耦合逻辑交同一人或指出待确认项。无共同约定时填 null。',
+      'review.needed 表示是否需要独立复核，reason 简述依据。需要时安排只读 verifier，能独立开始的可并行。代码审查按模块或行为路径划分，首份调查、写代码和新增测试属于 worker。',
+      '按 title、common、review、handoffs、batches、tasks 输出。标题简短。空数组填 []。写完的独立只读分工立即启动，不能改动。每只工蜂会收到完整原目标，不要重抄目标和示例。common 写跨模块共同约定：同一业务条件被多处实现时，按用户目标统一其判定、数据类型和边界示例，要求各岗据此自测。不能擅改需求，关键歧义无法消除时将耦合逻辑交同一人或指出待确认项。无共同约定时填 null。',
       '精简 instruction：若目标已逐一明确编号和职责，独立只读岗直接填 null，本机会按本岗编号提示查阅原目标。必须所有相关编号在原文逐个出现，不能用范围推算引用。其余情况给独立可执行的短指令，写入和依赖岗必须写明。',
       '独立只读工蜂间有明确的进度交接时优先用 handoffs，先安排互相通信的成员。每组只写一次 sender 和 receiver 模板，先写两侧，再按合作关系尽早输出 links。每项 from 是一个或多个发件编号，to 是唯一收件编号。多个发件岗给同一收件岗需合并为一项。系统逐项同时派出收发双方，补入对应编号、交接对象和回执要求。原目标已经指定各编号职责时同侧可以共用模板，即使检查内容不同。不要重复列入其他数组。',
       '原目标已逐个编号的同类独立只读岗可用 batches，共用一份说明，ids 放末尾。其余分工使用明确的独立指令。需要上游结果、写入、交接关系重叠或其他个别分工用 tasks。只为真实前置条件填 dependencies，可引用其他数组的编号。调研和验收选 read-only，共享目录修改选 inherit，独立写入可选 worktree（从 Git HEAD 开始，需审阅合回）。写入分开文件。',
-      this.s.mode==='workspace-write'?'需要验收未合回的代码时，在 tasks 里安排一个 workspace=worktree 的实现岗，再为其安排一个或多个 assignment=verifier、workspace=read-only、dependencies 只有该实现岗编号的验收岗。每个验收岗会在独立快照中读取实际文件并按要求验证。需要验证不同工作树时拆为分别验收。只汇总文字或多份报告时用 assignment=worker。不要手动合回。':'',
+      this.s.mode==='workspace-write'?'检查代码时，verifier 用 read-only，dependencies 列出需要检查的实现岗。依赖同一基线的一个或多个 worktree 时，可在独立快照中读取实际文件并联测，无需逐人配对。共享目录另查。普通跨工作树依赖只传报告。不要手动合回。':'',
       'assignment 独立验收用 verifier，否则 worker。role 选对应形象。尊重用户指定的模型和推理强度，仅用可用 ID 和支持的档位，无档位填 null。简单整理优先基础模型和低强度，复杂工作按需提高。',
       this.s.mode==='workspace-write'?'未指定时，即使只改少量代码或测试，也优先选擅长使用工具的编程模型，使用可用的中等或以上推理强度。不要把代码写入当成简单的文字整理。':'',
       this.s.turnBudget?'剩余工蜂与回信轮数预算 '+(this.s.turnBudget-this.s.turnsUsed):'',
@@ -276,7 +278,7 @@ export class Swarm {
       ?'跨模块规则以用户要求和项目已有类型、接口为准。复用共同判定式和边界示例，避免各自推断。若一个值直接作为条件且没有其他约定，统一使用语言原生的条件语义，不自行改成与布尔常量严格相等。自测能区分两种解释的输入，并说明实际采用的判断。':'';
     const delivery=writing
       ?'本岗如需修改文件，用工具在当前工作目录内实际写入。交付前核对本岗文件差异（含新增文件），仅报告实际执行的检查和结果。没有改动时说明原因，未执行或受阻的工作标明未完成。':'';
-    return [this.mailroom.roster(t),t.reviewOf?'':help,delivery,shared,'总目标\n'+this.s.goal,'本项职责\n'+t.instruction,...t.dependencies.map(id=>{
+    return [this.mailroom.roster(t),t.reviewOf||t.checkKind?'':help,delivery,shared,'总目标\n'+this.s.goal,'本项职责\n'+t.instruction,...t.dependencies.map(id=>{
       const d=this.s.tasks.find(n=>n.id===id);return '上游任务 '+d.title+' 的结果\n'+d.result+this.reviews.evidence(d);
     }),'上游成员通信记录\n'+this.mailroom.history(t.dependencies),reviewPrompt(t)].filter(Boolean).join('\n\n');
   }
@@ -293,11 +295,18 @@ export class Swarm {
       const settings=this.memberSettings(x.model,x.effort);
       // Compare the assignment, not the runtime model/effort after a reroute.
       const signature=JSON.stringify([x.id,x.title,x.instruction,x.role,x.assignment,x.workspace,
+        plan.review?.needed,plan.review?.reason,
         x.dependencies,settings.model,settings.effort]);
-      return {spec:x,signature,task:this.task({...x,workspace,...settings})};
+      const task=this.task({...x,workspace,...settings});
+      if(plan.review&&x.assignment==='verifier'){
+        if(x.workspace!=='read-only')throw Error('独立复核应使用只读工作区');
+        if(!x.dependencies.length)task.checkKind='independent';
+      }
+      return {spec:x,signature,task};
     });
     if(!partial){
       const tasks=prepared.map(p=>p.task);
+      if(plan.review)this.reviews.bind(tasks);
       for(const t of tasks)t.reviewOf=reviewParent(t,tasks);
     }
     return prepared;
@@ -329,8 +338,10 @@ export class Swarm {
     if(!this.samePlan(tasks))throw Error('最终计划与提前派出的只读任务不一致，未派发其余任务');
     const live=new Map(this.s.tasks.map(t=>[t.id,t]));
     this.s.tasks=tasks.map(({task})=>live.get(task.id)||task);
+    if(plan.review)q.review=plan.review;
     this.s.title=plan.title||this.s.goal.split('\n')[0];
     delete q.streaming;
+    if(q.review)this.record(q,'activity',(q.review.needed?'独立复核 · ':'复核判断 · ')+q.review.reason);
     this.log(q,'分工完成','done');
     for(const t of this.s.tasks)if(!live.has(t.id))this.log(t,t.instruction,'assign',q.id);
     // Resolve against the complete roster. Queue all sends before routing final
@@ -376,7 +387,7 @@ export class Swarm {
     if(t.status!=='starting'||!id)return;
     t.turn=id;t.status='running';
     this.mailroom.markReady(t);
-    if(t.reviewOf)this.reviews.sent(t);
+    if(t.reviewOf||t.checkKind==='combined')this.reviews.sent(t);
   }
   async launch(t) {
     this.earlyNotices.delete(t);this.commentary.delete(t);
@@ -387,9 +398,9 @@ export class Swarm {
       const planner=t===this.s.planner;
       if(planner){this.early.clear();this.planFault=false;this.reader=null;this.planItem=null;}
       const cwd=taskCwd(this.s,t);
-      if(t.workspace==='worktree'&&!t.worktree&&this.s.tasks.some(x=>x.reviewOf===t.id))
+      if(t.workspace==='worktree'&&!t.worktree&&(this.s.tasks.some(x=>x.reviewOf===t.id)||this.reviews.jointChecks(t).length))
         throw Error('快照验收需要已提交的 Git 仓库，未启用共享写入');
-      if(t.worktree||t.reviewOf||this.s.turnBudget)this.checkpoint();
+      if(t.worktree||t.reviewOf||t.checkKind||this.s.turnBudget)this.checkpoint();
       const r=await this.api.call('thread/start',{cwd,model:t.model,
         sandbox:planner||t.workspace==='read-only'?'read-only':this.s.mode,approvalPolicy:'never',ephemeral:true,
         developerInstructions:'只执行分配给你的任务。由面板安排并行工作，不再派生子代理。请用最后一条消息交付完整结果给下游任务。'});
@@ -420,7 +431,7 @@ export class Swarm {
     for(const t of this.dispatch.launchOrder()){
       if(t.status!=='queued')continue;
       const ready=!this.reviews.holds(t).length&&t.dependencies.every(id=>
-        this.s.tasks.some(d=>d.id===id&&d.status==='done'&&(t.reviewOf!==id||!this.busy(d))));
+        this.s.tasks.some(d=>d.id===id&&d.status==='done'&&(t.reviewOf!==id&&!t.checkKind||!this.busy(d))));
       const blockers=new Set();
       if(ready)this.mailroom.pendingFor(t,waits,blockers);
       const waitingMail=[...blockers];
@@ -428,7 +439,7 @@ export class Swarm {
         t.waitingMail=waitingMail;this.changed();
       }
       if(!ready||blockers.size||this.dispatch.remaining(t)<=0||!this.reviews.current(t,verified))continue;
-      if(t.reviewOf){
+      if(t.reviewOf||t.checkKind){
         // Snapshot preparation is local and synchronous. A failed export
         // should block the group without purchasing a model turn.
         if(this.dispatch.reason(t))continue;
@@ -436,7 +447,8 @@ export class Swarm {
         catch(e){
           t.status='failed';t.error=e.message;this.log(t,t.error,'failed');
           const w=this.reviews.source(t);
-          this.reviews.block(w,t.error,w.acceptance?.revision);continue;
+          if(w)this.reviews.block(w,t.error,w.acceptance?.revision);
+          this.changed();this.checkpoint();continue;
         }
       }
       if(this.dispatch.reserve(t))void this.launch(t);
@@ -465,7 +477,7 @@ export class Swarm {
         this.mailroom.progress(t,p.item.text,id,null,true);
       return;
     }
-    if(t.reviewOf)this.reviews.observe(t,method,p);
+    if(t.reviewOf||t.checkKind)this.reviews.observe(t,method,p);
     if(t===this.s.planner&&this.planItem){
       const id=method==='item/agentMessage/delta'?p.itemId:
         method==='item/completed'&&p.item?.type==='agentMessage'?p.item.id:null;
@@ -511,7 +523,7 @@ export class Swarm {
       if(p.turn.error)this.dispatch.throttle(p.turn.error);
       if(t.status==='done'&&t!==this.s.planner)this.dispatch.success();
       t.error=p.turn.error?.message || '';
-      if(t.reviewOf)this.reviews.finish(t,p.turn,stopping);
+      if(t.reviewOf||t.checkKind)this.reviews.finish(t,p.turn,stopping);
       // Report the gate as soon as the first version is submitted, even when
       // pause or budget keeps every verifier from starting this tick.
       if(t.status==='done'&&t.worktree&&!t.acceptance&&this.reviews.group(t).length)
@@ -652,6 +664,10 @@ export class Swarm {
       if(this.busy(t))throw Error('成员正在执行任务或处理来信');
       if(a.op==='remove'){
         if(t===this.s.planner)throw Error('协调者不可移除');
+        if(t.checkKind&&t.dependencies.some(id=>{
+          const source=this.s.tasks.find(x=>x.id===id);
+          return source&&!source.worktreeDiscarded&&!(source.worktree?.appliedTree&&source.worktree.pendingFiles===0);
+        }))throw Error('请保留关联交付的独立复核记录');
         const writer=t.reviewOf&&this.reviews.source(t);
         if(writer?.worktree&&(this.busy(writer)||!this.reviews.stillApplied(writer)))
           throw Error('请先完成验收并处理工作树，再移除验收成员');
@@ -674,7 +690,7 @@ export class Swarm {
         if(t.acceptance)t.acceptance.stage='applied';
         this.record(t,'workspace','改动已合回主工作区');
       }else{
-        if(this.reviews.group(t).some(x=>this.busy(x)))throw Error('请先停止正在验收的成员');
+        if([...this.reviews.group(t),...this.reviews.jointChecks(t)].some(x=>this.busy(x)))throw Error('请先停止正在验收的成员');
         this.resetWorkspace(t,true);
         delete t.acceptance;t.worktreeDiscarded=true;
         this.reviews.stopQueued(t,'工作树已丢弃');
@@ -695,6 +711,10 @@ export class Swarm {
       const edit={...t,workspace:this.memberFields({...a,workspace}),instruction:a.instruction,...settings,
         assignment:a.assignment||t.assignment||(t.role==='verifier'?'verifier':'worker'),role:a.role||t.role,dependencies:deps};
       const updated=this.s.tasks.map(x=>x===t?edit:x);
+      if(t.checkKind||this.reviews.jointChecks(t).length){
+        if(t.workspace!==edit.workspace||t.assignment!==edit.assignment||JSON.stringify(t.dependencies)!==JSON.stringify(edit.dependencies))
+          throw Error('不能拆开已安排的独立复核与交付');
+      }
       const links=updated.map(x=>reviewParent(x,updated));
       const link=links[updated.indexOf(edit)];
       if(t.reviewOf!==link){
@@ -760,7 +780,7 @@ export class Swarm {
       this.thawIdle();
       for(const x of this.all())if(downstream.has(x.id)){
         this.mailroom.threads.delete(x.thread);this.mailroom.threads.delete(x.mailThread);
-        delete x.recheckReserved;delete x.snapshot;delete x.verdict;delete x.acceptance;
+        delete x.recheckReserved;delete x.checkEvidence;delete x.snapshot;delete x.verdict;delete x.acceptance;
         delete x.worktreeDiscarded;delete x.mailModel;delete x.mailThreadEffectiveModel;delete x.mailThreadModel;x.mailThread=null;
         x.status='queued';x.result='';x.error=''; x.thread=null;x.turn=null;x.effectiveModel=null;
         this.log(x,'已重新排队','retry');

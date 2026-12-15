@@ -89,6 +89,7 @@ export function storageBlocker(s){
       s.pendingProgress?.length||s.unsent?.length)return '有待投递或未确认的消息';
   if(members.some(t=>t.acceptance&&t.acceptance.stage!=='applied'||t.recheckReserved||
       t.reviewOf&&(!t.verdict||!s.tasks.some(w=>w.id===t.reviewOf&&w.acceptance?.stage==='applied'))||
+      t.checkKind&&t.verdict?.kind!=='pass'||
       t.snapshot?.pendingChecks?.length||t.snapshot?.invalidCheck||
       t.reviewRequired&&t.acceptance?.stage!=='applied'||t.verdict&&t.verdict.kind!=='pass'))
     return '待复核、返工或合回';
@@ -137,6 +138,10 @@ export function diagnose(s,{shared,panelCount,local=false}){
   }));
   const reviews=[],files=[],mail=[];
   for(const t of members){
+    if(t.checkKind&&(t.status!=='done'||t.verdict?.kind!=='pass')){
+      const pending=['queued','starting','running','stopping'].includes(t.status);
+      reviews.push({id:t.id,stage:pending?'checking':'blocked',reason:pending?'独立复核进行中':'独立复核未通过，请查看成员详情'});
+    }
     const a=t.acceptance;
     if(a && (a.waitingForLimits||['checking','reworking','blocked'].includes(a.stage))){
       reviews.push({id:t.id,stage:a.stage,reason:a.waitingForLimits?'复核等待调整用量上限':

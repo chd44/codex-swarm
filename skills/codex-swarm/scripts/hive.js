@@ -191,7 +191,7 @@ function retryPreview(s,id){
   const overBudget=s.turnBudget!=null&&(!Number.isSafeInteger(s.turnBudget)||!Number.isSafeInteger(s.turnsUsed)||
     s.turnsUsed<0||s.turnBudget-s.turnsUsed-reserved<reset.length);
   if(overBudget)cautions.push('剩余预算可能不够完成这些任务，请核对轮次上限。');
-  const uncertain=blockers.length||!mail||s.connection!=='ready'||trees.length||target.reviewOf||waiting.length||overBudget;
+  const uncertain=blockers.length||!mail||s.connection!=='ready'||trees.length||target.reviewOf||target.checkKind==='combined'||waiting.length||overBudget;
   const extraTurns=uncertain?null:turns;
   cautions.push('按需要重做的任务各跑一轮估算，已排队的不重复计入。额外回信、返工和复验另算。');
   return {kind:'tasks',target:row(target),direct,indirect,unaffected:tasks.length-reset.length,
@@ -368,9 +368,11 @@ function nextSteps({workers,planner,messages=[],paused,manage}){
     }
     const files=t.worktree?.pendingFiles;
     const gated=t.reviewRequired||workers.some(x=>x.reviewOf===t.id);
+    const jointPending=workers.some(x=>x.checkKind==='combined'&&x.dependencies.includes(t.id)&&
+      (x.status!=='done'||x.verdict?.kind!=='pass'));
     if(t.acceptance?.stage==='blocked')
       add(t,'warn','验收暂停 · '+t.acceptance.reason,'open','查看原因');
-    else if(t.worktree&&(!gated||t.acceptance?.stage==='passed')&&(files>0||files===null))
+    else if(t.worktree&&!jointPending&&(!gated||t.acceptance?.stage==='passed')&&(files>0||files===null))
       add(t,'review',files===null?'工作树状态待核对':files+' 个文件待审阅合回',manage&&'review',manage&&'查看改动');
   }
   for(const t of [planner,...workers].filter(Boolean)){
@@ -382,7 +384,7 @@ function nextSteps({workers,planner,messages=[],paused,manage}){
   const done=workers.filter(t=>t.status==='done').length;
   if((!planner||planner.status==='done')&&workers.length&&done===workers.length&&!messages.some(m=>['queued','delivering'].includes(m.status))){
     const upstream=new Set(workers.flatMap(t=>t.dependencies||[]));
-    for(const t of workers.filter(t=>!t.reviewOf&&!upstream.has(t.id)&&t.result))add(t,'done','最终交付：'+t.title,'open','查看交付');
+    for(const t of workers.filter(t=>!t.reviewOf&&!t.checkKind&&!upstream.has(t.id)&&t.result))add(t,'done','最终交付：'+t.title,'open','查看交付');
   }
   return steps;
 }

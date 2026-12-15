@@ -13,7 +13,10 @@ const handoff=record({sender:side,receiver:side,links:list(record({from:list(tex
 const batch=record({...shared,ids:list(text)});
 const single=record({id:text,...shared,assignment,
   workspace:{type:['string','null'],enum:['inherit','read-only','worktree',null]},dependencies:list(text)});
-export const planSchema=record({title:text,common:optionalText,handoffs:list(handoff),batches:list(batch),tasks:list(single)});
+// One decision about evidence, never a team size. Saved plans before 1.8.4
+// do not have this field. New structured outputs include it in the first turn.
+const review=record({needed:{type:'boolean'},reason:text});
+export const planSchema=record({title:text,common:optionalText,review,handoffs:list(handoff),batches:list(batch),tasks:list(single)});
 
 function checkValue(value,field,name){
   const type=value===null?'null':Array.isArray(value)?'array':typeof value;
@@ -42,6 +45,7 @@ export function expandPlan(plan,partial=false,goal=''){
     throw Error('交接计划缺少公共要求字段');
   }
   if('common' in plan)checkValue(plan.common,optionalText,'common');
+  if(Object.hasOwn(plan,'review'))checkShape(plan.review,review,true);
   const tasks=[];
   // A compact reference reuses the full goal already supplied to the worker.
   // Accept only whole ID tokens, never a substring, range expansion or regex.
@@ -87,6 +91,8 @@ export function expandPlan(plan,partial=false,goal=''){
     checkShape(item,single,partial);
     add(item);
   }
+  if(!partial&&plan.review?.needed&&!tasks.some(t=>t.assignment==='verifier'&&t.workspace==='read-only'))
+    throw Error('已明确需要独立复核，却没有安排只读复核。请调整分工或说明受限条件');
   return tasks;
 }
 

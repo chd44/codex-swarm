@@ -9,7 +9,7 @@ import {Swarm} from '../skills/codex-swarm/scripts/engine.mjs';
 import {taskCwd} from '../skills/codex-swarm/scripts/worktrees.mjs';
 
 const settle=()=>new Promise(resolve=>setImmediate(resolve));
-async function setup(ctx,{nested=false,repo=true,count=1,extra=[],...config}={}){
+async function setup(ctx,{nested=false,repo=true,count=1,extra=[],review,custom,...config}={}){
   const root=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'swarm-snapshot-')));
   ctx.after(()=>fs.rmSync(root,{recursive:true,force:true}));
   const cwd=nested?path.join(root,'sub folder'):root;
@@ -39,8 +39,8 @@ async function setup(ctx,{nested=false,repo=true,count=1,extra=[],...config}={})
     await settle();
   }
   const spec=(id,workspace,assignment,dependencies=[])=>({id,title:id,instruction:'task '+id,role:assignment==='worker'?'builder':'verifier',assignment,workspace,model:'one',effort:null,dependencies});
-  const specs=[spec('build','worktree','worker'),...Array.from({length:count},(_,i)=>spec('qa'+i,'read-only','verifier',['build'])),...extra];
-  await finish(s.planner,JSON.stringify({title:'code',tasks:specs}));
+  const specs=custom?.(spec)??[spec('build','worktree','worker'),...Array.from({length:count},(_,i)=>spec('qa'+i,'read-only','verifier',['build'])),...extra];
+  await finish(s.planner,JSON.stringify({title:'code',review,tasks:specs}));
   const [b,v,v2]=s.tasks;
   const dirs=()=>calls.filter(c=>c.method==='thread/start').map(c=>c.p.cwd);
   function write(content='changed'){
@@ -821,4 +821,203 @@ test('saved interrupted rework waits for explicit recovery and a funded check',a
   await h.action({op:'limits',turnBudget:4});await settle();
   assert.equal(v.status,'running');assert.equal(v.snapshot.revision,d.revision);
   assert.equal(saved.turnsUsed,4);assert.equal(f.git('status','--porcelain'),'');
+});
+
+// Planned checks carry an explicit rationale. They are not inferred from
+// keywords in a goal or from how many people the planner chose.
+const risk={needed:true,reason:'Check an interface across independently delivered modules.'};
+function combined(ctx,overrides={}){
+  return setup(ctx,{review:risk,custom:spec=>[
+    spec('a','worktree','worker'),spec('b','worktree','worker'),
+    spec('joint','read-only','verifier',['a','b'])],...overrides});
+}
+async function joined(ctx,config={}){
+  const f=await combined(ctx,config);
+  const [a,b,v]=f.s.tasks;
+  assert.equal(f.s.planner.status,'done',f.s.planner.error);
+  f.put(f.dirs()[1],'tracked','first');f.put(f.dirs()[2],'second','new file');
+  await f.finish(a);assert.equal(v.status,'queued');
+  await f.finish(b);assert.equal(v.status,'running',v.error);
+  return {...f,a,b,v};
+}
+test('declared risks cannot be silently removed, low-risk work needs no quota',async ctx=>{
+  const rejected=await setup(ctx,{review:risk,count:0});
+  assert.equal(rejected.s.planner.status,'failed');
+  assert.match(rejected.s.planner.error,/独立复核/);
+  assert.equal(rejected.dirs().length,1);
+  const simple=await setup(ctx,{review:{needed:false,reason:'local display text'},count:0});
+  assert.equal(simple.s.tasks.length,1);assert.equal(simple.b.status,'running');
+  assert.equal(simple.s.planner.review.needed,false);
+  assert.match(simple.calls[1].p.input[0].text,/自测.*独立复核/);
+  assert.ok(simple.calls[1].p.outputSchema.properties.review);
+});
+for(const nested of [false,true])test('combined check sees actual files and leaves both source trees independent, nested='+nested,async ctx=>{
+  const f=await joined(ctx,{nested});
+  const {a,b,v,h,s,cwd}=f;
+  const file=(dir,key)=>fs.readFileSync(path.join(dir,key),'utf8');
+  const dir=taskCwd(s,v);
+  assert.equal(file(dir,'tracked'),'first');assert.equal(file(dir,'second'),'new file');
+  assert.equal(fs.existsSync(path.join(dir,'sibling')),false);
+  assert.equal(file(cwd,'tracked'),'base');
+  assert.equal(fs.existsSync(path.join(cwd,'second')),false);
+  assert.equal(fs.existsSync(path.join(f.dirs()[1],'second')),false);
+  assert.equal(file(f.dirs()[2],'tracked'),'base');
+  assert.equal(f.calls.filter(x=>x.method==='thread/start').at(-1).p.sandbox,'read-only');
+  const diff=id=>h.action({op:'worktree_diff',id});
+  const before=await diff(a.id);assert.equal(before.canApply,false);
+  await assert.rejects(h.action({op:'worktree_apply',id:a.id,revision:before.revision}),/验收|复核/);
+  await vote(f,v,'通过','independent assertion');
+  assert.equal(v.verdict.kind,'pass');assert.equal(v.status,'done');
+  assert.equal((await diff(b.id)).canApply,true);
+  for(const t of [a,b]){
+    const current=await diff(t.id);
+    assert.equal(current.canApply,true);
+    await h.action({op:'worktree_apply',id:t.id,revision:current.revision});
+  }
+  assert.equal(file(cwd,'tracked'),'first');assert.equal(file(cwd,'second'),'new file');
+});
+test('worktrees touching the same file never silently overwrite one another',async ctx=>{
+  const f=await combined(ctx),[a,b,v]=f.s.tasks;
+  for(const [i,x] of [a,b].entries()){
+    f.put(f.dirs()[i+1],'tracked',x.id);await f.finish(x);
+  }
+  assert.equal(v.status,'failed');assert.match(v.error,/冲突|重叠|同一/);
+  assert.equal(f.s.turnsUsed,2);assert.equal(f.dirs().length,3);
+  assert.equal((await f.h.action({op:'worktree_diff',id:'a'})).canApply,false);
+});
+for(const mode of ['no-evidence','wrong-revision','failed-command','return','stopped','late-edit','tampered','during-check'])test('a joint check cannot authorize application after '+mode,async ctx=>{
+  const f=await joined(ctx),{a,b,v,h,s}=f;
+  const rev=v.snapshot.revision.slice(0,12);
+  if(mode==='no-evidence')await f.finish(v,'验收 '+rev+' 通过 trust me');
+  else if(mode==='failed-command'){checkCommand(f,v,1);await f.finish(v,'验收 '+rev+' 通过 skipped');}
+  else if(mode==='wrong-revision'){checkCommand(f,v);await f.finish(v,'验收 000000000000 通过 stale');}
+  else if(mode==='stopped')await f.finish(v,'stopped','final_answer','interrupted');
+  else if(mode==='return')await vote(f,v,'退回');
+  else{
+    if(mode==='during-check')f.put(f.dirs()[2],'second','modified');
+    await vote(f,v,'通过');
+    if(mode==='late-edit')f.put(f.dirs()[2],'second','modified');
+    if(mode==='tampered')f.put(taskCwd(s,v),'second','modified');
+  }
+  const result=await h.action({op:'worktree_diff',id:a.id});
+  assert.equal(result.canApply,false);
+  await assert.rejects(h.action({op:'worktree_apply',id:a.id,revision:result.revision}),/验收|复核/);
+  assert.equal(a.reworkCount,undefined);assert.equal(b.reworkCount,undefined);
+  assert.notEqual(v.verdict?.kind,'pass');
+});
+test('budget exhaustion keeps the check visible and the outputs unapproved',async ctx=>{
+  const f=await combined(ctx,{turnBudget:2}),[a,b,v]=f.s.tasks;
+  f.put(f.dirs()[1],'tracked','one');f.put(f.dirs()[2],'second','two');
+  await f.finish(a);await f.finish(b);
+  assert.equal(v.status,'queued');assert.equal(v.waiting.kind,'budget');
+  assert.equal((await f.h.action({op:'worktree_diff',id:a.id})).canApply,false);
+  await assert.rejects(f.h.action({op:'remove',id:v.id}),/验收|复核/);
+  await f.h.action({op:'limits',turnBudget:3});await settle();
+  assert.equal(v.status,'running');await vote(f,v,'通过');assert.equal(v.verdict.kind,'pass');
+});
+test('a joint review can be retried on fresh files without rerunning the writers',async ctx=>{
+  const f=await joined(ctx),{a,v,h}=f;
+  const old=v.snapshot.revision;
+  await vote(f,v,'退回');assert.equal(v.status,'failed');
+  f.put(f.dirs()[2],'second','fixed');
+  await h.action({op:'retry',id:v.id});await settle();
+  assert.notEqual(v.snapshot.revision,old);assert.equal(v.status,'running');
+  await vote(f,v,'通过');
+  assert.equal((await h.action({op:'worktree_diff',id:a.id})).canApply,true);
+  assert.equal(f.s.turnsUsed,4);
+});
+
+test('the integrated revision covers new files even when their owner applies first',async ctx=>{
+  const {v,h,b,a,cwd,...f}=await joined(ctx);
+  await vote(f,v,'通过');
+  const diff=t=>h.action({op:'worktree_diff',id:t.id});
+  await h.action({op:'worktree_apply',id:b.id,revision:(await diff(b)).revision});
+  assert.equal((await diff(a)).canApply,true);
+  f.put(cwd,'second','different');
+  assert.equal((await diff(a)).canApply,false);
+  assert.equal(v.verdict.kind,'blocked');
+});
+
+test('combined check allows multiple independent methods covering the same files',async ctx=>{
+  const f=await joined(ctx,{custom:spec=>[
+    spec('a','worktree','worker'),spec('b','worktree','worker'),
+    spec('contract','read-only','verifier',['a','b']),
+    spec('boundaries','read-only','verifier',['a','b'])]});
+  const second=f.s.tasks[3];
+  assert.notEqual(f.v.snapshot.key,second.snapshot.key);
+  assert.equal(f.v.snapshot.revision,second.snapshot.revision);
+  await vote(f,f.v,'通过');
+  const diff=()=>f.h.action({op:'worktree_diff',id:'b'});
+  assert.equal((await diff()).canApply,false);
+  await vote(f,second,'通过');
+  assert.equal((await diff()).canApply,true);
+});
+
+test('mixed shared and isolated implementations cannot masquerade as one snapshot',async ctx=>{
+  const f=await combined(ctx,{custom:spec=>[
+    spec('a','worktree','worker'),spec('b','inherit','worker'),
+    spec('joint','read-only','verifier',['a','b'])]});
+  assert.equal(f.s.planner.status,'failed');assert.equal(f.s.turnsUsed,0);
+  assert.match(f.s.planner.error,/分开/);
+});
+test('shared code checks require evidence in the authorized project',async ctx=>{
+  const f=await setup(ctx,{review:risk,custom:spec=>[
+    spec('feature','inherit','worker'),spec('review','read-only','verifier',['feature'])]});
+  const {h,v,b,finish}=f;
+  await finish(b);
+  assert.equal(v.checkKind,'workspace');
+  assert.equal(f.calls.filter(c=>c.method==='thread/start').at(-1).p.sandbox,'read-only');
+  await finish(v,'复核 通过 no evidence');
+  assert.equal(v.status,'failed');
+  await h.action({op:'retry',id:v.id});await settle();
+  checkCommand(f,v,0);await finish(v,'复核 通过 证据与输入一致');
+  assert.equal(v.status,'done');assert.equal(v.verdict.kind,'pass');
+  assert.equal(v.checkEvidence.commands.length,1);
+});
+test('read-only primary investigation and independent reasoning can overlap',async ctx=>{
+  const f=await setup(ctx,{review:risk,mode:'read-only',custom:spec=>[
+    spec('first','read-only','worker'),spec('alternative','read-only','verifier')]});
+  const {v,b,finish}=f;
+  assert.equal(b.status,'running');assert.equal(v.status,'running');
+  assert.equal(v.checkKind,'independent');assert.equal(b.checkKind,undefined);
+  await finish(v,'复核 通过 从原始表逐项还原公式');await finish(b);
+  assert.equal(v.verdict.kind,'pass');
+});
+test('a single assessed snapshot keeps the normal rework path',async ctx=>{
+  const f=await submitted(ctx,{review:risk});
+  assert.equal(f.v.reviewOf,'build');
+  await vote(f,f.v,'退回');
+  assert.equal(f.b.reworkCount,1);assert.equal(f.b.status,'running');
+  f.write('fixed');await f.finish(f.b);await vote(f,f.v,'通过');
+  assert.equal(f.b.acceptance.stage,'passed');
+});
+test('a planned joint reviewer cannot silently stop covering a source',async ctx=>{
+  const {s,h}=await combined(ctx,{paused:true});
+  const check=s.tasks.at(-1);
+  await assert.rejects(h.action({op:'edit',id:check.id,instruction:'skip source',dependencies:['a']}),/独立复核/);
+  await assert.rejects(h.action({op:'edit',id:'b',workspace:'inherit',instruction:'change route'}),/独立复核/);
+  assert.deepEqual(check.dependencies,['a','b']);
+});
+
+test('a failed source or missing HEAD cannot expose an unverified combination',async ctx=>{
+  const f=await combined(ctx,{repo:false});
+  assert.equal(f.s.tasks[0].status,'failed');
+  assert.equal(f.s.tasks[1].status,'failed');
+  assert.equal(f.s.tasks[2].status,'queued');
+  assert.equal(f.dirs().length,1);
+});
+test('permission limits and read-only checks are not inferred from an avatar',async ctx=>{
+  for(const workspace of ['inherit','worktree']){
+    const f=await setup(ctx,{review:risk,custom:spec=>[spec('a','worktree','worker'),spec('b',workspace,'verifier')]});
+    assert.equal(f.s.planner.status,'failed');assert.equal(f.dirs().length,1);
+  }
+  const f=await setup(ctx,{review:risk,custom:spec=>[{...spec('a','read-only','worker'),role:'verifier'}]});
+  assert.equal(f.s.planner.status,'failed');assert.equal(f.s.turnsUsed,0);
+});
+test('a joint reviewer gets no access to edits outside the authorized subtree',async ctx=>{
+  const f=await combined(ctx,{nested:true}),[a,b,v]=f.s.tasks;
+  f.put(f.dirs()[1],'../sibling','wrong');f.put(f.dirs()[2],'tracked','valid');
+  await f.finish(a);await f.finish(b);
+  assert.equal(v.status,'failed');assert.match(v.error,/授权|目录/);
+  assert.equal(f.s.turnsUsed,2);
 });

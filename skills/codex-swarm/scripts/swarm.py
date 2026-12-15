@@ -364,10 +364,20 @@ def chat_profile():
     return {}
 
 
+def check_stage(t):
+    if t.get('status') == 'done' and (t.get('verdict') or {}).get('kind') == 'pass':
+        return 'passed'
+    return 'checking' if t.get('status') in ('queued', 'starting', 'running', 'stopping') else 'blocked'
+
+
 def review_status(state):
     # A just-finished verdict can be saved before the repair or approval decision.
     # In that interval all model turns may say "done" while the review is pending.
     reviews = {t['id']: t['acceptance'] for t in state.get('tasks', []) if t.get('acceptance')}
+    for task in state.get('tasks', []):
+        if task.get('checkKind'):
+            reviews[task['id']] = dict(stage=check_stage(task), scope=task['checkKind'],
+                                      sources=task.get('dependencies', []))
     pending = [key for key, review in reviews.items() if review.get('stage') in ('checking', 'reworking')]
     reserved = [t['id'] for t in state.get('tasks', []) if t.get('status') == 'queued' and t.get('recheckReserved')]
     return dict(reviews=reviews, pendingReviews=pending, reservedRechecks=reserved,
@@ -402,6 +412,8 @@ def diagnose(run, state):
     reviews = [dict(id=t['id'], stage=t['acceptance'].get('stage'),
                     waitingForLimits=bool(t['acceptance'].get('waitingForLimits')))
                for t in members if (t.get('acceptance') or {}).get('stage') in ('checking', 'reworking', 'blocked')]
+    reviews.extend(dict(id=t['id'], stage=check_stage(t), waitingForLimits=False)
+                   for t in members if t.get('checkKind') and check_stage(t) != 'passed')
     files = []
     for t in members:
         # An explicit null is a failed check. Busy members omit the field.

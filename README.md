@@ -1,8 +1,10 @@
-# codex-swarm · v1.8.3
+# codex-swarm · v1.8.4
 
 [简体中文](README.zh-CN.md) · [Install](#quick-start) · [Download the skill ZIP](https://github.com/chd44/codex-swarm/releases/download/v1.8.0/codex-swarm-v1.8.0.zip) · [Release notes](https://github.com/chd44/codex-swarm/releases/tag/v1.8.0) · [Changelog](CHANGELOG.md) · [Roadmap](#roadmap)
 
 **Run a team of Codex agents from one chat.** Give the queen a goal. She splits the work, and a local pixel-art hive shows who is building, testing or waiting for a reply. Select a bee to follow its handoffs.
+
+**v1.8.4 · Local build** The queen explains the review decision and chooses staffing based on risk. Small fixes can use self-tests. Core logic, complex refactors, error-prone results and requested checks require independent evidence. Reviewers can test related worktrees together in an isolated snapshot. Download links still point to the public v1.8.0 release.
 
 **v1.8.3 · Local build** Open **选择模型并重跑** to see which tasks will requeue, which results will be cleared and how many extra worker turns to expect. Opening or cancelling the preview leaves the run untouched. The downloads below still refer to the published v1.8.0.
 
@@ -100,8 +102,9 @@ When mail is available, **一封一行** shows four letters per page with the mo
 
 ## Pre-merge review
 
-- Assign an isolated writer and one or more read-only verifiers. Each verifier depends only on that writer and receives a separate snapshot. Other dependencies still pass reports.
-- The builder addresses explicit returns in its original worktree. All assigned verifiers recheck the revised files. Use `--max-reworks N` on a new run or **用量保护** in the panel. The default is two automatic fixes per writer, and zero disables them. Repairs and rechecks share the turn budget.
+- The queen can assign a read-only verifier to an individual worktree or to several related worktrees. Other cross-worktree dependencies pass reports. Inspect the planning reason in the queen’s details and the commands, revision and outcome in the reviewer’s details.
+- Joint checks combine disjoint changes from the same baseline in a private export. A conflict, stale input or missing evidence prevents application. Inspect the affected components, fix the cause, then rerun the relevant check.
+- For individual snapshots the builder addresses explicit returns in its original worktree. All assigned verifiers recheck the revised files. Use `--max-reworks N` on a new run or **用量保护** in the panel. The default is two automatic fixes per writer, and zero disables them. Repairs and rechecks share the turn budget.
 - Open **代码验收** to see revision IDs, decisions and command counts. After approval, inspect **查看改动 / Diff** and explicitly apply the reviewed revision. Blue folders, red returns and green approvals appear in replay and downloaded GIFs.
 - After applying a change, a new edit needs a new review. Discarding a worktree invalidates its report and blocks dependent work. After a failed or interrupted repair, inspect the retained changes, then choose **保留改动并重新验收** to request a fresh review.
 - Swarm reserves turns for rechecks. If a separate reply needs more turns, **用量保护** shows the shortfall and suggests a new limit. Increasing it requires confirmation. [Workflow, limits and recovery](docs/REVIEW.md#workflow)

@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import recipients from './mentions.cjs';
-import {makeSnapshot, snapshotCwd, worktreeDiff, reviewFileCount} from './worktrees.mjs';
+import {makeSnapshot, jointSnapshot, checkJoint, snapshotCwd, worktreeDiff, reviewFileCount} from './worktrees.mjs';
 
 export function checkReworks(n){
   if(!Number.isSafeInteger(n)||n<0)throw Error('每个实现岗的自动返工上限必须为非负整数，0 表示关闭');
@@ -9,16 +9,24 @@ export function checkReworks(n){
 }
 
 export function reviewPrompt(t){
-  if(t.reviewOf){
+  if(t.checkKind&&t.checkKind!=='combined'){
+    return [
+      '独立核对本项风险，提出具体依据。只读操作，不修改文件。',
+      t.checkKind==='workspace'?'用只读命令检查实际交付，报告核对方法及结果。':'从原始依据独立判断，不把上游的自述当成验证。',
+      '最后单独写一行“复核 通过 具体证据”、“复核 退回 问题与证据”或“复核 受阻 原因”。'
+    ].join('\n');
+  }
+  if(t.reviewOf||t.checkKind==='combined'){
     const tag=t.snapshot.revision.slice(0,12);
     return [
-      '你正在独立只读快照中验收 '+t.reviewOf+' 的实际改动。快照编号 '+tag+'，相对路径 '+JSON.stringify(t.snapshot.files.slice(0,100))+'。',
+      '你正在独立只读快照中验收 '+(t.reviewOf||t.dependencies.join('、'))+' 的实际改动。快照编号 '+tag+'，相对路径 '+JSON.stringify(t.snapshot.files.slice(0,100))+'。',
       '只在当前快照内读取文件，用终端执行已授权的只读检查（测试尽量禁止写缓存）。不切换到主目录，不安装依赖。此快照不含原仓库历史或被忽略的文件。',
       '在最终答复最后单独写一行验收结论，使用下面一种格式，替换说明为具体证据，不加引号或代码块。只作一次结论，不能用进度消息代替。',
       '验收 '+tag+' 通过 检查内容和通过证据',
       '验收 '+tag+' 退回 可复现问题、预期和实际结果',
       '验收 '+tag+' 受阻 无法完成检查的原因',
-      '没有执行检查、缺少依赖或权限时请选择受阻。不要点名发信要求修复，系统会收集意见并按预算安排返工。'
+      '没有执行检查、缺少依赖或权限时请选择受阻。不要点名发信要求修复。'+
+      (t.reviewOf?'系统会收集意见并按预算安排返工。':'这是联合验收，请指出具体问题及涉及的文件，留待确认后修正。')
     ].join('\n');
   }
   if(t.acceptance?.stage==='reworking')return [
@@ -39,6 +47,40 @@ export class Reviews {
     this.final=new WeakMap();
   }
   source(t){return this.s.tasks.find(x=>x.id===t.reviewOf);}
+  // The planner names the people and the evidence. A reviewer is a role,
+  // not an avatar. Never substitute a report for an isolated implementation.
+  bind(tasks){
+    for(const t of tasks){
+      if(t.assignment!=='verifier'||!t.dependencies.length)continue;
+      const inputs=t.dependencies.map(id=>tasks.find(w=>w.id===id));
+      if(new Set(inputs).size!==inputs.length)throw Error('独立复核的来源重复');
+      const trees=inputs.filter(w=>w.workspace==='worktree');
+      if(trees.length){
+        if(inputs.length!==trees.length)throw Error('工作树与其他来源需分开复核');
+        if(trees.length>1)t.checkKind='combined';
+      }else{
+        const shared=this.s.mode==='workspace-write'&&inputs.some(w=>w.workspace==='inherit');
+        t.checkKind=shared?'workspace':'independent';
+      }
+    }
+  }
+  jointChecks(w){
+    return this.s.tasks.filter(t=>t.checkKind==='combined'&&t.dependencies.includes(w.id));
+  }
+  // A joint check is separate from the single-writer repair loop. It must
+  // still protect every participating patch, including after a restart.
+  jointReady(t){
+    if(t.status!=='done'||this.host.busy(t)||t.verdict?.kind!=='pass'||!t.snapshot||
+       t.snapshot.revision!==t.verdict.revision)return false;
+    if(t.dependencies.some(id=>this.s.tasks.some(w=>w.id===id&&this.host.busy(w))))return false;
+    try{checkJoint(this.s,t);return true;}
+    catch(e){
+      t.status='failed';t.error=e.message;
+      t.verdict={...t.verdict,kind:'blocked',reason:e.message};
+      this.host.log(t,t.error,'reviewBlocked');this.host.changed();this.host.checkpoint();
+      return false;
+    }
+  }
   group(writer){return this.s.tasks.filter(t=>t.reviewOf===writer.id);}
   // The review requirement belongs to the delivery, not the current roster.
   // Older saved runs already carry acceptance even if a reviewer has left.
@@ -96,6 +138,7 @@ export class Reviews {
       const d=this.s.tasks.find(x=>x.id===id);
       const w=d?.reviewOf?this.source(d):d;
       if(!w||verified.has(w))continue;
+      if(w.checkKind==='combined'&&!this.jointReady(w))return false;
       if(w.worktreeDiscarded)return false;
       if(w.acceptance?.stage==='applied'){
         if(!this.stillApplied(w))return false;
@@ -105,7 +148,7 @@ export class Reviews {
       const {revision}=w.acceptance;
       try{
         if(worktreeDiff(this.s,w).revision!==revision)throw Error('验收版本已变化，请重新验收');
-        if(!this.permits(w,revision))return false;
+        if(!this.permits(w,revision,false))return false;
       }catch(e){this.block(w,e.message,revision);return false;}
       verified.add(w);
     }
@@ -131,6 +174,16 @@ export class Reviews {
     if(released)queueMicrotask(()=>this.host.tick());
   }
   prepare(t){
+    if(t.checkKind){
+      this.final.delete(t);
+      delete t.verdict;delete t.snapshot;delete t.checkEvidence;
+      if(t.checkKind==='combined'){
+        const sources=t.dependencies.map(id=>this.s.tasks.find(w=>w.id===id));
+        if(sources.some(w=>!w?.worktree||this.host.busy(w)||w.status!=='done'))throw Error('联合验收的来源尚未就绪');
+        t.snapshot={...jointSnapshot(this.s,sources),round:0,commands:[]};
+      }else t.checkEvidence={commands:[]};
+      return;
+    }
     const w=this.source(t);
     if(w?.status!=='done'||!w.worktree||this.host.busy(w))throw Error('上游工作树未就绪');
     this.final.delete(t);
@@ -159,12 +212,12 @@ export class Reviews {
     }
   }
   observe(t,method,p){
-    if(!t.snapshot||!t.turn||p.turnId!==t.turn)return;
+    const snap=t.snapshot||t.checkEvidence;
+    if(!snap||!t.turn||p.turnId!==t.turn)return;
     const item=p.item;
     if(!item)return;
     if(method==='item/started'&&['agentMessage','commandExecution'].includes(item.type))this.final.delete(t);
     if(method==='item/started'&&item.type==='commandExecution'){
-      const snap=t.snapshot;
       if(!item.id)snap.invalidCheck=true;
       else if(!snap.commands.some(c=>c.id===item.id)){
         const active=snap.pendingChecks??=[];
@@ -179,53 +232,62 @@ export class Reviews {
     if(item.type==='commandExecution'){
       this.final.delete(t);
       // A successful command must not hide an unverified or contradictory one.
-      const invalid=()=>{t.snapshot.invalidCheck=true;};
+      const invalid=()=>{snap.invalidCheck=true;};
       if(!item.id||!Number.isInteger(item.exitCode)||!['completed','failed'].includes(item.status))return invalid();
       if(item.cwd){
         let dir,cwd;
         try{
-          dir=path.join(fs.realpathSync(this.s.runDir),t.snapshot.key);
+          dir=snap.key?path.join(fs.realpathSync(this.s.runDir),snap.key):fs.realpathSync(this.s.cwd);
           cwd=fs.realpathSync(item.cwd);
         }catch{return invalid();}
         if(cwd!==dir&&!cwd.startsWith(dir+path.sep))return invalid();
       }
-      if(t.snapshot.pendingChecks)t.snapshot.pendingChecks=t.snapshot.pendingChecks.filter(id=>id!==item.id);
-      const prev=t.snapshot.commands.find(c=>c.id===item.id);
+      if(snap.pendingChecks)snap.pendingChecks=snap.pendingChecks.filter(id=>id!==item.id);
+      const prev=snap.commands.find(c=>c.id===item.id);
       if(prev){
         if(prev.exitCode!==item.exitCode||prev.status!==item.status)invalid();
       }else{
-        t.snapshot.commands.push({id:item.id,exitCode:item.exitCode,status:item.status});
-        this.host.record(t,'reviewCheck','检查 '+t.snapshot.commands.length+' · 退出码 '+item.exitCode,null,
-          {revision:t.snapshot.revision,exitCode:item.exitCode});
+        snap.commands.push({id:item.id,exitCode:item.exitCode,status:item.status});
+        this.host.record(t,'reviewCheck','检查 '+snap.commands.length+' · 退出码 '+item.exitCode,null,
+          {revision:snap.revision,exitCode:item.exitCode});
       }
     }
   }
   finish(t,turn,stopping){
-    const snap=t.snapshot,final=this.final.get(t);
+    const snap=t.snapshot||t.checkEvidence,final=this.final.get(t);
     this.final.delete(t);
     if(!snap)return;
     const {revision}=snap;
-    let kind='blocked',reason='缺少与当前快照匹配的唯一验收结论';
+    const labelText=revision?'验收':'复核';
+    let kind='blocked',reason=revision?'缺少与当前快照匹配的唯一验收结论':'缺少明确的独立复核结论';
     if(!stopping&&t.status==='done'&&turn.id===t.turn&&final?.turn===t.turn&&final.text===t.result){
-      const lines=recipients.visibleLines(final.text).filter(l=>l.visible.startsWith('验收 '));
+      const lines=recipients.visibleLines(final.text).filter(l=>l.visible.startsWith(labelText+' '));
       const tail=final.text.trimEnd().split(/\r\n?|\n/).at(-1);
-      const match=lines.length===1&&lines[0].raw===tail&&/^验收 ([a-f0-9]{12})[ \t]+(通过|退回|受阻)[ \t]+(\S.*)$/u.exec(lines[0].raw);
-      if(match&&match[1]===revision.slice(0,12)){
+      const pattern=revision?/^验收 ([a-f0-9]{12})[ \t]+(通过|退回|受阻)[ \t]+(\S.*)$/u:/^复核() [ \t]*(通过|退回|受阻)[ \t]+(\S.*)$/u;
+      const match=lines.length===1&&lines[0].raw===tail&&pattern.exec(lines[0].raw);
+      if(match&&match[1]===(revision?.slice(0,12)||'')){
         reason=match[3].slice(0,1200);
         if(match[2]!=='受阻'){
           if(snap.invalidCheck||snap.pendingChecks?.length)reason='检查记录不完整、冲突或不在验收快照内';
-          else if(!snap.commands.length)reason='没有观察到检查命令执行完成';
+          else if(!snap.commands.length&&t.checkKind!=='independent')reason='没有观察到检查命令执行完成';
           else if(match[2]==='通过'&&snap.commands.some(c=>c.exitCode!==0||c.status!=='completed'))
             reason='本轮有检查未成功完成，无法确认通过';
           else kind=match[2]==='通过'?'pass':'return';
         }
       }
     }else if(stopping||t.status!=='done')reason='验收被中断或执行失败';
-    try{snapshotCwd(this.s,t);}
+    try{
+      if(t.checkKind==='combined')checkJoint(this.s,t);
+      else if(t.reviewOf)snapshotCwd(this.s,t);
+    }
     catch(e){kind='blocked';reason=e.message;}
     t.verdict={revision,kind,reason,turn:t.turn};
     const [event,label]={pass:['reviewPassed','复核通过'],return:['reviewReturned','退回修改'],blocked:['reviewBlocked','验收受阻']}[kind];
-    this.host.record(this.source(t),event,label+' · '+reason,t.id,{revision,round:snap.round});
+    if(t.checkKind&&kind!=='pass'){
+      if(t.status==='done')t.status='failed';
+      t.error=label+' · '+reason;
+    }
+    this.host.record(t.reviewOf?this.source(t):t,event,label+' · '+reason,t.reviewOf?t.id:null,{revision,round:snap.round});
   }
   state(w,stage,reason,revision,event,waitingForLimits=false){
     const old=w.acceptance;
@@ -268,7 +330,8 @@ export class Reviews {
     }
     this.host.changed();this.host.checkpoint();this.host.tick();
   }
-  permits(w,revision){
+  permits(w,revision,includeJoint=true){
+    if(includeJoint&&this.jointChecks(w).some(t=>!this.jointReady(t)))return false;
     const checks=this.group(w);
     if(!checks.length)return !this.required(w)&&!w.worktreeDiscarded;
     if(w.status!=='done'||w.acceptance?.stage!=='passed'||w.acceptance.revision!==revision||

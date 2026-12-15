@@ -1,5 +1,10 @@
 # Changelog / 更新记录
 
+## v1.8.4 · Local build / 本地构建
+
+- Plan independent evidence according to risk without a reviewer quota. Check compatible worktrees together in a private read-only snapshot. A stale or incomplete joint check cannot authorize applying a patch.
+- 蜂后根据风险安排独立复核并说明理由。低风险任务可自测，相关工作树可以联合只读验收。缺少证据、冲突或版本变化时拦住合回，单项复核继续使用原返工流程。
+
 ## v1.8.3 · Local build / 本地构建
 
 - Preview affected tasks, cleared results and reviews, message changes and conditional turn estimates in the existing retry dialog. Keep model selection intact during live updates. The execution engine, permissions and retry policy are unchanged.

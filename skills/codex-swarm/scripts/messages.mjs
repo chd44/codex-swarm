@@ -87,7 +87,7 @@ export class Mailroom {
     for(const {index,raw,visible} of recipients.visibleLines(text)){
       // A send or receipt is a single instruction, even when its body
       // mentions a second member. Never reinterpret it as a new letter.
-      if((t.reviewOf&&/^验收(?:\s|$)/.test(raw))||/^发送 @[a-zA-Z0-9_-]+\s+/.test(raw)||/^回执 [\da-f-]{36}\s+/i.test(raw)){
+      if(((t.reviewOf||t.checkKind)&&/^(?:验收|复核)(?:\s|$)/.test(raw))||/^发送 @[a-zA-Z0-9_-]+\s+/.test(raw)||/^回执 [\da-f-]{36}\s+/i.test(raw)){
         skip.add(index);continue;
       }
       if(turn&&this.mail.some(m=>m.sourceTurn===turn&&m.from===t.id&&m.body===raw)){
