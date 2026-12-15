@@ -1,0 +1,166 @@
+import assert from 'node:assert/strict';
+import {EventEmitter} from 'node:events';
+import {readFileSync} from 'node:fs';
+import {test} from 'node:test';
+import vm from 'node:vm';
+import {Swarm} from '../skills/codex-swarm/scripts/engine.mjs';
+import {diagnose,storageBlocker} from '../skills/codex-swarm/scripts/run-state.mjs';
+
+// Keep the actual reducer, scheduler and review checks. Intercept only the
+// boundary that would launch a new agent. Round-trip saved data through JSON.
+const saved=value=>JSON.parse(JSON.stringify(value));
+function open(s){
+  const engine=new Swarm(new EventEmitter(),s,()=>{});
+  const launches=[];
+  engine.launch=t=>launches.push(t.id);
+  return {s,engine,launches};
+}
+function review(){
+  const h=open({connection:'ready',mode:'workspace-write',models:[{id:'test'}],
+    cwd:'.',tasks:[],timeline:[],goal:'test',version:0});
+  const {s,engine}=h;
+  const member=(id,dependencies,extra={})=>engine.task({id,title:id,instruction:id,
+    model:'test',workspace:'read-only',dependencies,...extra});
+  s.planner=member('@plan',[]);
+  s.planner.status='done';
+  const writer=member('writer',[],{workspace:'inherit'});
+  const check=member('check',['writer'],{assignment:'verifier',role:'verifier'});
+  writer.status='done';
+  s.tasks.push(writer,check,member('next',['check']));
+  engine.reviews.bind(s.tasks);
+  assert.equal(check.checkKind,'workspace');
+  return h;
+}
+function finish({s,engine},id,status,answer,exitCode){
+  const t=s.tasks[1];
+  Object.assign(t,{thread:'thread-'+id,turn:id,status:'running'});
+  engine.reviews.prepare(t);
+  const notice=(method,data)=>engine.notice(method,{threadId:t.thread,turnId:id,...data});
+  const item=value=>notice('item/completed',{item:value});
+  if(exitCode!=null)item({type:'commandExecution',id:'cmd-'+id,status:'completed',exitCode});
+  if(answer)item({type:'agentMessage',id:'final-'+id,phase:'final_answer',text:'复核 '+answer+' 样例'});
+  notice('turn/completed',{turn:{id,status}});
+}
+function view(state){
+  const ui=vm.createContext({state});
+  for(const file of ['mentions.cjs','hive.js','flight.js']){
+    const url=new URL('../skills/codex-swarm/scripts/'+file,import.meta.url);
+    vm.runInContext(readFileSync(url,'utf8'),ui);
+  }
+  return ui;
+}
+const outcomes=[
+  ['return','completed','退回',1,'return'],
+  ['failed check','completed','通过',1,'blocked'],
+  ['missing evidence','completed','通过',null,'blocked'],
+  ['crash','failed',null,null,'blocked'],
+  ['stop','interrupted',null,null,'blocked'],
+  ['pass','completed','通过',0,'pass']
+];
+for(const [name,status,answer,code,kind] of outcomes){
+  test('workspace review and restored dependency: '+name,()=>{
+    const h=review();
+    finish(h,'one',status,answer,code);
+    const expected=kind==='pass'?['next']:[];
+    assert.equal(h.s.tasks[1].verdict.kind,kind);
+    assert.deepEqual(h.launches,expected);
+    // Simulate a checkpoint before the intercepted launch starts.
+    const restored=open(saved(h.s));
+    restored.engine.tick();
+    assert.deepEqual(restored.launches,expected);
+    if(kind!=='pass'){
+      const settled=saved(h.s);
+      settled.tasks.pop();
+      assert.ok(storageBlocker(settled));
+    }
+  });
+}
+
+test('retry replaces evidence, ignores stale events and retains the initial return',async()=>{
+  const h=review();
+  finish(h,'first','completed','退回',1);
+  h.s.paused=true;
+  await h.engine.action({op:'retry',id:'check'});
+  assert.equal(h.s.tasks[1].verdict,undefined);
+  h.engine.notice('turn/completed',{threadId:'thread-first',turn:{id:'first',status:'completed'}});
+  assert.deepEqual(h.launches,[]);
+  assert.equal(h.s.tasks[1].verdict,undefined);
+  h.s.paused=false;
+  finish(h,'second','completed','通过',0);
+  const t=h.s.tasks[1];
+  assert.equal(t.verdict.turn,'second');
+  assert.deepEqual(t.checkEvidence.commands.map(c=>c.id),['cmd-second']);
+  assert.deepEqual(h.launches,['next']);
+  const frames=h.s.timeline.filter(e=>['reviewReturned','reviewPassed'].includes(e.kind));
+  assert.deepEqual(frames.map(e=>e.kind),['reviewReturned','reviewPassed']);
+  const ui=view(saved(h.s));
+  for(const [i,kind] of ['return','pass'].entries()){
+    vm.runInContext('cursor='+h.s.timeline.indexOf(frames[i]),ui);
+    assert.equal(ui.team().find(x=>x.id==='check').verdictKind,kind);
+  }
+});
+
+// Reduced 1.8.4 sequence. Only order, aliases, event classes and verdicts
+// survive. In particular the later replies are on the coordinator's thread.
+function history(){
+  const sequence=[
+    ['a','start','running'],['a','reviewReturned','failed','return'],
+    ['a','failed','failed','return'],['a','mailReply','failed','return'],
+    ['b','start','running'],['c','start','running'],['@plan','mailReply','done'],
+    ['b','reviewPassed','done','pass'],['b','done','done','pass'],
+    ['c','reviewReturned','failed','return'],['c','failed','failed','return'],
+    ['@plan','mailReply','done']
+  ];
+  return sequence.map(([id,kind,status,verdictKind],at)=>({kind,at,
+    message:kind==='mailReply'&&id==='@plan'?'复核 通过 样例':'',
+    agent:{id,title:id,role:id==='@plan'?'queen':'verifier',dependencies:[],status,verdictKind,
+      checkKind:id==='@plan'?undefined:'workspace'}}));
+}
+test('old replay never promotes a coordinator reply or reads a future frame',()=>{
+  const state=saved({timeline:history(),tasks:[]});
+  const before=saved(state),ui=view(state);
+  for(const [index,expected] of [[11,['return','pass','return']],[6,['return',null,null]],[1,['return']]]){
+    vm.runInContext('cursor='+index,ui);
+    const members=ui.team().filter(t=>t.id!=='@plan');
+    assert.deepEqual(Array.from(members,x=>x.verdictKind??null),expected);
+  }
+  assert.deepEqual(state,before);
+});
+
+// Explicit forward checks for stage 3. No production changes in the baseline.
+// Run directly with --target. Promote to the regular suite once fixed.
+if(process.argv.includes('--target')){
+  test('a completed check with a return must still block dependents after reload',()=>{
+    const h=review();
+    finish(h,'one','completed','退回',1);
+    const mixed=saved(h.s);
+    mixed.tasks[1].status='done';
+    const restored=open(mixed);
+    restored.engine.tick();
+    assert.deepEqual(restored.launches,[]);
+  });
+  for(const [name,status,answer,code,kind] of outcomes.slice(0,2)){
+    test('diagnostics separate '+name+' from an execution failure',()=>{
+      const h=review();
+      finish(h,'one',status,answer,code);
+      const d=diagnose(h.s,{shared:false,panelCount:1});
+      const reason=[...d.tasks,...d.reviews].filter(x=>x.id==='check').map(x=>x.reason).join(' ');
+      assert.doesNotMatch(reason,/执行失败/);
+      assert.match(reason,kind==='return'?/退回/:/受阻|无法验证/);
+    });
+  }
+  test('live overview identifies a return without reporting a worker failure',()=>{
+    const h=review();
+    finish(h,'one','completed','退回',1);
+    const steps=view(h.s).nextSteps({workers:h.s.tasks,planner:h.s.planner});
+    const label=steps.filter(x=>x.id==='check').map(x=>x.text).join(' ');
+    assert.match(label,/退回/);
+    assert.doesNotMatch(label,/任务失败|执行失败/);
+  });
+  test('replay distinguishes a formal return from a failed worker',()=>{
+    const ui=view({timeline:history()});
+    vm.runInContext('cursor=11',ui);
+    const team=ui.team(),rows=ui.stations(team,team.map(t=>t.id),new Set(),false);
+    for(const id of ['a','c'])assert.match(rows.find(row=>row.id===id).label,/退回/);
+  });
+}

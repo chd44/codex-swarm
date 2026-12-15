@@ -234,3 +234,25 @@ test('a sleeping backend and incomplete progress cannot promise an exact turn co
   assert.equal(preview(s).extraTurns,null);
   assert.equal(preview(s).messages,null);
 });
+
+test('a newly active hop after preview blocks retry without consuming a reservation',async()=>{
+  const {engine,s,calls}=paused([member('a'),member('b','queued',['a'],{recheckReserved:true}),
+    member('x'),member('y'),member('v','queued',[],{recheckReserved:true})]);
+  s.turnBudget=6;
+  s.messages.push(letter('old','a','x','handled'),letter('fresh','y','a','queued'));
+  const p=preview(s);
+  assert.deepEqual(p.blockers,[]);
+  assert.deepEqual(ids(p.direct),['b']);
+  assert.equal(p.extraTurns,1);
+  assert.deepEqual(p.messages,{superseded:1,retained:1});
+  s.messages.push(letter('hop','x','y','delivering','old'));
+  const before=structuredClone(s);
+  await assert.rejects(engine.action({op:'retry',id:'a'}),/留言/);
+  assert.deepEqual(s,before);
+  s.messages[2].status='handled';
+  await engine.action({op:'retry',id:'a'});
+  assert.deepEqual(s.timeline.filter(e=>e.kind==='retry').map(e=>e.agent.id).sort(),['a','b']);
+  assert.deepEqual(s.messages.map(m=>m.status),['superseded','queued','superseded']);
+  assert.deepEqual(ids(s.tasks.filter(t=>t.recheckReserved)),['v']);
+  assert.deepEqual([engine.dispatch.available(),s.turnsUsed,calls],[2,3,[]]);
+});
