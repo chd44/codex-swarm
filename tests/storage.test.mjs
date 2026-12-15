@@ -6,8 +6,9 @@ import fs from 'node:fs';
 import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {setTimeout as wait} from 'node:timers/promises';
-import {taskCwd,makeSnapshot,applyWorktree,snapshotCwd} from '../skills/codex-swarm/scripts/worktrees.mjs';
-import {lock} from '../skills/codex-swarm/scripts/run-state.mjs';
+import {taskCwd,makeSnapshot,jointSnapshot,applyWorktree,snapshotCwd} from '../skills/codex-swarm/scripts/worktrees.mjs';
+import {reviewStage} from '../skills/codex-swarm/scripts/review-state.js';
+import {lock,storageBlocker} from '../skills/codex-swarm/scripts/run-state.mjs';
 import {storageRequest} from '../skills/codex-swarm/scripts/storage.mjs';
 
 const launcher=fileURLToPath(new URL('../skills/codex-swarm/scripts/swarm.py',import.meta.url));
@@ -367,4 +368,44 @@ test('verifying review snapshots reads large files in chunks with the same diges
     bytes[bytes.length-1]=72;fs.writeFileSync(file,bytes);
     assert.throws(()=>snapshotCwd(s,reviewer),/变化/);
   }finally{fs.readFileSync=readFile;}
+});
+
+for(const joint of [false,true])test('verified cleanup preserves command evidence and review history, joint='+joint,async t=>{
+  const f=fixture(t);f.setupGit();
+  const writers=(joint?['one','two']:['one']).map(id=>({...task(id),workspace:'worktree'}));
+  const s=f.make(1,{mode:'workspace-write',tasks:writers.slice()});
+  for(const w of writers)fs.writeFileSync(path.join(taskCwd(s,w),w.id),w.id);
+  const snapshot=joint?jointSnapshot(s,writers):makeSnapshot(s,writers[0]);
+  snapshot.commands=[{id:'test',status:'completed',exitCode:0}];
+  const check={...task('check'),assignment:'verifier',dependencies:writers.map(w=>w.id),
+    ...(joint?{checkKind:'combined'}:{reviewOf:'one'}),workspace:'read-only',snapshot,turn:'t',
+    verdict:{kind:'pass',revision:snapshot.revision,turn:'t',execution:'done'}};
+  s.tasks.push(check);
+  const {call}=f.open(0);
+  for(const [i,w] of writers.entries()){
+    const revision=joint?snapshot.parts[i].revision:snapshot.revision;
+    applyWorktree(s,w,revision);
+    w.worktree.pendingFiles=0;
+    if(!joint)w.acceptance={stage:'applied',revision};
+  }
+  if(joint){
+    const original=snapshot.parts[1].tree;
+    snapshot.parts[1].tree=snapshot.parts[0].tree;
+    write(f.file(1),s);
+    assert.ok(!(await preview(call,'files',1)).ticket);
+    snapshot.parts[1].tree=original;
+  }
+  write(f.file(1),s);
+  const p=await preview(call,'files',1);
+  assert.ok(p.ticket,p.rows[0].reason);
+  assert.equal((await confirm(call,p)).rows[0].done,true);
+  const after=read(f.file(1)),saved=after.tasks.at(-1);
+  assert.ok(!saved.snapshot);
+  assert.equal(reviewStage(saved),'passed');
+  assert.deepEqual(saved.checkEvidence.commands,snapshot.commands);
+  assert.equal(storageBlocker(after),'');
+  assert.equal(JSON.parse(f.cli('--status',f.dir(1))).reviews.check.stage,'passed');
+  for(const w of writers)assert.equal(fs.readFileSync(path.join(f.cwd,w.id),'utf8'),w.id);
+  saved.verdict.revision='different';
+  assert.equal(reviewStage(saved),'blocked');
 });

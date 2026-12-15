@@ -226,6 +226,55 @@ for (const width of [370, 430, 1100]) await check('no horizontal overflow at ' +
   return 'all views fit';
 });
 
+if(!baselineOnly)await check('review outcome survives mail, recheck and historical navigation',async()=>{
+  await browser.open(base+'/#demo',368);
+  const labels=await evaluate(`(()=>{
+    const save=state;
+    const t={...state.tasks[4],id:'qa',checkKind:'workspace',dependencies:[],status:'failed',
+      verdict:{kind:'return',reason:'需要修改'},error:'退回修改'};
+    const agent={id:t.id,title:t.title,role:t.role,dependencies:[],status:t.status,checkKind:t.checkKind,verdictKind:'return'};
+    const timeline=[{at:1,kind:'failed',agent,message:'退回修改'},
+      {at:2,kind:'mailReply',agent:state.planner,message:'复核 通过 修复说明'}];
+    try{
+      state={...save,tasks:[t],timeline,messages:[],viewOnly:true};
+      render();
+      const card=()=>document.querySelector('[data-member="qa"] .pill')?.textContent;
+      const detail=()=>{openDetail('qa');const label=$('detailBody').querySelector('.pill').textContent;closeDetail();return label;};
+      const out=[card(),detail()];
+      t.status='done';t.verdict={kind:'pass',recheck:true,execution:'done'};t.error='';
+      timeline.push({at:3,kind:'done',agent:{...agent,status:'done',verdictKind:'pass',reviewRecheck:true},message:'复验通过'});
+      render();out.push(card(),detail());
+      jump(1);out.push(detail());
+      return out;
+    }finally{cursor=null;state=save;closeDetail();render();}
+  })()`);
+  ok(labels.join('/')==='退回修改/退回修改/复验通过/复验通过/退回修改',JSON.stringify(labels));
+  return labels.join(' / ');
+});
+
+if(!baselineOnly)await check('editing instructions preserves the original joint source order',async()=>{
+  await browser.open(base+'/#demo',430);
+  const result=await evaluate(`(async()=>{
+    const save=state,oldAction=action,sent=[];
+    const t={...state.tasks[0],id:'joint',assignment:'verifier',role:'verifier',workspace:'read-only',
+      checkKind:'combined',dependencies:['b','a'],instruction:'original',status:'queued'};
+    try{
+      state={...save,mode:'workspace-write',tasks:[{id:'a'},{id:'b'},t]};
+      action=async data=>sent.push(data);
+      for(const remove of [false,true]){
+        openTask(t);
+        const form=$('dialogForm');
+        form.elements.instruction.value='edited';
+        if(remove)form.querySelector('[value="a"][name="dependency"]').checked=false;
+        await form.onsubmit({preventDefault(){},target:form});
+      }
+      return sent.map(m=>[m.instruction,m.dependencies??t.dependencies]);
+    }finally{state=save;action=oldAction;$('dialog').close();}
+  })()`);
+  ok(JSON.stringify(result)===JSON.stringify([['edited',['b','a']],['edited',['b']]]),JSON.stringify(result));
+  return 'original order retained, real removal submitted for validation';
+});
+
 if(!baselineOnly)await check('review cards, Diff and limits respect holds, zero and viewer permissions',async()=>{
   await browser.open(base+'/#demo',368);
   const result=await evaluate(`(async()=>{

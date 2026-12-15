@@ -2,6 +2,36 @@
 
 **[v1.4.0](https://github.com/chd44/codex-swarm/releases/tag/v1.4.0)**　[English](#workflow) · [中文](#使用方法) · [Eight-worker run / 八蜂实测](#eight-bees)
 
+## 1.9 开发中 · 怎样读复核结果
+
+复核蜂查出缺陷并正式退回时，成员卡显示“退回修改”。即使作者后来回信“已经修好”，依赖这次复核的任务仍要等正式复验。再次检查同一任务并通过后，卡片显示“复验通过”，回放仍能看到原退回。单个工作树和联合快照还要核对文件版本，合回仍需手动确认。共享目录的结论只对应当轮检查。
+
+使用 `--status` 时，在 `reviews[成员编号]` 查看以下字段。
+
+- `execution` 记录执行结果。旧记录无法区分检查受阻与执行异常时显示 `unknown`。快照准备受阻时显示 `notStarted`。
+- `stage` 区分检查中、退回、受阻、执行失败、停止和通过，依次为 `checking`、`returned`、`blocked`、`failed`、`stopped`、`passed`。
+- `recheck` 为真表示这次检查之前有正式退回。复验是否通过仍看 `stage`。
+
+原始任务的 `status` 保留旧引擎的阻断语义，退回时可能仍为 `failed`。调度、诊断和看板共用 `review-state.js`。离线启动器不依赖运行中的服务，可用 `node --test tests/review-contract.test.mjs tests/launcher.test.mjs` 检查两端行为。
+
+## 1.8.4 · 联合复核
+
+同一个功能分给多人时，先看风险落在哪里。例如预约接口扣减了库存，页面却把失败显示为成功。让复核蜂在同一个副本里运行从提交到显示的完整路径，比重复每个人的单元测试更容易发现这个问题。
+
+蜂后在一次分工里说明判断。复核数量由实际风险和证据决定。能从原始材料核对的工作可以提前开始。需要真实文件时，复核蜂等相关作者交付，再读取只读快照。自测、独立复核和外部统一验收分开记录。
+
+- 选择同一提交上、各自有改动且互不冲突的独立工作树。系统在临时 Git 索引合成副本，不修改原目录、用户暂存区或任何作者的文件。共享目录的验收单列。核对主工作区有无未提交的必要输入。
+- 副本根目录里的空 `.git` 用来隔离上层仓库，不属于交付。副本没有 Git HEAD 或提交历史。只读检查应避免创建临时文件，部分 shell 会为多行脚本创建临时文件，可使用解释器的内联参数。系统根据基线列出改动路径，超过 100 项时在提示中标明截断。先对照清单和实际文件检查范围。若必须查看旧内容而依据不足，报告受阻。任一检查命令失败，本轮不能放行。
+- 快照通过需要实际执行检查、成功的命令记录以及匹配本版的结论。结论属于被检查的交付组合。合回仍须手动确认，先检查全部证据。若复核发现问题，按证据修正对应文件，再重跑相关复核。系统不会猜测应由哪个作者返工。
+- 已经合回部分文件后，任何改动都会使原来的证据需要重新确认。保留已交付文件和旧记录，必要时以最新共同基线安排后续检查。不要把旧服务当作新版的复核入口。
+- 在 `--status` 查看 `planner.review`、`reviews`、`pendingReviews` 和复核蜂的 `verdict`。共享目录和独立推理没有工作树版本保证，阅读其证据及局限。单工作树的原有流程见下文。
+
+### Joint review in 1.8.4
+
+The queen describes the risk and decides whether a separate reviewer is needed. A reviewer can test compatible worktrees together in a read-only export. The decision records the component revisions. Check the evidence before applying each change manually. Resolve conflicts or returned joint checks explicitly and review the corrected files again. Automatic rework applies to individual worktree reviews.
+
+The empty `.git` directory isolates the export from its parent and is outside the delivery. The isolated export has no Git HEAD or commit history. Prefer in-memory checks because shell here-documents can need temporary files in a read-only environment. Use the change list and the actual files to check scope. The prompt flags truncation after 100 paths. Report a blocker if a baseline comparison is essential and the original content is missing. A failed command blocks approval for that attempt.
+
 ## Workflow
 
 Start in a Git project with a commit at HEAD. Authorize isolated writes for a specific goal. The default mode stays read-only.

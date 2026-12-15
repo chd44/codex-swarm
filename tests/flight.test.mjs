@@ -1,12 +1,7 @@
 import {test} from 'node:test';
+import {hive} from './fixtures/panel-scripts.mjs';
 import assert from 'node:assert/strict';
-import {readFileSync,existsSync} from 'node:fs';
-import vm from 'node:vm';
-const ctx=vm.createContext({Blob,atob});
-for(const f of ['flight.js','hive.js']){
-  const file=new URL('../skills/codex-swarm/scripts/'+f,import.meta.url);
-  if(existsSync(file))vm.runInContext(readFileSync(file,'utf8'),ctx);
-}
+const ctx=hive({Blob,atob});
 const event=(kind,id,from,at,extra={})=>({kind,agent:{id,title:id,status:'running'},from,at,...extra});
 test('multiple new handoffs survive a single poll; replies fly back, not to the author',()=>{
   const events=[event('mailQueued','b','a',0,{mailId:'1'}),event('handoff','d','c',11),
@@ -43,7 +38,7 @@ test('hive fits stable non-overlapping workstations at 3 and 5 columns',()=>{
 test('the panel explains each automatic hold',()=>{
   for(const [kind,word] of [['workspace','写'],['budget','预算'],['rate','限流'],['limit','并发']]){
     const t={id:'task',status:'queued',dependencies:[],waiting:{kind,targets:['w']}};
-    assert.match(ctx.waitInfo(t,[t],false).text,new RegExp(word));
+    assert.match(ctx.waitInfo(t,ctx.memberView([t]),false).text,new RegExp(word));
   }
 });
 test('hive encoder streams a looping GIF with multiple color changes',async()=>{

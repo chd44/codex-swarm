@@ -1,3 +1,4 @@
+import {activeTask,reservedRechecks} from './retry.js';
 import {taskCwd} from './worktrees.mjs';
 
 // The plan controls demand. Limits can only reduce the ready set, never create work.
@@ -48,12 +49,12 @@ export class Dispatch {
     if(s.turnBudget==null)return Infinity;
     const left=s.turnBudget-s.turnsUsed;
     if(t?.status==='queued'&&t.recheckReserved)return left;
-    return left-s.tasks.filter(x=>x.status==='queued'&&x.recheckReserved).length;
+    return left-reservedRechecks(s.tasks);
   }
   remaining(t){
     const s=this.s;
     if(s.cooldownUntil>Date.now())return 0;
-    const running=s.tasks.filter(t=>['starting','running','stopping'].includes(t.status)).length+this.host.mailroom.jobs.size;
+    const running=s.tasks.filter(activeTask).length+this.host.mailroom.jobs.size;
     return Math.max(0,Math.min(
       Math.min(s.parallelLimit??Infinity,s.recoveryLimit??Infinity)-running,
       this.available(t)));

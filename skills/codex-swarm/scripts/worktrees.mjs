@@ -34,7 +34,7 @@ function verified(state,t) {
   return dir;
 }
 export function taskCwd(state,t) {
-  if(t.reviewOf)return snapshotCwd(state,t);
+  if(t.reviewOf||t.checkKind==='combined')return snapshotCwd(state,t);
   if(t.worktreeDiscarded)throw Error('该工作树已丢弃，请显式重跑成员以从当前 HEAD 重建');
   if(!t.worktree && (state.mode!=='workspace-write' || t.workspace!=='worktree'))return state.cwd;
   let root;
@@ -97,7 +97,65 @@ export function makeSnapshot(state,source,expectedRevision) {
   const {revision,tree,files}=review(state,source);
   if(expectedRevision&&revision!==expectedRevision)throw Error('验收版本已变化，请重新验收');
   if(!files.length)throw Error('工作树没有待验收的改动');
-  const dir=source.worktree.path;
+  return exportSnapshot(state,source.worktree.path,{revision,tree,files});
+}
+
+// Compose independent deltas in a private Git index. Neither the working
+// directories nor their actual indexes are used as the integration target.
+export function jointSnapshot(state,sources){
+  const parts=[],patches=[],files=[],seen=new Set();
+  let base;
+  for(const source of sources){
+    const part=review(state,source);
+    if(source.worktree.appliedTree||base&&base!==part.base)throw Error('联合验收需要同一基线下尚未合回的改动');
+    if(!part.files.length)throw Error('@'+source.id+' 暂无实际改动可验收');
+    base=part.base;
+    for(const file of part.files){
+      const key=file.normalize('NFD').toLowerCase();
+      if(seen.has(key))throw Error('联合验收遇到文件冲突：'+file);
+      seen.add(key);files.push(file);
+    }
+    patches.push(part.patch);
+    parts.push({id:source.id,revision:part.revision,tree:part.tree,files:part.files});
+  }
+  const dir=sources[0].worktree.path;
+  const tmp=fs.mkdtempSync(path.join(state.runDir,'combine-'));
+  try{
+    const options={index:path.join(tmp,'index')};
+    git(dir,['read-tree',base],options);
+    // Applying all patches at once, without -3 or --reject, must succeed.
+    git(dir,['apply','--cached','--binary','--whitespace=nowarn','-'],{...options,input:Buffer.concat(patches)});
+    const tree=git(dir,['write-tree'],options).toString().trim();
+    const revision=createHash('sha256').update(JSON.stringify([base,parts,tree])).digest('hex');
+    return {...exportSnapshot(state,dir,{tree,files,revision}),parts};
+  }finally{fs.rmSync(tmp,{recursive:true,force:true});}
+}
+
+// An earlier manual application may have advanced one writer's baseline.
+// Accept it only while the reviewed files still match the actual workspace.
+export function checkJoint(state,task){
+  const parts=task.snapshot?.parts;
+  if(!parts?.length||parts.length!==task.dependencies.length)throw Error('联合验收缺少来源记录');
+  snapshotCwd(state,task);
+  for(const [i,p] of parts.entries()){
+    const w=state.tasks.find(x=>x.id===p.id);
+    if(!w?.worktree||w.id!==task.dependencies[i]||w.status!=='done'||w.worktreeDiscarded)
+      throw Error('联合验收的来源已变化');
+    const delta=review(state,w);
+    if(delta.revision===p.revision&&delta.tree===p.tree)continue;
+    if(w.worktree.appliedTree===p.tree&&delta.tree===p.tree){
+      const root=fs.realpathSync(value(state.cwd,['rev-parse','--show-toplevel']));
+      const tmp=fs.mkdtempSync(path.join(state.runDir,'joint-applied-'));
+      try{
+        const opt={index:path.join(tmp,'index')};
+        git(root,['read-tree',p.tree],opt);
+        if(!git(root,['diff','--no-ext-diff','--no-textconv','--name-only','-z',p.tree,'--',...p.files],opt).length)continue;
+      }finally{fs.rmSync(tmp,{recursive:true,force:true});}
+    }
+    throw Error('@'+w.id+' 的改动已变化，请重新联合验收');
+  }
+}
+function exportSnapshot(state,dir,{revision,tree,files}){
   const root=fs.realpathSync(value(state.cwd,['rev-parse','--show-toplevel']));
   const sub=path.relative(root,fs.realpathSync(state.cwd));
   if(sub&&files.some(f=>!f.startsWith(sub+'/')))throw Error('快照含授权目录之外的改动');

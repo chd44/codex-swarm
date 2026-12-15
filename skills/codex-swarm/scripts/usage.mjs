@@ -7,6 +7,26 @@ const rates=new Map([
   ['gpt-6.1-sol',[50,2.5,250]],['gpt-6.1-terra',[25,1.25,125]],
   ['gpt-6-sol',[50,5,250]],['gpt-6-luna',[2.5,.25,12.5]]
 ]);
+// Rank only known, available models within each specialty. No quote RPC.
+export function modelGuidance(models){
+  const choices=[
+    ['sol','开发、调试和常规代码复核','high'],
+    ['terra','图像理解和电脑操作','high'],
+    ['luna','简单整理、格式转换和去重','medium'],
+    ['astra','复杂推理和高风险判断','high']
+  ];
+  const suggestions=[];
+  for(const [family,duty,effort] of choices){
+    const entry=models.filter(m=>rates.has(m.id)&&m.id.endsWith('-'+family))
+      .sort((a,b)=>b.id.localeCompare(a.id,'en',{numeric:true}))[0];
+    if(!entry)continue;
+    const level=entry.efforts?.includes(effort)?' '+effort:'';
+    suggestions.push(duty+'优先 '+entry.id+level);
+  }
+  return ['仅在用户未指定时按实际职责混用模型，复核按核查难度选，不为凑齐型号增派人手。',...suggestions,
+    '缺少建议型号时从目录选胜任的可用模型，缺少建议档位用默认档。同等胜任时优先低成本。'].join(' ');
+}
+
 const fields=['inputTokens','cachedInputTokens','outputTokens','reasoningOutputTokens','totalTokens'];
 const zero=()=>Object.fromEntries(fields.map(k=>[k,0]));
 const empty=()=>({...zero(),credits:0,unpricedTokens:0});

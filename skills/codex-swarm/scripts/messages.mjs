@@ -1,3 +1,4 @@
+import {chainOf,reservedRechecks} from './retry.js';
 import { randomUUID } from 'node:crypto';
 import { taskCwd } from './worktrees.mjs';
 import recipients from './mentions.cjs';
@@ -87,7 +88,7 @@ export class Mailroom {
     for(const {index,raw,visible} of recipients.visibleLines(text)){
       // A send or receipt is a single instruction, even when its body
       // mentions a second member. Never reinterpret it as a new letter.
-      if((t.reviewOf&&/^验收(?:\s|$)/.test(raw))||/^发送 @[a-zA-Z0-9_-]+\s+/.test(raw)||/^回执 [\da-f-]{36}\s+/i.test(raw)){
+      if(((t.reviewOf||t.checkKind)&&/^(?:验收|复核)(?:\s|$)/.test(raw))||/^发送 @[a-zA-Z0-9_-]+\s+/.test(raw)||/^回执 [\da-f-]{36}\s+/i.test(raw)){
         skip.add(index);continue;
       }
       if(turn&&this.mail.some(m=>m.sourceTurn===turn&&m.from===t.id&&m.body===raw)){
@@ -297,7 +298,7 @@ export class Mailroom {
     if(s.turnBudget==null||s.paused||s.connection!=='ready'||s.planner?.streaming||dispatch.available()>0)return;
     const pending=this.mail.filter(m=>this.ready(m)&&!this.jobs.has(m.to));
     if(!pending.length)return;
-    const reserved=s.tasks.filter(t=>t.status==='queued'&&t.recheckReserved).length;
+    const reserved=reservedRechecks(s.tasks);
     const minimum=s.turnsUsed+reserved+pending.length;
     return {pending:pending.length,needed:minimum-s.turnBudget,reserved,minimum,
       recipients:[...new Set(pending.map(m=>m.to))]};
@@ -316,14 +317,14 @@ export class Mailroom {
   relatedChains(ids) {
     const members = new Set(ids);
     return new Set(this.mail.filter(m => m.status !== 'superseded' &&
-      (members.has(m.from) || members.has(m.to))).map(m => m.chain || m.id));
+      (members.has(m.from) || members.has(m.to))).map(chainOf));
   }
   pendingFor(t, waits, blockers) {
     if (!t.dependencies.length) return false;
     const related = this.relatedChains(t.dependencies);
     let pending = false;
     for (const m of this.mail) {
-      if (!related.has(m.chain || m.id) || !['queued','delivering'].includes(m.status)) continue;
+      if (!related.has(chainOf(m)) || !['queued','delivering'].includes(m.status)) continue;
       const recipient = this.member(m.to);
       // Only terminal states release waiters; a recipient that is still stopping may resume and read its mail.
       if (!recipient || ['stopped','failed'].includes(recipient.status)) continue;
@@ -360,7 +361,7 @@ export class Mailroom {
     };
     for(const id of included)remember(id,this.member(id)?.result);
     for(const m of this.mail){
-      if(!['handled','delivered'].includes(m.status)||!related.has(m.chain||m.id))continue;
+      if(!['handled','delivered'].includes(m.status)||!related.has(chainOf(m)))continue;
       const header=address({id:m.from})+' → '+address({id:m.to})+'：'+m.body;
       if(m.status==='delivered'||!m.reply)lines.push(header+'（已送达，未回执）');
       else if(!remember(m.to,m.reply))lines.push(header+'（结果见同一成员的已有内容）');
@@ -383,9 +384,7 @@ export class Mailroom {
       const restore=model!==currentModel||!this.threads.has(thread)||(t===this.host.s.planner&&!t.mailThread);
       if(restore){
         const cwd=taskCwd(this.host.s,t);if(t.worktree)this.host.checkpoint();
-        const r=await this.host.api.call('thread/start',{cwd,model,
-          sandbox:t===this.host.s.planner||t.workspace==='read-only'?'read-only':this.host.s.mode,approvalPolicy:'never',ephemeral:true,
-          developerInstructions:'你是已有 Swarm 的成员，按原任务范围处理队友来信。'});
+        const r=await this.host.startThread(t,cwd,model,'你是已有 Swarm 的成员，按原任务范围处理队友来信。');
         thread=r.thread.id;actualModel=r.model||model;job.restoring=true;
       }
       if(this.jobs.get(t.id)!==job)return;

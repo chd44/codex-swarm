@@ -16,6 +16,15 @@ from pathlib import Path
 from uuid import uuid4
 
 
+PACKAGE = json.loads((Path(__file__).resolve().parents[1] / 'package.json').read_text())
+ENGINE_VERSION = PACKAGE['version']
+ENGINE_BUILD = PACKAGE.get('engineBuild', 1)
+
+
+def matching_engine(info):
+    return info.get('version') == ENGINE_VERSION and info.get('engineBuild', 1) == ENGINE_BUILD
+
+
 def read(path):
     return json.loads(path.read_text())
 
@@ -42,23 +51,30 @@ def request(session, route, body=None):
         client.close()
 
 
+def live_registration(file):
+    try:
+        record = read(file)
+    except FileNotFoundError:
+        return None
+    pid = record['pid']
+    if type(pid) is not int or not 0 < pid <= 2**31-1:
+        raise ValueError('无效的进程号')
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return None
+    except PermissionError:
+        pass  # The authenticated attach may still succeed.
+    return record
+
+
 def existing_session(run, browse=False, protocol=1):
     """Only a missing record or a demonstrably dead owner allows a replacement."""
     file = run / 'session.json'
     try:
-        try:
-            session = read(file)
-        except FileNotFoundError:
+        session = live_registration(file)
+        if session is None:
             return None, False
-        pid = session['pid']
-        if type(pid) is not int or not 0 < pid <= 2**31-1:
-            raise ValueError('无效的进程号')
-        try:
-            os.kill(pid, 0)
-        except ProcessLookupError:
-            return None, False
-        except PermissionError:
-            pass  # An authenticated local request may still succeed.
         if session.get('shared') and session.get('protocol', 1) != protocol:
             return None, False  # The shared listener must finish its upgrade first.
         state = request(session, '/state')
@@ -66,6 +82,9 @@ def existing_session(run, browse=False, protocol=1):
             raise ValueError('面板登记已变化')
         if 'runDir' in state and Path(state['runDir']).resolve() != run.resolve():
             raise ValueError('面板属于另一运行目录')
+        if (not browse and (session.get('shared') or state.get('panelVersion') or state.get('swarmVersion'))
+                and not matching_engine(dict(version=state.get('panelVersion'), engineBuild=state.get('engineBuild', 1)))):
+            sys.exit('现有蜂巢由其他版本管理。请先用 --open-history 查看，待原任务完成并关闭原面板后再接续，未发送新请求。')
         connection = state['connection']
         if not isinstance(connection, str) or not connection or not isinstance(state.get('messages', []), list):
             raise ValueError('无效的连接状态')
@@ -86,7 +105,7 @@ def existing_session(run, browse=False, protocol=1):
                 if session.get('shared'):
                     return None, False  # Other panels may still use the listener.
                 try:
-                    os.kill(pid, 0)
+                    os.kill(session['pid'], 0)
                 except ProcessLookupError:
                     return None, old_idle and not state.get('paused', False)
             time.sleep(.1)
@@ -108,24 +127,6 @@ def wait_for_service_exit(run, name='service'):
             except BlockingIOError:
                 time.sleep(.05)
     sys.exit('该运行仍有服务持锁，未启动新服务。请检查原面板，勿删除锁文件。')
-
-
-def live_hub(home):
-    file = home / 'hub.json'
-    try:
-        hub = read(file)
-    except FileNotFoundError:
-        return None
-    pid = hub['pid']
-    if type(pid) is not int or not 0 < pid <= 2**31-1:
-        raise ValueError('无效的进程号')
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return None
-    except PermissionError:
-        pass  # The authenticated attach may still succeed.
-    return hub
 
 
 def start_hub(home, node):
@@ -182,7 +183,7 @@ def find_hub(root, current):
     listeners = []
     for home in [current, *sorted(root.glob('panel-v*'))]:
         with launch_lock(home):
-            hub = live_hub(home)
+            hub = live_registration(home / 'hub.json')
             if hub:
                 listeners.append((home, hub))
             elif hub_is_stopping(home):
@@ -200,16 +201,28 @@ LEGACY_PROTOCOL_1 = {'panel-v1.6.0', 'panel-v1.6.0-preview.3'}
 
 
 def attach_to_hub(home, hub, run, browse, protocol):
+    if not matching_engine(hub):
+        raise ValueError('引擎版本不一致，未派工')
     wait_for_service_exit(run)
     request(hub, '/attach', {'run': str(run), 'thread': os.getenv('CODEX_THREAD_ID'),
                              'path': os.environ.get('PATH', os.defpath),
-                             'browse': browse, 'protocol': protocol})
+                             'browse': browse, 'protocol': protocol, 'version': ENGINE_VERSION, 'engineBuild': ENGINE_BUILD})
     session = read(run / 'session.json')
     if (session['pid'] != hub['pid'] or session['url'] != hub['url'] or not session.get('shared')
             or session.get('protocol', 1) != protocol
             or session['token'] == hub['token'] or read(home / 'hub.json') != hub):
         raise ValueError('登记已变化')
     return session
+
+
+def attach_isolated(root, run, node, protocol, browse):
+    # A compatible transport can still run an older planner. Never evict it.
+    key = hashlib.sha256(f'{protocol}:{ENGINE_VERSION}:{ENGINE_BUILD}'.encode()).hexdigest()[:20]
+    home = root / ('engine-' + key)
+    home.mkdir(mode=0o700, exist_ok=True)
+    with launch_lock(home):
+        hub = live_registration(home / 'hub.json') or start_hub(home, node)
+        return attach_to_hub(home, hub, run, browse, protocol)
 
 
 def attach(run, node, protocol, browse=False):
@@ -231,12 +244,15 @@ def attach(run, node, protocol, browse=False):
                 if listener:
                     home, hub = listener
                     with launch_lock(home):
-                        if live_hub(home) != hub:
+                        if live_registration(home / 'hub.json') != hub:
                             continue
                         reported = hub.get('protocol')
                         if reported is not None and (type(reported) is not int or reported < 1):
                             raise ValueError('看板接口版本无效')
                         if reported == protocol or (reported is None and protocol == 1 and home.name in LEGACY_PROTOCOL_1):
+                            if not matching_engine(hub):
+                                print('共享引擎版本不同，使用独立的 '+ENGINE_VERSION+' 服务，原面板保持运行。', file=sys.stderr)
+                                return attach_isolated(root, run, node, protocol, browse)
                             return attach_to_hub(home, hub, run, browse, protocol)
                         if reported is not None:
                             if reported > protocol:
@@ -245,7 +261,7 @@ def attach(run, node, protocol, browse=False):
                                 outcome = request(hub, '/handoff', {'protocol': protocol})
                             except (OSError, http.client.HTTPException):
                                 # An automatic idle exit can race this request.
-                                if live_hub(home) == hub:
+                                if live_registration(home / 'hub.json') == hub:
                                     raise
                             else:
                                 if outcome.get('status') not in ('busy', 'closing'):
@@ -364,10 +380,51 @@ def chat_profile():
     return {}
 
 
+def execution_status(t):
+    v = t.get('verdict') or {}
+    if t.get('status') == 'failed' and v.get('kind') == 'return':
+        return v.get('execution', 'done')
+    if t.get('status') == 'failed' and v.get('kind') == 'blocked':
+        return v.get('execution', 'unknown')
+    return v.get('execution', t.get('status'))
+
+
+def check_stage(t):
+    # Offline equivalent of review-state.js. Never infer a pass from a reply.
+    v, status = t.get('verdict') or {}, t.get('status')
+    if status in ('queued', 'starting', 'running', 'stopping'):
+        return 'checking'
+    if status == 'stopped' or v.get('execution') == 'stopped':
+        return 'stopped'
+    if execution_status(t) == 'failed':
+        return 'failed'
+    snapshot = t.get('snapshot')
+    record = snapshot if snapshot is not None else t.get('checkEvidence') or {}
+    if v.get('turn') != t.get('turn') or ((snapshot is not None or 'revision' in record) and v.get('revision', ...) != record.get('revision', ...)):
+        return 'blocked'
+    if v.get('kind') == 'return':
+        return 'returned'
+    if v.get('kind') == 'pass' and (v.get('turn') or 'commands' in record or record.get('invalidCheck') or record.get('pendingChecks')):
+        commands = record.get('commands')
+        if (not isinstance(commands, list) or record.get('invalidCheck') or record.get('pendingChecks')
+                or (not commands and t.get('checkKind') != 'independent')
+                or any(not isinstance(c, dict) or isinstance(c.get('exitCode'), bool) or c.get('exitCode') != 0 or c.get('status') != 'completed' for c in commands)):
+            return 'blocked'
+    return 'passed' if status == 'done' and v.get('kind') == 'pass' and v.get('execution', 'done') == 'done' else 'blocked'
+
+
 def review_status(state):
     # A just-finished verdict can be saved before the repair or approval decision.
     # In that interval all model turns may say "done" while the review is pending.
     reviews = {t['id']: t['acceptance'] for t in state.get('tasks', []) if t.get('acceptance')}
+    for task in state.get('tasks', []):
+        if task.get('checkKind') or task.get('reviewOf'):
+            reviews[task['id']] = dict(stage=check_stage(task), scope=task.get('checkKind', 'worktree'),
+                                      sources=task.get('dependencies', []))
+            if task.get('verdict'):
+                reviews[task['id']]['execution'] = execution_status(task)
+                if task['verdict'].get('recheck'):
+                    reviews[task['id']]['recheck'] = True
     pending = [key for key, review in reviews.items() if review.get('stage') in ('checking', 'reworking')]
     reserved = [t['id'] for t in state.get('tasks', []) if t.get('status') == 'queued' and t.get('recheckReserved')]
     return dict(reviews=reviews, pendingReviews=pending, reservedRechecks=reserved,
@@ -395,13 +452,17 @@ def diagnose(run, state):
         reason = '无法确认看板连接，以下为保存记录'
     # Do not present a saved connection or a remembered version as live.
     members = [t for t in [state.get('planner'), *state['tasks']] if t]
-    tasks = [dict(id=t['id'], status=t.get('status'), stalled=bool(t.get('stalled')),
+    checks = {t['id']: check_stage(t) for t in members if t.get('checkKind') or t.get('reviewOf')}
+    tasks = [dict(id=t['id'], status=execution_status(t), stalled=bool(t.get('stalled')),
                   waiting=(t.get('waiting') or {}).get('kind'),
                   targets=(t.get('waiting') or {}).get('targets', []))
-             for t in members if t.get('status') != 'done']
+             for t in members if t.get('status') != 'done' or
+             checks.get(t['id'], 'passed') != 'passed']
     reviews = [dict(id=t['id'], stage=t['acceptance'].get('stage'),
                     waitingForLimits=bool(t['acceptance'].get('waitingForLimits')))
                for t in members if (t.get('acceptance') or {}).get('stage') in ('checking', 'reworking', 'blocked')]
+    reviews.extend(dict(id=key, stage=stage, waitingForLimits=False)
+                   for key, stage in checks.items() if stage != 'passed')
     files = []
     for t in members:
         # An explicit null is a failed check. Busy members omit the field.
@@ -420,8 +481,7 @@ def diagnose(run, state):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    package = read(Path(__file__).resolve().parents[1] / 'package.json')
-    version, protocol = package['version'], package['panelProtocol']
+    version, protocol = ENGINE_VERSION, PACKAGE['panelProtocol']
     parser.add_argument('--version', action='version', version='codex-swarm ' + version)
     parser.add_argument('--workspace', type=Path, default=Path.cwd())
     group = parser.add_mutually_exclusive_group()
@@ -441,7 +501,7 @@ def main():
     parser.add_argument('--write', action='store_true', help='Allow workers to edit the selected workspace')
     parser.add_argument('--default-model', help='Preferred available model for a new run (env: CODEX_SWARM_DEFAULT_MODEL)')
     parser.add_argument('--max-parallel', type=int, help='Optional ceiling for simultaneous tasks and replies, default automatic')
-    parser.add_argument('--max-reworks', type=int, help='Automatic fixes per isolated writer, default 2, 0 disables')
+    parser.add_argument('--max-reworks', type=int, help='Automatic fixes per isolated writer or eligible read-only answer, default 2, 0 disables')
     parser.add_argument('--turn-budget', type=int, help='Total worker and reply attempts, excluding initial planning')
     parser.add_argument('--stall-seconds', type=int, help='Inactivity threshold in seconds (default 180)')
     parser.add_argument('--idle-seconds', type=int,
@@ -495,15 +555,15 @@ def main():
             args.resume = run
         except (OSError, ValueError, RuntimeError) as exc:
             parser.error('未找到当前项目的有效蜂巢，请用 --history 核对编号。' + str(exc))
-    if args.idle_seconds is not None and (not 0 <= args.idle_seconds <= (2**53-1)//1000 or
-                                         args.resume or args.resume_chat or args.status or args.chat_status):
+    existing = args.resume or args.resume_chat or args.status or args.chat_status
+    if args.idle_seconds is not None and (not 0 <= args.idle_seconds <= (2**53-1)//1000 or existing):
         parser.error('--idle-seconds requires a nonnegative number of seconds on a new run')
     for flag, value in [('--backend-idle-seconds', args.backend_idle_seconds), ('--max-parallel', args.max_parallel), ('--turn-budget', args.turn_budget)]:
-        if value is not None and (not 1 <= value <= 2**53-1 or args.resume or args.resume_chat or args.status or args.chat_status):
+        if value is not None and (not 1 <= value <= 2**53-1 or existing):
             parser.error(flag + ' requires a positive integer on a new run')
-    if args.max_reworks is not None and (not 0 <= args.max_reworks <= 2**53-1 or args.resume or args.resume_chat or args.status or args.chat_status):
+    if args.max_reworks is not None and (not 0 <= args.max_reworks <= 2**53-1 or existing):
         parser.error('--max-reworks requires a nonnegative integer on a new run')
-    if args.write and (args.resume or args.resume_chat or args.status or args.chat_status):
+    if args.write and existing:
         parser.error('--write 仅用于新建蜂群；已有运行沿用原权限')
     if args.to and not args.continue_file:
         parser.error('--to requires --continue-file')

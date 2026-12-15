@@ -1,8 +1,16 @@
-# codex-swarm · v1.8.3
+# codex-swarm · v1.9.2
 
 [简体中文](README.zh-CN.md) · [Install](#quick-start) · [Download the skill ZIP](https://github.com/chd44/codex-swarm/releases/download/v1.8.0/codex-swarm-v1.8.0.zip) · [Release notes](https://github.com/chd44/codex-swarm/releases/tag/v1.8.0) · [Changelog](CHANGELOG.md) · [Roadmap](#roadmap)
 
 **Run a team of Codex agents from one chat.** Give the queen a goal. She splits the work, and a local pixel-art hive shows who is building, testing or waiting for a reply. Select a bee to follow its handoffs.
+
+**v1.9.2 · Local build** Group ordinary checks and isolate high-risk algorithms. Reviews distinguish environment, test script, deliverable and unknown failures. A verified, explicitly attributed text return such as `复核 退回 [小修:dev:命名] evidence` can send naming or formatting corrections to the original contributor and recheck affected results within existing limits. Consumed results and joint worktree decisions still require manual handling.
+
+**v1.9.1 · Local build** For new skill goals the current chat explains and handles work directly when delegation adds little. No separate pricing call. Say “force a team” to insist on a hive. Navigation, follow-ups and direct CLI launches are unchanged. The queen keeps the chat settings and prefers available Sol for code, Terra for visual tasks, Luna for routine organization and Astra for hard reasoning. Explicit choices take priority.
+
+**v1.9.0 · Local build** The panel distinguishes returned work, blocked reviews and execution errors. Retry previews and execution share the same rules. Independent checks still require evidence for the current revision. Public download links still point to v1.8.0.
+
+**v1.8.4 · Local build** The queen explains the review decision and chooses staffing based on risk. Small fixes can use self-tests. Core logic, complex refactors, error-prone results and requested checks require independent evidence. Reviewers can test related worktrees together in an isolated snapshot. Download links still point to the public v1.8.0 release.
 
 **v1.8.3 · Local build** Open **选择模型并重跑** to see which tasks will requeue, which results will be cleared and how many extra worker turns to expect. Opening or cancelling the preview leaves the run untouched. The downloads below still refer to the published v1.8.0.
 
@@ -100,8 +108,9 @@ When mail is available, **一封一行** shows four letters per page with the mo
 
 ## Pre-merge review
 
-- Assign an isolated writer and one or more read-only verifiers. Each verifier depends only on that writer and receives a separate snapshot. Other dependencies still pass reports.
-- The builder addresses explicit returns in its original worktree. All assigned verifiers recheck the revised files. Use `--max-reworks N` on a new run or **用量保护** in the panel. The default is two automatic fixes per writer, and zero disables them. Repairs and rechecks share the turn budget.
+- The queen can assign a read-only verifier to an individual worktree or to several related worktrees. Other cross-worktree dependencies pass reports. Inspect the planning reason in the queen’s details and the commands, revision and outcome in the reviewer’s details.
+- Joint checks combine disjoint changes from the same baseline in a private export. A conflict, stale input or missing evidence prevents application. Inspect the affected components, fix the cause, then rerun the relevant check.
+- For individual snapshots the builder addresses explicit returns in its original worktree. All assigned verifiers recheck the revised files. Use `--max-reworks N` on a new run or **用量保护** in the panel. The default is two automatic fixes per writer, and zero disables them. Repairs and rechecks share the turn budget.
 - Open **代码验收** to see revision IDs, decisions and command counts. After approval, inspect **查看改动 / Diff** and explicitly apply the reviewed revision. Blue folders, red returns and green approvals appear in replay and downloaded GIFs.
 - After applying a change, a new edit needs a new review. Discarding a worktree invalidates its report and blocks dependent work. After a failed or interrupted repair, inspect the retained changes, then choose **保留改动并重新验收** to request a fresh review.
 - Swarm reserves turns for rechecks. If a separate reply needs more turns, **用量保护** shows the shortfall and suggests a new limit. Increasing it requires confirmation. [Workflow, limits and recovery](docs/REVIEW.md#workflow)
@@ -233,7 +242,7 @@ Reopen a run or inspect `usage` via `--status <run-directory>`. Managers can exp
 
 Each chat and workspace pair points to its current hive. Two chats in the same project can use different hives. Starting an independent hive updates that chat’s binding. Use `--resume RUN_DIRECTORY` to open an older run or when the host provides no chat ID. Each run has its own lock, messages, permissions, budget and links.
 
-Compatible panel versions share one listener per `CODEX_HOME` (default `~/.codex`). For example, ten completed histories need one panel service. Start work in two of them and each gets its own Codex execution backend. Closing one panel stops only that run. The listener exits after the last panel closes.
+Matching panel versions share one listener per `CODEX_HOME` (default `~/.codex`). For example, ten completed histories need one panel service. Start work in two of them and each gets its own Codex execution backend. Closing one panel stops only that run. The listener exits after the last panel closes.
 
 | Activity | Resource use |
 | --- | --- |
@@ -245,11 +254,11 @@ Compatible panel versions share one listener per `CODEX_HOME` (default `~/.codex
 
 Visible manager and watch pages renew their own panel. Hidden tabs and the open diagnostics dialog suspend renewal for that tab. Running or queued work, pending delivery and outstanding checks prevent idle exit. Changes awaiting manual application keep the panel available while the backend can sleep. Reopening a run with pending work respects pause, dependency and budget settings. Follow-ups consume normal turns. Reading completed history never replays the original goal.
 
-**Upgrading and recovery.** Launchers in the same `CODEX_HOME` reuse a listener that supports their panel protocol. When the protocol changes, the new launcher waits for work, mail and reviews to settle. The old listener then closes and the new one starts. Chat bindings, history and worktrees awaiting application stay on disk. Reopen with the same run ID to refresh expired links. Older listeners without automatic handoff must finish and close using their original panel controls. If loopback access fails, retry the same run with the required local permissions.
+**Upgrading and recovery.** Launchers in the same `CODEX_HOME` reuse a matching version and protocol. Different versions with a common protocol isolate new work under an engine-* registration. View old sessions in history and finish and close them before resuming with another version. When the protocol changes, the new launcher waits for work, mail and reviews to settle. The old listener then closes and the new one starts. Chat bindings, history and worktrees awaiting application stay on disk. Reopen with the same run ID to refresh expired links. Older listeners without automatic handoff must finish and close using their original panel controls. If loopback access fails, retry the same run with the required local permissions.
 
 ## Local data and permissions
 
-The launcher keeps its private listener registration under `$CODEX_HOME/codex-swarm/panel-shared/`. Keep those credentials and each run’s `session.json` private. Use a Codex CLI login saved under that home. The shared listener starts with a limited system environment. Project-specific shell variables, including API keys supplied only in the terminal, are not forwarded. Each hive uses its own launch path and chat ID. Hives with write access to the same folder can still edit the same files.
+The launcher keeps its private listener registration under `$CODEX_HOME/codex-swarm/panel-shared/`. Keep those credentials and each run’s `session.json` private. Use a Codex CLI login saved under that home. The shared listener starts with a limited system environment. Project-specific shell variables, including API keys supplied only in the terminal, are not forwarded. Each hive uses its own launch path and chat ID. Select tool versions before starting a hive. The queen, workers and restored conversations use non-login shells so login profiles do not reorder the search path. Hives with write access to the same folder can still edit the same files.
 
 The service binds to `127.0.0.1` on an ephemeral port. It validates the Host header and any supplied Origin. The manager uses a one-time opening ticket. The separate watch link grants read access to the run, including prompts and results. Treat both as private. The agent project sandbox defaults to read-only. `--write` enables project edits. The launcher stores its own run data under `work/codex-swarm/` in the selected workspace in either mode.
 

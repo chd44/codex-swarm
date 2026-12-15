@@ -8,9 +8,8 @@ import {Panel} from './panel-session.mjs';
 import {storageRequest} from './storage.mjs';
 import {atomic,checkOwner,diagnose,key,lock,needsExecution,owns,read,registration,usageHistory} from './run-state.mjs';
 
-// The release number is for display. The protocol defines whether two
-// launchers can use the same service. Keep /handoff compatible across protocols.
-const {panelProtocol:protocol}=createRequire(import.meta.url)('../package.json');
+// Match both the engine build and the transport before attaching. Keep /handoff compatible.
+const {version,panelProtocol:protocol,engineBuild=1}=createRequire(import.meta.url)('../package.json');
 // Direct invocation with a run directory retains the standalone entry point.
 const shared=process.argv[2]==='--shared';
 const home=shared?fs.realpathSync(process.argv[3]):null;
@@ -21,6 +20,8 @@ const panels=new Map(),credentials=new Map(),tickets=new Map();
 const assetDir=path.dirname(fileURLToPath(import.meta.url));
 const assets={'/':['panel.html','text/html; charset=utf-8'],'/panel.css':['panel.css','text/css'],'/panel.js':['panel.js','text/javascript'],
   '/storage-ui.js':['storage-ui.js','text/javascript'],'/storage.css':['storage.css','text/css'],
+  '/retry.js':['retry.js','text/javascript'],
+  '/review-state.js':['review-state.js','text/javascript'],
   '/mentions.js':['mentions.cjs','text/javascript'],'/flight.js':['flight.js','text/javascript'],
   '/hive.js':['hive.js','text/javascript'],'/flight.json':['art/flight.json','application/json; charset=utf-8']};
 for(const role of ['queen','scout','builder','verifier','scribe','worker','meadow'])assets['/art/'+role+'.png']=['art/'+role+'.png','image/png'];
@@ -96,6 +97,7 @@ server.on('request',async(req,res)=>{
       if(req.url==='/attach'){
         // A pre-protocol 1.6.0 launcher omits the field.
         if((context.protocol??1)!==protocol)return send(409,{error:'看板接口版本不兼容'});
+        if(context.version!==version||context.engineBuild!==engineBuild)return send(409,{error:'启动器和执行引擎版本不一致，未派工'});
         attach(context);
         return send(200,{ok:true});
       }
@@ -168,7 +170,7 @@ server.on('request',async(req,res)=>{
 process.on('SIGTERM',shutdown);process.on('SIGINT',shutdown);
 if(shared){
   if(JSON.stringify(registration(home,'hub.json'))!==JSON.stringify(previous))throw Error('共享服务登记已变化');
-  atomic(home,'hub.json',{url,pid:process.pid,token:admin,protocol});
+  atomic(home,'hub.json',{url,pid:process.pid,token:admin,protocol,version,engineBuild});
   emptyTimer=setTimeout(shutdown,15000);
 }else{
   attach({run:process.argv[2],thread:process.env.CODEX_THREAD_ID,path:process.env.PATH});

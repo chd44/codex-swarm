@@ -187,6 +187,15 @@ test('shared writers serialize without blocking a read-only worker in a writable
   assert.equal(rpc.filter(x=>x.method==='thread/start').at(-1).params.sandbox,'read-only');
   await finish(a);assert.equal(b.status,'running');
 });
+test('workers and restored replies keep the hive tool path without changing sandbox access',async()=>{
+  const {add,s,engine,rpc}=hive({mode:'workspace-write'});
+  add('writer');add('reviewer',[],'read-only');
+  engine.tick();await settle();
+  engine.mailroom.followup(s.planner,'check progress');await settle();
+  const starts=rpc.filter(x=>x.method==='thread/start').map(x=>x.params);
+  assert.deepEqual(starts.map(x=>x.sandbox),['workspace-write','read-only','read-only']);
+  for(const x of starts)assert.equal(x.config?.allow_login_shell,false);
+});
 test('a restored writer reply gets the same workspace lock as a primary task',async()=>{
   const {add,engine,finish}=hive({mode:'workspace-write'});
   const a=add('a'),b=add('b');a.status='done';
@@ -276,3 +285,139 @@ test('a released one-turn ceiling does not discard the stored budget',async()=>{
   await engine.action({op:'limits',parallelLimit:null});await settle();
   assert.equal(s.turnBudget,2);assert.equal(s.turnsUsed,2);
 });
+
+test('skill routes only new goals before launch and keeps explicit and recovery paths',()=>{
+  const skill=readFileSync(new URL('../skills/codex-swarm/SKILL.md',import.meta.url),'utf8');
+  const route=skill.split('## Decide before launch')[1].split('## Chat entry')[0];
+  for(const phrase of ['before any launcher call','Do not call a separate model','强制启动蜂巢','这次没启动蜂巢','Complete the work now','No hive','follow-ups'])assert.ok(route.includes(phrase));
+  for(const flag of ['--resume-chat','--open-history','--diagnose','--goal-file'])assert.ok(skill.includes(flag));
+});
+
+test('one planner turn gets available role preferences and dispatch preserves its explicit settings',async()=>{
+  const ids=['gpt-6.2-sol','gpt-6.1-terra','gpt-6-luna','gpt-6.3-astra'];
+  const models=[...ids,'gpt-6.1-sol'].reverse().map(id=>({id,efforts:['medium','high'],defaultEffort:'medium'}));
+  const {s,engine,rpc,finish}=hive({goal:'',models,chatProfile:{model:ids[3],effort:'high'}});
+  await engine.begin('代码、截图、整理、推理。另指定第五岗用 Astra medium。');
+  const calls=rpc.filter(r=>r.method==='turn/start');
+  assert.equal(calls.length,1);
+  const text=calls[0].params.input[0].text;
+  for(const [i,id] of ids.entries())assert.ok(text.includes('优先 '+id+(i===2?' medium':' high')));
+  assert.ok(!text.includes('优先 gpt-6.1-sol'));
+  const tasks=[...ids,ids[3]].map((model,i)=>({id:'w'+i,title:'职责',instruction:'核对',model,effort:i===2||i===4?'medium':'high',dependencies:[]}));
+  await finish(s.planner,JSON.stringify({title:'分配',tasks}));
+  assert.deepEqual(s.tasks.map(t=>[t.model,t.effort]),tasks.map(t=>[t.model,t.effort]));
+  assert.equal(s.planner.model,ids[3]);
+  assert.equal(s.planner.effort,'high');
+});
+
+test('unavailable specialists and unsupported efforts never enter recommendations',()=>{
+  const {s,engine}=hive({models:[{id:'gpt-6-luna',efforts:['low'],defaultEffort:'low'}]});
+  const prompt=engine.prompt(s.planner);
+  assert.match(prompt,/优先 gpt-6-luna/);
+  assert.doesNotMatch(prompt,/gpt-6-luna medium|gpt-6\.1-terra|gpt-6\.2-sol|gpt-6\.3-astra/);
+  assert.equal(engine.memberSettings(null,null).effort,'low');
+  assert.throws(()=>engine.memberSettings('gpt-6.2-sol','high'),/可用列表/);
+});
+
+function textReview(fields={}){
+  const f=hive(fields);
+  const {add,api,engine}=f;
+  const w=add('dev'),other=add('other'),v=add('gate',['dev','other'],'read-only');
+  Object.assign(w,{status:'done',turn:'initial',result:'old answer'});
+  Object.assign(other,{status:'done',turn:'other-1',result:'independent'});
+  Object.assign(v,{assignment:'verifier',checkKind:'independent'});
+  const complete=async(t,text,codes=[])=>{
+    const id=t.turn,threadId=t.thread;
+    const item=item=>api.emit('notice','item/completed',{threadId,turnId:id,item});
+    codes.forEach((exitCode,i)=>item({type:'commandExecution',id:'cmd'+i,status:exitCode?'failed':'completed',exitCode}));
+    item({type:'agentMessage',id:'final',phase:'final_answer',text});
+    api.emit('notice','turn/completed',{threadId,turn:{id,status:'completed'}});
+    await settle();
+  };
+  engine.tick();
+  return {...f,w,v,other,complete};
+}
+const small='复核 退回 [小修:dev:命名] 缺少前缀';
+test('graded review repairs only the named contributor and reruns the dependent check',async()=>{
+  const {engine,s,v,w,other,complete}=textReview({turnBudget:3});await settle();
+  assert.match(engine.prompt(s.planner),/普通模块合并.*高风险算法独立/);
+  await complete(v,small,[0]);
+  assert.equal(w.status,'running');assert.equal(w.reworkCount,1);
+  assert.match(engine.prompt(w),/old answer/);assert.equal(v.recheckReserved,true);
+  await complete(w,'fixed answer');
+  assert.equal(v.status,'running');assert.match(engine.prompt(v),/fixed answer/);
+  assert.match(engine.prompt(v),/只复验/);
+  await complete(v,'复核 通过 复验成功',[0]);
+  assert.equal(s.turnsUsed,3);assert.equal(other.turn,'other-1');
+  assert.equal(v.verdict.kind,'pass');assert.equal(v.verdict.recheck,true);
+});
+for(const [name,answer,codes,opts,expected] of [
+  ['no budget',small,[0],{turnBudget:2},'交付代码'],
+  ['disabled',small,[0],{maxReworks:0},'交付代码'],
+  ['script','复核 退回 [脚本] 基准有误',[1],{},'测试脚本'],
+  ['environment','复核 受阻 [环境] 依赖缺失',[1],{},'环境'],
+  ['missing binary',small,[127,0],{},'环境'],
+  ['unexplained','复核 通过 声称通过',[1,0],{},'待确认'],
+  ['delivery','复核 退回 订单金额错误',[1],{},'交付代码'],
+  ['unknown source','复核 退回 [小修:foreign:格式] 错误',[0],{},'交付代码'],
+  ['no evidence',small,[],{},'交付代码']
+])test('do not dispatch an unsafe repair: '+name,async()=>{
+  const {s,v,w,complete}=textReview(opts);await settle();await complete(v,answer,codes);
+  assert.equal(v.verdict.category,expected);assert.equal(v.status,'failed');
+  assert.equal(v.verdict.kind,expected==='交付代码'?'return':'blocked');
+  assert.equal(w.result,'old answer');assert.equal(s.turnsUsed,1);
+});
+test('stale input, consumed output and changed source cannot trigger automatic repair',async()=>{
+  for(const which of ['stale','consumed','usedReview']){
+    const {w,v,complete,add}=textReview();await settle();
+    if(which==='stale')w.turn='changed';
+    else add('downstream',[which==='consumed'?w.id:v.id]).status='done';
+    await complete(v,small,[0]);assert.equal(w.status,'done');assert.equal(v.status,'failed');
+  }
+});
+test('no command cannot approve a text recheck and a no-op answer never passes',async()=>{
+  for(const unchanged of [false,true]){
+    const {v,w,complete}=textReview();await settle();await complete(v,small,[0]);
+    await complete(w,unchanged?'old answer':'new answer');
+    if(unchanged){assert.equal(w.status,'failed');assert.equal(w.result,'old answer');}
+    else{await complete(v,'复核 通过 信任结果');assert.equal(v.verdict.kind,'blocked');}
+  }
+});
+
+test('all checks consuming the changed reply are revalidated, unrelated results stay valid',async()=>{
+  const {s,add,w,v,complete}=textReview();await settle();
+  const second=add('second',['dev']);Object.assign(second,{checkKind:'independent',assignment:'verifier'});
+  const independent=add('unrelated',['other']);Object.assign(independent,{status:'done',turn:'keep'});
+  await complete(v,'复核 通过 证据',[0]);await complete(second,small,[0]);
+  assert.equal(w.status,'running');assert.ok(v.recheckReserved&&second.recheckReserved);
+  await complete(w,'new answer');
+  assert.equal(v.status,'running');assert.equal(second.status,'running');assert.equal(independent.turn,'keep');
+  assert.equal(s.turnsUsed,5);
+});
+test('unchanged text stops the recheck and frees its reserved turn',async()=>{
+  const {engine,v,w,complete}=textReview({turnBudget:3});await settle();
+  await complete(v,small,[0]);await complete(w,'old answer');
+  assert.equal(v.status,'stopped');assert.equal(engine.dispatch.available(),1);
+});
+test('a second return cannot exceed the writer cap',async()=>{
+  const {s,v,w,complete}=textReview({maxReworks:1});await settle();
+  await complete(v,small,[0]);await complete(w,'new answer');await complete(v,small,[0]);
+  assert.equal(v.status,'failed');assert.equal(w.reworkCount,1);assert.equal(s.turnsUsed,3);
+});
+
+test('two independent naming returns share one recheck under a single execution slot',async()=>{
+  const {w,other,v,s,complete}=textReview({parallelLimit:1,turnBudget:4});await settle();
+  await complete(v,'复核 退回 [小修:dev,other:命名] 两个导入均缺少各自的前缀',[0]);
+  assert.equal(w.status,'running');assert.equal(other.status,'queued');assert.equal(v.status,'queued');
+  await complete(w,'prefix dev');assert.equal(other.status,'running');
+  await complete(other,'prefix other');assert.equal(v.status,'running');
+  await complete(v,'复核 通过 两岗前缀已修正',[0]);
+  assert.equal(v.verdict.kind,'pass');assert.equal(v.verdict.recheck,true);
+  assert.equal(s.turnsUsed,4);assert.equal(w.reworkCount,1);assert.equal(other.reworkCount,1);
+});
+for(const [owners,limit] of [['dev,foreign',6],['other,dev',3],['dev,dev',5]])
+  test('multi-owner return is all or nothing '+owners,async()=>{
+    const {w,other,v,s,complete}=textReview({turnBudget:limit});await settle();
+    await complete(v,'复核 退回 [小修:'+owners+':格式] 样例',[0]);
+    assert.equal(s.turnsUsed,1);assert.equal(v.status,'failed');assert.equal(w.status,'done');assert.equal(other.status,'done');
+  });

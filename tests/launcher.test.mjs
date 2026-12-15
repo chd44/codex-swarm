@@ -1,4 +1,5 @@
 import {test} from 'node:test';
+import {reviewStage} from '../skills/codex-swarm/scripts/review-state.js';
 import assert from 'node:assert/strict';
 import {spawn,spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
@@ -847,7 +848,7 @@ async function upgradeLauncher(f,version,panelProtocol){
   return path.join(copy,'scripts','swarm.py');
 }
 
-test('different releases using the same protocol share the original listener during active work',async ctx=>{
+test('same protocol with different engine versions isolates new turns without interrupting active work',async ctx=>{
   const f=sharedFixture(ctx),a=f.fixture('active'),b=f.fixture('history');
   const {watch}=await a.open();
   const pid=a.read().pid;
@@ -855,12 +856,18 @@ test('different releases using the same protocol share the original listener dur
   await a.follow('KEEP_RUNNING');
   await until(()=>f.calls().some(e=>e.event==='turn'),'mock work did not begin');
   await b.useLauncher(future,'--resume-chat','--panel');
-  assert.equal(b.read().pid,pid);
+  assert.notEqual(b.read().pid,pid);
+  await assert.rejects(b.follow('do not deliver'),/其他版本/);
   assert.equal((await fetch(watch,{redirect:'manual'})).status,302);
   assert.equal((await a.view('view-'+watch.split('/').pop())).goal,'only-active');
   assert.equal((await a.view()).messages[0].status,'delivering');
-  assert.equal((await b.view()).panelVersion,(await a.view()).panelVersion);
+  assert.equal((await b.view()).panelVersion,'2.5.0');
+  assert.notEqual((await b.view()).panelVersion,(await a.view()).panelVersion);
   assert.equal(f.calls().filter(e=>e.event==='turn').length,1);
+  const file=path.join(b.run,'follow-up.txt');writeFileSync(file,'verify');
+  await b.useLauncher(future,'--resume-chat','--continue-file',file);
+  await until(()=>f.calls().filter(e=>e.event==='turn').length===2,'isolated turn missing');
+  assert.equal((await b.view()).swarmVersion,'2.5.0');
   await b.close();await a.close();
 });
 
@@ -944,11 +951,11 @@ test('an incompatible upgrade waits for work, preserves histories and starts onl
   await a.close();await b.close();await c.close();
 });
 
-test('the current launcher can still join a registered 1.6.0 listener from before the shared directory',async ctx=>{
+test('legacy registration without engine version is kept alive but cannot dispatch new work',async ctx=>{
   const f=sharedFixture(ctx),a=f.fixture('legacy');
   const legacy=await upgradeLauncher(f,'1.6.0',1);
   const file=path.join(path.dirname(legacy),'server.mjs');
-  const js=readFileSync(file,'utf8').replace('token:admin,protocol','token:admin');
+  const js=readFileSync(file,'utf8').replace('token:admin,protocol,version,engineBuild','token:admin');
   writeFileSync(file,js);
   const oldDir=path.join(f.cwd,'codex-swarm','panel-v1.6.0');
   mkdirSync(oldDir,{recursive:true,mode:0o700});
@@ -957,7 +964,8 @@ test('the current launcher can still join a registered 1.6.0 listener from befor
   const registration=path.join(oldDir,'hub.json');
   await until(()=>existsSync(registration),'missing legacy service registration');
   await a.open();
-  assert.equal(a.read().pid,service.pid);
+  assert.notEqual(a.read().pid,service.pid);
+  assert.ok(existsSync(registration));
   assert.equal(existsSync(path.join(f.cwd,'codex-swarm','panel-shared','hub.json')),false);
   assert.deepEqual(f.calls(),[]);
   await a.close();
@@ -1052,4 +1060,66 @@ test('diagnostics do not contact an old listener or trust a session copied from 
   assert.equal(readFileSync(a.state,'utf8'),a.saved);
   await assert.rejects(a.cli('--diagnose','--goal','never run'));
   await assert.rejects(a.cli('--diagnose','--continue-file',a.state));
+});
+
+test('saved status distinguishes an independent check from primary completion',ctx=>{
+  const dir=mkdtempSync(path.join(tmpdir(),'swarm-checks-'));
+  ctx.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const planned=[
+    {id:'contract',checkKind:'combined',dependencies:['stock','api'],status:'queued'},
+    {id:'check',checkKind:'workspace',status:'done',verdict:{kind:'pass'}},
+    {id:'second',checkKind:'independent',status:'failed',verdict:{kind:'blocked'}},
+    {id:'sentBack',checkKind:'workspace',status:'failed',verdict:{kind:'return'}},
+    {id:'crashed',checkKind:'workspace',status:'failed',verdict:{kind:'blocked',execution:'failed'}},
+    {id:'again',checkKind:'workspace',status:'done',verdict:{kind:'pass',execution:'done',recheck:true}},
+    {id:'old',checkKind:'workspace',status:'done',turn:'now',verdict:{kind:'pass',turn:'before'}},
+    {id:'blankCopy',reviewOf:'w',status:'done',verdict:{kind:'pass',revision:'r'},snapshot:{}},
+    {id:'badLegacy',checkKind:'workspace',status:'done',verdict:{kind:'pass'},
+      checkEvidence:{commands:[{status:'completed',exitCode:1}]}},
+    {id:'miss',checkKind:'combined',status:'done'},
+    {id:'legacy',status:'done',acceptance:{stage:'passed'}}];
+  writeFileSync(path.join(dir,'state.json'),JSON.stringify({tasks:planned,goal:'example'}));
+  const proc=spawnSync('python3',['-B',launcher,'--status',dir],{encoding:'utf8'});
+  assert.equal(proc.status,0,proc.stderr);
+  const s=JSON.parse(proc.stdout);
+  assert.deepEqual(s.pendingReviews,['contract']);
+  assert.deepEqual(s.reviews.contract,{stage:'checking',scope:'combined',sources:['stock','api']});
+  assert.equal(s.reviews.check.stage,'passed');assert.equal(s.reviews.second.stage,'blocked');
+  assert.equal(s.reviews.second.execution,'unknown');
+  assert.equal(s.reviews.sentBack.stage,'returned');
+  assert.equal(s.reviews.sentBack.execution,'done');
+  assert.equal(s.reviews.crashed.stage,'failed');
+  assert.equal(s.reviews.again.recheck,true);
+  assert.equal(s.reviews.old.stage,'blocked');
+  assert.equal(s.reviews.blankCopy.stage,'blocked');
+  assert.equal(s.reviews.badLegacy.stage,'blocked');
+  assert.equal(s.reviews.miss.stage,'blocked');assert.equal(s.reviews.legacy.stage,'passed');
+});
+
+test('offline review revisions distinguish an absent field from explicit null',ctx=>{
+  const dir=mkdtempSync(path.join(tmpdir(),'swarm-revisions-'));
+  ctx.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const tasks=[],versions=[{},{revision:null},{revision:'r'},{revision:'other'}];
+  for(const key of ['snapshot','checkEvidence'])for(const turn of [{},{turn:'current'}])
+    for(const verdict of versions)for(const record of versions)for(const kind of ['pass','return','blocked'])
+      tasks.push({id:'v'+tasks.length,status:'done',reviewOf:'w',...turn,verdict:{kind,...turn,...verdict},
+        [key]:{...record,commands:[{exitCode:0,status:'completed'}]}});
+  writeFileSync(path.join(dir,'state.json'),JSON.stringify({tasks}));
+  const p=spawnSync('python3',['-B',launcher,'--status',dir],{encoding:'utf8'});
+  assert.equal(p.status,0,p.stderr);
+  const {reviews}=JSON.parse(p.stdout);
+  for(const t of tasks)assert.equal(reviews[t.id].stage,reviewStage(t),JSON.stringify(t));
+});
+
+test('same release but stale build cannot run a new request',async ctx=>{
+  const f=sharedFixture(ctx),a=f.fixture('old-build'),b=f.fixture('new-build');
+  const {version}=JSON.parse(readFileSync(path.join(path.dirname(launcher),'../package.json')));
+  const old=await upgradeLauncher(f,version,1);
+  await a.useLauncher(old,'--resume-chat','--panel');
+  await b.open();
+  assert.notEqual(a.read().pid,b.read().pid);
+  await assert.rejects(a.follow('must not start'),/其他版本/);
+  assert.equal((await b.view()).engineBuild,2);
+  assert.deepEqual(f.calls(),[]);
+  await b.close();await a.close();
 });

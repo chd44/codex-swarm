@@ -2,6 +2,7 @@
 // checks, model connections and ephemeral thread IDs are local to this hive.
 import {parentPort,workerData} from 'node:worker_threads';
 import {EventEmitter} from 'node:events';
+import {activeTask} from './retry.js';
 import {Codex,Swarm} from './engine.mjs';
 import {atomic,completionClock,needsExecution,needsPanel,owns,read} from './run-state.mjs';
 
@@ -28,7 +29,7 @@ function save(){
 }
 const interrupted=[];
 for(const t of [state.planner,...state.tasks].filter(Boolean)){
-  if(['starting','running','stopping'].includes(t.status)){
+  if(activeTask(t)){
     interrupted.push(t);t.status='stopped';t.stalled=false;t.error='上次会话已结束，可重新运行';
   }
 }
@@ -63,7 +64,7 @@ function stop(sleep){
     if(needsPanel(state)){state.pausedBeforeClose??=state.paused;state.paused=true;}
     else swarm.thawIdle();
     swarm.mailroom.disconnect('服务关闭，本次通信已停止');
-    for(const t of swarm.all())if(['starting','running','stopping'].includes(t.status)){
+    for(const t of swarm.all())if(activeTask(t)){
       t.status='stopped';t.stalled=false;swarm.log(t,'面板关闭','stopped');
     }
     swarm.stopPending();

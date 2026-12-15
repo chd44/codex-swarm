@@ -67,22 +67,22 @@ function replyIds(events,last){
   return new Set(letters.values());
 }
 function stations(bees,ids,replying,paused){
-  const reasons={review:'等验收',paused:'已暂停',task:'等上游',blocked:'受阻',limit:'等并发',budget:'等预算',mail:'等回信',rate:'限流',workspace:'等写入'};
+  const roster=memberView(bees);
+  const reasons={busy:'等通信',review:'等验收',paused:'已暂停',task:'等上游',blocked:'受阻',limit:'等并发',budget:'等预算',mail:'等回信',rate:'限流',workspace:'等写入'};
   return bees.map(t=>{
-    const role=roleOf(t),status=effectiveStatus(t,bees),n=ids.indexOf(t.id);
+    const role=roleOf(t),status=roster.status.get(t.id),n=ids.indexOf(t.id);
     const active=['running','starting'].includes(status)||replying.has(t.id);
-    const wait=waitInfo(t,bees,paused);
+    const wait=waitInfo(t,roster,paused);
     const stage=t.acceptance?.stage||t.reviewStage,verdict=t.verdict?.kind||t.verdictKind;
     const working=t.reviewOf?((t.snapshot?.round||t.reviewRound)?'复验中':'验收中'):
       stage==='reworking'?'返工 · '+t.reworkCount:role==='queen'?'分工中':ROLES[role][1];
-    const outcome=({pass:'复核通过',return:'已退回',blocked:'验收受阻'})[verdict]||
-      ({checking:'等验收',passed:'待合回',applied:'已合回',blocked:'需处理',reworking:'等复验'})[stage];
+    const outcome=({checking:'等验收',passed:'待合回',applied:'已合回',blocked:'需处理',reworking:'等复验'})[stage];
     const label=t.stalled?'疑似停滞':replying.has(t.id)?'回信中':active?working:
       status==='done'&&outcome||reasons[wait?.kind]|| (status==='queued'?'待启动':statuses[status]||status);
-    const held=stage==='blocked'||verdict==='blocked'||verdict==='return';
+    const held=stage==='blocked'||status==='reviewBlocked'||status==='returned';
     // A writer's turn can end while its repair still awaits group review.
     const awaiting=status==='done'&&['checking','reworking'].includes(stage);
-    const kind=active?'busy':held?'blocked':awaiting?'queued':status;
+    const kind=active?'busy':held?'blocked':awaiting?'queued':TONE[status]==='done'?'done':status;
     return {id:t.id,n,role,title:t.title,active,label,kind,reason:wait?.text,stage,verdict,reviewOf:t.reviewOf};
   });
 }
@@ -385,7 +385,7 @@ function animateScene(s,now){
   };
   s.raf=requestAnimationFrame(next);
 }
-function drawHive(bees){
+function drawHive(bees,beat){
   const box=$('stage'),w=box.clientWidth;if(!w)return;
   const data=entries(),last=frame(),live=cursor===null,ids=currentRoster();
   const layout=flightLayout(ids.filter(id=>bees.some(b=>b.id===id)),w,ids.length-1);
@@ -424,8 +424,7 @@ function drawHive(bees){
     }
   }
   const prev=scene,now=performance.now(),same=prev&&prev.live===live&&prev.focus===tracking;
-  const first=live?(same?prev.last+1:0):
-    (flightBeats(data,tracking).find(b=>b.last===last)?.first??last);
+  const first=live?(same?prev.last+1:0):(beat?.first??last);
   const incoming=same&&last===prev.last?[]:routes.filter(p=>p.index>=first&&(!live||same||data[p.index].at>=Date.now()-1300));
   const duration=live?1140:stepMs*.94/playbackSpeed();
   const paths=same&&(live||last===prev.last)?prev.paths.filter(p=>p.start+p.duration>now):[];

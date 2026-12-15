@@ -1,13 +1,12 @@
+import {hive} from './fixtures/panel-scripts.mjs';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import vm from 'node:vm';
 import { Swarm } from '../skills/codex-swarm/scripts/engine.mjs';
 import { recipients } from '../skills/codex-swarm/scripts/messages.mjs';
 
 const nextTick = () => new Promise(resolve => setImmediate(resolve));
-const script = name => readFileSync(new URL('../skills/codex-swarm/scripts/'+name, import.meta.url),'utf8');
 
 function fixture(spec) {
   const api = new EventEmitter();
@@ -170,11 +169,7 @@ const parserCases=[
 for(const [i,[source,expected]] of parserCases.entries())test('same named mentions in router and panel '+(i+1),()=>{
   const members=['a','b','hidden','@plan'].map(id=>({id}));
   assert.deepEqual(recipients(source,members,'a').map(m=>m.to),expected);
-  const browser=vm.createContext({source,ids:members.map(t=>t.id)});
-  for(const url of script('panel.html').matchAll(/<script defer src="\/([^"]+)"/g)){
-    if(url[1]==='panel.js')break;
-    vm.runInContext(script(url[1]==='mentions.js'?'mentions.cjs':url[1]),browser);
-  }
+  const browser=hive({source,ids:members.map(t=>t.id)});
   const actual=vm.runInContext("mentionIds({e:{kind:'done',message:source},sender:'a'},ids)",browser);
   assert.deepEqual(Array.from(actual),expected);
 });
@@ -213,8 +208,7 @@ test('failed remote hop and unrelated open chain release only their own waiters'
 });
 
 test('live mention graph counts accepted envelopes once, including in replay',()=>{
-  const context=vm.createContext({state:{goal:'实测',messages:[]}});
-  vm.runInContext(script('hive.js'),context);
+  const context=hive({state:{goal:'实测',messages:[]}});
   const result=vm.runInContext(`(()=>{
     const events=[
       {kind:'assign',agent:{id:'b'},from:'a',message:'@b 任务说明'},
@@ -291,8 +285,7 @@ test('a late live-send acknowledgement is bound to its original turn',async()=>{
 });
 
 test('replay slots stay fixed when a hive grows beyond its first ring or a worker retires',()=>{
-  const context=vm.createContext({});
-  vm.runInContext(script('hive.js'),context);
+  const context=hive({});
   const {memberLayout,rosterIds}=context;
   const events=Array.from({length:20},(_,n)=>({kind:'assign',agent:{id:'worker-'+n}}));
   for(const width of [390,820])for(const hive of [true,false]){
@@ -304,8 +297,7 @@ test('replay slots stay fixed when a hive grows beyond its first ring or a worke
 });
 
 test('board groups interleaved hops by recorded chain, leaving unrelated and legacy posts separate',()=>{
-  const context=vm.createContext({});
-  vm.runInContext(script('hive.js'),context);
+  const context=hive({});
   const rows=['ab','xy',undefined,'bd','ab','bd','old'].map((mailId,i)=>({i,e:{mailId}}));
   const letters=new Map([['ab',{id:'ab',chain:'first'}],['bd',{id:'bd',chain:'first'}],['xy',{id:'xy',chain:'second'}],['old',{id:'old'}]]);
   const groups=context.boardGroups(rows,letters);
@@ -346,8 +338,7 @@ test('chat follow-up waits for structured planning and preserves manual pause',a
 });
 
 test('member number is stable across removed teammates and replay',()=>{
-  const context=vm.createContext({});
-  vm.runInContext(script('hive.js'),context);
+  const context=hive({});
   assert.equal(vm.runInContext(`(()=>{
     const events=['a','b','a','c'].map(id=>({agent:{id}}));
     const ids=rosterIds(events,[{id:'b'},{id:'c'}]);

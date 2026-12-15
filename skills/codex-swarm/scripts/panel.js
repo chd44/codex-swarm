@@ -115,7 +115,7 @@ function render(){
   if(state.pendingProgress?.length)text.push('暂存 '+state.pendingProgress.length+' 封，等待确认');
   if(state.cooldownUntil>Date.now())text.push('限流中，暂缓新任务');
   else if(state.recoveryLimit)text.push('逐步恢复 · 并发 '+state.recoveryLimit);
-  const reserved=(state.tasks||[]).filter(t=>t.status==='queued'&&t.recheckReserved).length;
+  const reserved=reservedRechecks(state.tasks||[]);
   if(state.turnBudget&&reserved)text.push('复验预留 '+reserved+' 轮');
   if(state.mailBudget)text.push('处理 '+state.mailBudget.pending+' 封回信还差 '+state.mailBudget.needed+' 轮'+(manage?'，请打开用量保护':'，等待调整预算'));
   else if(state.turnBudget&&used>=state.turnBudget)text.push('轮次已用完');
@@ -211,32 +211,31 @@ $('memberChat').onsubmit=async event=>{
   }
   finally{sending.delete(id);detailKey='';detail();}
 };
-function infoChips(t,live){
+function infoChips(t,{status}){
   const row=element('div','chips');
-  const status=live?effectiveStatus(t,tasks()):t.status;
-  row.append(pill(status));
-  for(const text of [t.effectiveModel||t.model,(t.effort||live)&&'推理 '+(t.effort||'默认')])if(text)row.append(element('span','chip',text));
+  row.append(pill(status.get(t.id)));
+  for(const text of [t.effectiveModel||t.model,(t.effort||cursor===null)&&'推理 '+(t.effort||'默认')])if(text)row.append(element('span','chip',text));
   return row;
 }
-function dependencyChips(t,live){
+function dependencyChips(t,{byId,status}){
   if(!t.dependencies?.length)return null;
   const row=element('div','chips');row.append(element('span','chipLabel','依赖'));
   for(const id of t.dependencies){
-    const d=team().find(x=>x.id===id);
-    const chip=d?button(handle(id),()=>openDetail(id),'chip link tone-'+(TONE[live?effectiveStatus(d,tasks()):d.status]||'idle')):element('span','chip',handle(id)+'（已移除）');
+    const d=byId.get(id);
+    const chip=d?button(handle(id),()=>openDetail(id),'chip link tone-'+(TONE[status.get(id)]||'idle')):element('span','chip',handle(id)+'（已移除）');
     if(d)chip.title=d.title;row.append(chip);
   }
   return row;
 }
 function detail(){
-  const t=team().find(x=>x.id===selected);
+  const bees=team(),t=bees.find(x=>x.id===selected);
   $('detail').hidden=!t;document.body.classList.toggle('sheetOpen',!!t);
   if(!t){detailKey='';return;}
   chatForm(t);
   const live=cursor===null;
   const mail=live?(state.messages||[]).filter(m=>m.from===t.id||m.to===t.id):[];
   // Skip identical rebuilds: each poll used to reset focus, open logs and the result's scroll.
-  const key=JSON.stringify([t,live&&memberUsage(t.id),live&&state.planner?.streaming,live?null:frame(),mail,state.viewOnly,state.paused,live&&state.maxReworks,live&&tasks().map(x=>[x.id,x.status,x.title,x.verdict,x.snapshot?.commands?.length,x.acceptance])]);
+  const key=JSON.stringify([t,live&&memberUsage(t.id),live&&state.planner?.streaming,live?null:frame(),mail,state.viewOnly,state.paused,live&&state.maxReworks,live&&bees.map(x=>[x.id,x.status,x.title,x.dependencies,x.verdict,x.snapshot?.commands?.length,x.acceptance])]);
   if(key===detailKey)return;detailKey=key;
   const who=$('detailWho');who.replaceChildren(avatar(t),element('b','',handle(t.id)),element('span','role',roleLabel(t)));
   $('detailTitle').textContent=t.title;
@@ -244,23 +243,34 @@ function detail(){
   const openLogs=new Set([...b.querySelectorAll('details[open]')].map(d=>d.dataset.key));
   const scroll=b.querySelector('.result')?.scrollTop||0;
   const log=(name,summary)=>{const d=element('details');d.dataset.key=name;d.open=openLogs.has(name);d.append(keyed(element('summary','',summary),'summary:'+name));return d;};
+  const roster=memberView(bees,live);
+  b.replaceChildren(infoChips(t,roster));
+  if(live){
+    const usage=memberUsage(t.id);
+    if(usage)b.append(element('p','usageLine',usageLabel(usage)),usageMetrics(usage));
+  }else b.append(element('p','historyNote','历史画面：只显示截至 '+timeLabel(entries()[frame()]?.at)+' 的记录。'));
+  const deps=dependencyChips(t,roster);if(deps)b.append(deps);
   if(!live){
     const past=entries().slice(0,frame()+1).filter(e=>e.agent.id===t.id);
-    b.replaceChildren(infoChips(t,false),element('p','historyNote','历史画面：只显示截至 '+timeLabel(entries()[frame()]?.at)+' 的记录。'));
-    const deps=dependencyChips(t,false);if(deps)b.append(deps);
-    b.append(element('span','sectionLabel','当时最近的动态'),...past.slice(-5).reverse().map(e=>element('p','event',timeLabel(e.at)+'　'+(kinds[e.kind]||e.kind)+'　'+postText(e))));
+    b.append(element('span','sectionLabel','当时最近的动态'),...past.slice(-5).reverse().map(e=>element('p','event',timeLabel(e.at)+'　'+(eventLabel(e)||e.kind)+'　'+postText(e))));
     return;
   }
-  b.replaceChildren(infoChips(t,true));
-  const usage=memberUsage(t.id);
-  if(usage)b.append(element('p','usageLine',usageLabel(usage)),usageMetrics(usage));
-  const deps=dependencyChips(t,true);if(deps)b.append(deps);
-  const w=waitInfo(t,tasks(),state.paused);if(w)b.append(waitLine(w));
+  const w=waitInfo(t,roster,state.paused);if(w)b.append(waitLine(w));
+  if(t===state.planner&&t.review)b.append(element('p','info',(t.review.needed?'需要独立复核 · ':'复核判断 · ')+t.review.reason));
+  const joint=tasks().filter(x=>x.checkKind==='combined'&&x.dependencies.includes(t.id));
+  for(const x of joint)b.append(element('p','info','联合复核 · @'+x.id+' · '+
+    statuses[memberStatus(x)]));
+  if(t.checkKind){
+    const title=t.checkKind==='combined'?'联合复核':t.checkKind==='workspace'?'共享目录复核（仅本轮）':'独立复核';
+    const verdict=executionStatus(t)==='unknown'?'复核受阻，旧记录无法确认执行结果':statuses[memberStatus(t)];
+    b.append(element('p','info',title+' · '+(verdict||'尚未通过')+
+      ' · 检查命令 '+(t.snapshot?.commands||t.checkEvidence?.commands||[]).length+' 条'+(t.verdict?.category?' · '+t.verdict.category:'')+(t.verdict?.reason?' · '+t.verdict.reason:'')));
+  }
   const wtask=t.reviewOf?tasks().find(x=>x.id===t.reviewOf):t;
   const checks=wtask?tasks().filter(x=>x.reviewOf===wtask.id):[];
   if(checks.length)b.append(reviewCard(wtask,checks,true));
   if(t.snapshot)b.append(element('p','info','只读快照 '+t.snapshot.revision.slice(0,12)+' · 改动文件 '+t.snapshot.files.join('、')));
-  if(t.error)b.append(element('p','err',t.error));
+  if(t.error&&(!t.verdict||reviewStage(t)==='failed'))b.append(element('p','err',t.error));
   const delivery=mail.find(m=>m.to===t.id&&m.status==='delivering'&&!m.inline);
   if(t.stalled || delivery?.stalled){
     const at=delivery?.stalled?delivery.lastActivityAt:t.lastActivityAt;
@@ -268,7 +278,7 @@ function detail(){
   }
   if(t.result && (t!==state.planner || t.status==='failed')){
     const box=element('div','result',t.result);
-    b.append(element('span','sectionLabel',t.status==='done'?'执行结果':'实时输出'),box);
+    b.append(element('span','sectionLabel',t.verdict||t.status==='done'?'执行结果':'实时输出'),box);
     requestAnimationFrame(()=>{box.scrollTop=scroll;});
   }
   b.append(element('span','sectionLabel','任务要求'),element('p','instruction',t.instruction||t.title));
@@ -442,7 +452,10 @@ function openTask(t,batch=false){
       if(!data.goals.trim())delete data.goals;
       if(data.count)data.count=Number(data.count);else delete data.count;
     }
-    return action({op:batch?'add_batch':t?'edit':'add',id:t?.id,...data,dependencies:form.getAll('dependency')});
+    // Checkbox order follows the roster, not necessarily the reviewed snapshot.
+    const deps=form.getAll('dependency');
+    if(!t?.dependencies||deps.length!==t.dependencies.length||deps.some(id=>!t.dependencies.includes(id)))data.dependencies=deps;
+    return action({op:batch?'add_batch':t?'edit':'add',id:t?.id,...data});
   });
 }
 $('dialogForm').onsubmit=async e=>{e.preventDefault();$('submit').disabled=true;const form=new FormData(e.target);

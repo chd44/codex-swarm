@@ -125,6 +125,19 @@ function inventory(dir){
   return {sizes,names,danger,fingerprint};
 }
 
+// Each joint source must be the exact tree already checked against the main workspace.
+function appliedSnapshot(t,writers){
+  const {revision,parts}=t.snapshot;
+  if(!revision||t.verdict?.kind!=='pass'||t.verdict.revision!==revision)return false;
+  if(t.checkKind==='combined'){
+    return Array.isArray(parts)&&parts.length>1&&parts.length===t.dependencies.length&&
+      new Set(t.dependencies).size===parts.length&&parts.every((p,i)=>p.id===t.dependencies[i]&&p.tree&&
+        writers.some(w=>w.id===p.id&&w.worktree.appliedTree===p.tree));
+  }
+  const w=writers.find(w=>w.id===t.reviewOf);
+  return w?.acceptance?.stage==='applied'&&w.acceptance.revision===revision;
+}
+
 // A cached "0 pending" is only a hint. Recheck Git, including ignored files,
 // and verify each exported copy against the digest from the review.
 function verifyCopies(s,names){
@@ -146,10 +159,7 @@ function verifyCopies(s,names){
   }catch{return '工作树或已合回的文件有变化，无法确认副本可移除';}
   try{
     for(const t of copies){
-      const w=writers.find(w=>w.id===t.reviewOf);
-      if(!snaps.includes(t.snapshot.key)||!w||w.acceptance?.stage!=='applied'||
-          w.acceptance.revision!==t.snapshot.revision||t.verdict?.kind!=='pass'||
-          t.verdict.revision!==t.snapshot.revision)return '快照仍有关联复核';
+      if(!snaps.includes(t.snapshot.key)||!appliedSnapshot(t,writers))return '快照仍有关联复核';
       const snap=snapshotCwd(s,t);
       // The exported snapshot is an empty Git repository with no commits.
       const meta=path.join(snap,'.git');
@@ -235,6 +245,9 @@ function clean(ctx,checked,mode){
   for(const t of s.tasks.filter(t=>t.snapshot)){
     const snap=snapshotCwd(s,t);
     fs.rmSync(snap,{recursive:true});
+    // Keep the evidence bound to its revision, never the removed checkout's key.
+    const {revision,commands}=t.snapshot;
+    t.checkEvidence={revision,commands};
     delete t.snapshot;
     checkpoint();
   }
