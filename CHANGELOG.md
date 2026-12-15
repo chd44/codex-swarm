@@ -1,5 +1,10 @@
 # Changelog / 更新记录
 
+## v1.9.0 · Local build / 本地构建
+
+- The panel distinguishes returned work, blocked reviews and execution errors. Retry previews and execution share the same rules. Independent checks still require evidence for the current revision.
+- 看板区分退回修改、复核受阻和执行失败。重跑预览与执行共用判断规则，独立复核仍须核对当前版本的证据。
+
 ## v1.8.4 · Local build / 本地构建
 
 - Plan independent evidence according to risk without a reviewer quota. Check compatible worktrees together in a private read-only snapshot. A stale or incomplete joint check cannot authorize applying a patch.

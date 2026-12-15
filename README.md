@@ -1,8 +1,10 @@
-# codex-swarm · v1.8.4
+# codex-swarm · v1.9.0
 
 [简体中文](README.zh-CN.md) · [Install](#quick-start) · [Download the skill ZIP](https://github.com/chd44/codex-swarm/releases/download/v1.8.0/codex-swarm-v1.8.0.zip) · [Release notes](https://github.com/chd44/codex-swarm/releases/tag/v1.8.0) · [Changelog](CHANGELOG.md) · [Roadmap](#roadmap)
 
 **Run a team of Codex agents from one chat.** Give the queen a goal. She splits the work, and a local pixel-art hive shows who is building, testing or waiting for a reply. Select a bee to follow its handoffs.
+
+**v1.9.0 · Local build** The panel distinguishes returned work, blocked reviews and execution errors. Retry previews and execution share the same rules. Independent checks still require evidence for the current revision. Public download links still point to v1.8.0.
 
 **v1.8.4 · Local build** The queen explains the review decision and chooses staffing based on risk. Small fixes can use self-tests. Core logic, complex refactors, error-prone results and requested checks require independent evidence. Reviewers can test related worktrees together in an isolated snapshot. Download links still point to the public v1.8.0 release.
 
