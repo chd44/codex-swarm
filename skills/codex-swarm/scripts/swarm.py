@@ -364,10 +364,36 @@ def chat_profile():
     return {}
 
 
+def execution_status(t):
+    v = t.get('verdict') or {}
+    if t.get('status') == 'failed' and v.get('kind') == 'return':
+        return v.get('execution', 'done')
+    if t.get('status') == 'failed' and v.get('kind') == 'blocked':
+        return v.get('execution', 'unknown')
+    return v.get('execution', t.get('status'))
+
+
 def check_stage(t):
-    if t.get('status') == 'done' and (t.get('verdict') or {}).get('kind') == 'pass':
-        return 'passed'
-    return 'checking' if t.get('status') in ('queued', 'starting', 'running', 'stopping') else 'blocked'
+    # Offline equivalent of review-state.js. Never infer a pass from a reply.
+    v, status = t.get('verdict') or {}, t.get('status')
+    if status in ('queued', 'starting', 'running', 'stopping'):
+        return 'checking'
+    if status == 'stopped' or v.get('execution') == 'stopped':
+        return 'stopped'
+    if execution_status(t) == 'failed':
+        return 'failed'
+    if v.get('turn') != t.get('turn') or (t.get('snapshot') and v.get('revision') != t['snapshot'].get('revision')):
+        return 'blocked'
+    if v.get('kind') == 'return':
+        return 'returned'
+    if v.get('turn') and v.get('kind') == 'pass':
+        record = t.get('snapshot') or t.get('checkEvidence') or {}
+        commands = record.get('commands')
+        if (not isinstance(commands, list) or record.get('invalidCheck') or record.get('pendingChecks')
+                or (not commands and t.get('checkKind') != 'independent')
+                or any(not isinstance(c, dict) or c.get('exitCode') != 0 or c.get('status') != 'completed' for c in commands)):
+            return 'blocked'
+    return 'passed' if status == 'done' and v.get('kind') == 'pass' and v.get('execution', 'done') == 'done' else 'blocked'
 
 
 def review_status(state):
@@ -375,9 +401,13 @@ def review_status(state):
     # In that interval all model turns may say "done" while the review is pending.
     reviews = {t['id']: t['acceptance'] for t in state.get('tasks', []) if t.get('acceptance')}
     for task in state.get('tasks', []):
-        if task.get('checkKind'):
-            reviews[task['id']] = dict(stage=check_stage(task), scope=task['checkKind'],
+        if task.get('checkKind') or task.get('reviewOf'):
+            reviews[task['id']] = dict(stage=check_stage(task), scope=task.get('checkKind', 'worktree'),
                                       sources=task.get('dependencies', []))
+            if task.get('verdict'):
+                reviews[task['id']]['execution'] = execution_status(task)
+                if task['verdict'].get('recheck'):
+                    reviews[task['id']]['recheck'] = True
     pending = [key for key, review in reviews.items() if review.get('stage') in ('checking', 'reworking')]
     reserved = [t['id'] for t in state.get('tasks', []) if t.get('status') == 'queued' and t.get('recheckReserved')]
     return dict(reviews=reviews, pendingReviews=pending, reservedRechecks=reserved,
@@ -405,15 +435,16 @@ def diagnose(run, state):
         reason = '无法确认看板连接，以下为保存记录'
     # Do not present a saved connection or a remembered version as live.
     members = [t for t in [state.get('planner'), *state['tasks']] if t]
-    tasks = [dict(id=t['id'], status=t.get('status'), stalled=bool(t.get('stalled')),
+    tasks = [dict(id=t['id'], status=execution_status(t), stalled=bool(t.get('stalled')),
                   waiting=(t.get('waiting') or {}).get('kind'),
                   targets=(t.get('waiting') or {}).get('targets', []))
-             for t in members if t.get('status') != 'done']
+             for t in members if t.get('status') != 'done' or
+             ((t.get('checkKind') or t.get('reviewOf')) and check_stage(t) != 'passed')]
     reviews = [dict(id=t['id'], stage=t['acceptance'].get('stage'),
                     waitingForLimits=bool(t['acceptance'].get('waitingForLimits')))
                for t in members if (t.get('acceptance') or {}).get('stage') in ('checking', 'reworking', 'blocked')]
     reviews.extend(dict(id=t['id'], stage=check_stage(t), waitingForLimits=False)
-                   for t in members if t.get('checkKind') and check_stage(t) != 'passed')
+                   for t in members if (t.get('checkKind') or t.get('reviewOf')) and check_stage(t) != 'passed')
     files = []
     for t in members:
         # An explicit null is a failed check. Busy members omit the field.

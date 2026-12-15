@@ -882,6 +882,8 @@ test('worktrees touching the same file never silently overwrite one another',asy
     f.put(f.dirs()[i+1],'tracked',x.id);await f.finish(x);
   }
   assert.equal(v.status,'failed');assert.match(v.error,/冲突|重叠|同一/);
+  assert.equal(v.verdict.execution,'notStarted');
+  assert.equal(v.verdict.kind,'blocked');
   assert.equal(f.s.turnsUsed,2);assert.equal(f.dirs().length,3);
   assert.equal((await f.h.action({op:'worktree_diff',id:'a'})).canApply,false);
 });

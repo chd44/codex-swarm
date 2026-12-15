@@ -11,9 +11,9 @@ const ROLES={
   scribe:['记录蜂','整理交付','#d1a4fa'],worker:['采集蜂','执行任务','#ffc66b']
 };
 const roleOf=t=>t.id==='@plan'?'queen':(Object.hasOwn(ROLES,t.role)?t.role:'worker');
-const statuses={queued:'等待调度',starting:'启动中',running:'运行中',stopping:'正在停止',stopped:'已停止',failed:'失败',done:'完成',blocked:'等上游重跑'};
+const statuses={returned:'退回修改',reviewBlocked:'复核受阻',passed:'复核通过',rechecked:'复验通过',queued:'等待调度',starting:'启动中',running:'运行中',stopping:'正在停止',stopped:'已停止',failed:'失败',done:'完成',blocked:'等上游重跑'};
 // One tone per status; CSS maps tones to colours so status reads the same everywhere.
-const TONE={done:'done',running:'busy',starting:'busy',stopping:'busy',queued:'wait',blocked:'bad',failed:'bad',stopped:'idle'};
+const TONE={returned:'bad',reviewBlocked:'bad',passed:'done',rechecked:'done',done:'done',running:'busy',starting:'busy',stopping:'busy',queued:'wait',blocked:'bad',failed:'bad',stopped:'idle'};
 const reviewTransfers=['snapshotSent','reviewPassed','reviewReturned','reviewBlocked'];
 const kinds={snapshotSent:'交接代码快照',reviewCheck:'执行验收检查',reviewReturned:'退回修改',reviewPassed:'复核通过',
   reviewBlocked:'验收受阻',reviewHold:'等待人工处理',rework:'开始返工',reviewReady:'验收通过 · 等待合回',userMessage:'你发的消息',removed:'移除成员',stalled:'可能停滞',workspace:'工作树',mailQueued:'工蜂寄信',mailRead:'已送达',mailReply:'工蜂回信',mailUnconfirmed:'已送达 · 未回执',mailFailed:'投递失败',mailLimited:'通信已收束',assign:'派发任务',handoff:'成果交接',start:'开始工作',done:'交付完成',failed:'任务失败',stopped:'任务停止',stopping:'正在停止',activity:'工作动态',retry:'重新调度',edit:'分工调整',snapshot:'已有进度',error:'连接异常'};
@@ -298,13 +298,25 @@ function memberMark(id,ids=currentRoster()){
   const n=ids.indexOf(id);
   return n<=0?null:{number:String(n).padStart(2,'0'),color:'hsl('+((n*137)%360)+' 75% 76%)'};
 }
+function memberStatus(t){
+  const stage=reviewStage(t);
+  if(stage==='passed')return t.verdict?.recheck||t.reviewRecheck?'rechecked':'passed';
+  if(stage==='returned'||stage==='failed'||stage==='stopped')return stage;
+  if(stage==='blocked')return 'reviewBlocked';
+  return t.status;
+}
+function eventLabel(e){
+  if(e.kind==='reviewPassed'&&e.agent.reviewRecheck)return '复验通过';
+  if((e.kind==='failed'||e.kind==='done')&&reviewStage(e.agent))return statuses[memberStatus(e.agent)];
+  return kinds[e.kind];
+}
 // "queued" behind a failed or stopped upstream will never start on its own.
 function effectiveStatus(t,members,seen=new Set()){
-  if(t.status!=='queued'||seen.has(t.id))return t.status;
+  if(t.status!=='queued'||seen.has(t.id))return memberStatus(t);
   seen.add(t.id);
   return (t.dependencies||[]).some(id=>{
     const d=members.find(n=>n.id===id);
-    return d&&['failed','stopped','blocked'].includes(effectiveStatus(d,members,new Set(seen)));
+    return d&&['failed','stopped','blocked','returned','reviewBlocked'].includes(effectiveStatus(d,members,new Set(seen)));
   })?'blocked':'queued';
 }
 // Why a queued member has not started. The first reason is the one to act on.
@@ -319,8 +331,8 @@ function waitInfo(t,members,paused){
     const reason={kind:'schedule',ids:[],text:'等待 Codex 重新连接'};
     return {kind:reason.kind,reasons:[reason],text:reason.text};
   }
-  const deps=(t.dependencies||[]).filter(id=>members.find(d=>d.id===id)?.status!=='done');
-  const broken=deps.filter(id=>{const d=members.find(x=>x.id===id);return d&&['failed','stopped','blocked'].includes(effectiveStatus(d,members));});
+  const deps=(t.dependencies||[]).filter(id=>!deliveryReady(members.find(d=>d.id===id)));
+  const broken=deps.filter(id=>{const d=members.find(x=>x.id===id);return d&&['failed','stopped','blocked','returned','reviewBlocked'].includes(effectiveStatus(d,members));});
   const names=ids=>ids.map(handle).join('、');
   const reasons=[];
   if(t.waiting?.kind==='discarded'){
@@ -360,8 +372,11 @@ function nextSteps({workers,planner,messages=[],paused,manage}){
   for(const t of workers){
     if(planner?.streaming&&['stopped','failed'].includes(t.status))continue;
     const delivering=messages.find(m=>m.to===t.id&&m.status==='delivering'&&!m.inline);
-    if(t.status==='failed')add(t,'bad','任务失败'+(t.error?'：'+t.error:''),'open',fix);
-    else if(t.status==='stopped')add(t,'idle','任务已停止'+(t.error?'：'+t.error:''),'open',fix);
+    const status=memberStatus(t);
+    if(status==='returned'||status==='reviewBlocked')
+      add(t,'bad',statuses[status]+(t.verdict?.reason?'：'+t.verdict.reason:''),'open',fix);
+    else if(status==='failed')add(t,'bad','任务失败'+(t.error?'：'+t.error:''),'open',fix);
+    else if(status==='stopped')add(t,'idle','任务已停止'+(t.error?'：'+t.error:''),'open',fix);
     else if(t.stalled||delivering?.stalled){
       const at=delivering?.stalled?delivering.lastActivityAt:t.lastActivityAt;
       add(t,'warn','可能停滞'+(at?'，最近活动 '+timeLabel(at):''),'open','查看');
@@ -369,7 +384,7 @@ function nextSteps({workers,planner,messages=[],paused,manage}){
     const files=t.worktree?.pendingFiles;
     const gated=t.reviewRequired||workers.some(x=>x.reviewOf===t.id);
     const jointPending=workers.some(x=>x.checkKind==='combined'&&x.dependencies.includes(t.id)&&
-      (x.status!=='done'||x.verdict?.kind!=='pass'));
+      !deliveryReady(x));
     if(t.acceptance?.stage==='blocked')
       add(t,'warn','验收暂停 · '+t.acceptance.reason,'open','查看原因');
     else if(t.worktree&&!jointPending&&(!gated||t.acceptance?.stage==='passed')&&(files>0||files===null))
@@ -381,7 +396,7 @@ function nextSteps({workers,planner,messages=[],paused,manage}){
     const failed=messages.filter(m=>m.to===t.id&&m.status==='failed');
     if(failed.length)add(t,'bad',failed.length+' 封通信失败或送达结果未知','open','查看详情');
   }
-  const done=workers.filter(t=>t.status==='done').length;
+  const done=workers.filter(deliveryReady).length;
   if((!planner||planner.status==='done')&&workers.length&&done===workers.length&&!messages.some(m=>['queued','delivering'].includes(m.status))){
     const upstream=new Set(workers.flatMap(t=>t.dependencies||[]));
     for(const t of workers.filter(t=>!t.reviewOf&&!t.checkKind&&!upstream.has(t.id)&&t.result))add(t,'done','最终交付：'+t.title,'open','查看交付');
@@ -538,7 +553,7 @@ function sectionHead(text,count){
 
 // ── Member card (overview and member list share it) ──────────────────────
 function memberCard(t,rows,full){
-  const live=cursor===null,status=live?effectiveStatus(t,tasks()):t.status;
+  const live=cursor===null,status=live?effectiveStatus(t,tasks()):memberStatus(t);
   const card=element('div','member tone-'+(TONE[status]||'idle'));card.dataset.member=t.id;
   card.style.setProperty('--tint',ROLES[roleOf(t)][2]);
   const open=keyed(button('',()=>choose(t),'memberOpen'),'open:'+t.id);
@@ -554,7 +569,9 @@ function memberCard(t,rows,full){
     running=(state.messages||[]).find(m=>m.to===t.id&&m.status==='delivering'&&!m.inline);
     if(running)main.append(waitLine({kind:'replying',text:'正在处理 '+(running.from==='@user'?'你':handle(running.from))+' 的来信'}));
     if(t.stalled||running?.stalled)main.append(waitLine({kind:'stalled',text:'可能停滞，已有一段时间没有新活动'}));
-    if(t.status==='failed'&&t.error)main.append(element('span','memberError',t.error));
+    if((status==='returned'||status==='reviewBlocked')&&t.verdict?.reason)
+      main.append(element('span','memberError',t.verdict.reason));
+    else if(t.status==='failed'&&t.error)main.append(element('span','memberError',t.error));
   }
   const latest=latestDelivery(t.id,rows);
   if(latest){
@@ -586,7 +603,7 @@ function comb(bees){
   const cells=element('div','cells'),tally={done:0,busy:0,wait:0,bad:0,idle:0};
   const workers=bees.filter(t=>t.id!=='@plan');
   for(const t of bees){
-    const status=live?effectiveStatus(t,tasks()):t.status,tone=TONE[status]||'idle';
+    const status=live?effectiveStatus(t,tasks()):memberStatus(t),tone=TONE[status]||'idle';
     if(t.id!=='@plan')tally[tone]++;
     const mark=memberMark(t.id);
     const cell=keyed(button('',()=>choose(t),'cell tone-'+tone+(selected===t.id?' chosen':'')),'cell:'+t.id);
@@ -633,11 +650,11 @@ function reviewCard(w,checks,details=false){
   card.append(element('small','reviewMeta',(rev?'快照 '+rev+'　':'')+'返工 '+round+limit+' 次'));
   if(w.acceptance?.stage==='blocked')card.append(element('p','reviewReason',w.acceptance.reason));
   for(const t of checks){
-    const row=element('div','reviewRow'),kind=t.verdict?.kind||t.verdictKind;
+    const row=element('div','reviewRow');
     const past=t.verdict&&stage==='blocked'&&t.verdict.revision!==w.acceptance?.revision;
-    const verdict=kind?(past?'上版':'')+({pass:'通过',return:'退回',blocked:'受阻'})[kind]:null;
+    const verdict=(past?'上版':'')+(statuses[memberStatus(t)]||'等待');
     const commands=t.snapshot?.commands||[];
-    row.append(link(t),element('span','',verdict||statuses[t.status]||'等待'));
+    row.append(link(t),element('span','',verdict));
     if(commands.length)row.append(element('small','',commands.length+' 项检查 · 退出码 '+commands.slice(-4).map(c=>c.exitCode).join(' / ')));
     card.append(row);
     if(details&&t.verdict)card.append(element('p','reviewReason',t.verdict.reason));
@@ -710,7 +727,7 @@ function postRow(p,byId,letters,showTiming=true){
   head.append(element('small','postMeta','#'+p.no+' '+timeLabel(p.e.at)));
   const body=element('div','postBody');
   const live=cursor===null;
-  const label=p.e.kind==='mailQueued'&&live?mailStatus(p.e.mailId):p.e.kind==='mailQueued'&&p.sender==='@user'?'你的追问':kinds[p.e.kind];
+  const label=p.e.kind==='mailQueued'&&live?mailStatus(p.e.mailId):p.e.kind==='mailQueued'&&p.sender==='@user'?'你的追问':eventLabel(p.e);
   const tone=p.e.kind==='mailQueued'&&live?mailTone(letter):({mailFailed:'bad',mailLimited:'idle',done:'done',mailReply:'done',userMessage:'busy'})[p.e.kind]||'info';
   body.append(head,element('span','pill tone-'+tone,label),element('p','message',postText(p.e)),replayLink(p));
   if(live&&letter&&showTiming&&p.e.kind==='mailQueued')body.append(timingView(letter,'post'));
@@ -795,7 +812,7 @@ function letterRow({post,mail,from,to,reply}){
   }else route.append(letterPerson(from,post),element('span','direction','→'),letterPerson(to,post));
   const details=mail?timingView(mail,'letter'):timingToggle('message:'+post.i,'查看原文',true);
   const answered=mail?.status==='handled'&&!mail.inline&&mail.reply?.trim();
-  const status=mail?mailType(mail)+' · '+(answered?'已答复':mailStatus(mail.id)):kinds[post.e.kind];
+  const status=mail?mailType(mail)+' · '+(answered?'已答复':mailStatus(mail.id)):eventLabel(post.e);
   if(memberFilter)route.append(element('small','letterState',status));
   const part=(p,label,message)=>{
     const head=element('div','letterMeta',label);
@@ -892,7 +909,7 @@ function drawRecords(bees,rows){
         const m=letters.get(p.e.mailId);
         const ids=[p.sender,p.to,m?.from,m?.to,...mentionIds(p,byId.keys())].filter(Boolean);
         return (!memberFilter||ids.includes(memberFilter)) &&
-          (ids.map(handle).join(' ')+' '+postText(p.e)+' '+kinds[p.e.kind]).toLowerCase().includes(q);
+          (ids.map(handle).join(' ')+' '+postText(p.e)+' '+eventLabel(p.e)).toLowerCase().includes(q);
       };
       for(const group of boardGroups(mode==='chains'?rows:[],letters)){
         if(boardEdge && !group.posts.some(p=>edgePosts?.includes(p)))continue;
@@ -901,7 +918,7 @@ function drawRecords(bees,rows){
       }
       if(mode==='time')for(const p of (boardEdge?(edgePosts||[]):rows).filter(matches))root.append(postRow(p,byId,letters));
     }else{
-      const filtered=bees.filter(t=>[handle(t.id),t.title,roleLabel(t),t.model,t.effectiveModel,statuses[t.status]].join(' ').toLowerCase().includes(q));
+      const filtered=bees.filter(t=>[handle(t.id),t.title,roleLabel(t),t.model,t.effectiveModel,statuses[memberStatus(t)]].join(' ').toLowerCase().includes(q));
       for(const [label,members] of [['协调者',filtered.filter(t=>t.id==='@plan')],['工作成员',filtered.filter(t=>t.id!=='@plan')]]){
         if(!members.length)continue;
         root.append(sectionHead(label,members.length));
@@ -959,7 +976,7 @@ function hiveRender(){
   $('liveState').textContent=live?'实时':'历史画面';
   $('liveState').className='liveState '+(live?'isLive':'isHistory');
   $('liveNote').textContent=live?'显示当前状态，新记录会自动出现。':'只显示 '+(e?timeLabel(e.at):'')+' 之前发生的事。';
-  $('eventLabel').textContent=e?(group?routes.length+' 组同步 · ':'')+(kinds[e.kind]||'动态'):'等待记录';
+  $('eventLabel').textContent=e?(group?routes.length+' 组同步 · ':'')+(eventLabel(e)||'动态'):'等待记录';
   $('stamp').textContent=e?'第 '+(position+1)+' / '+steps.length+' 步　'+timeLabel(e.at):'';
   $('caption').textContent=group||(e?describe(e,bees):'任务开始后可以逐步复盘。');
   $('scrub').max=Math.max(0,steps.length-1);$('scrub').value=Math.max(0,position);
@@ -1115,7 +1132,7 @@ async function exportReplay(){
       const paths=flightPaths(events,first,last,focus);
       const links=hive?[]:edges(posts(events.slice(0,last+1)),mode);
       const duration=stepMs/speed,frames=hive?Math.max(3,Math.min(paths.length?13:6,Math.round(duration/66))):1;
-      const label=(paths.length>1?paths.length+' 组同步 · ':'')+(kinds[e.kind]||e.kind);
+      const label=(paths.length>1?paths.length+' 组同步 · ':'')+(eventLabel(e)||e.kind);
       for(let f=0;f<frames;f++){
         const p=(f+.5)/frames;
         ctx.fillStyle='#10252a';ctx.fillRect(0,0,w,h);

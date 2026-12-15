@@ -43,7 +43,7 @@ function finish({s,engine},id,status,answer,exitCode){
 }
 function view(state){
   const ui=vm.createContext({state});
-  for(const file of ['mentions.cjs','hive.js','flight.js']){
+  for(const file of ['mentions.cjs','review-state.js','hive.js','flight.js']){
     const url=new URL('../skills/codex-swarm/scripts/'+file,import.meta.url);
     vm.runInContext(readFileSync(url,'utf8'),ui);
   }
@@ -62,7 +62,12 @@ for(const [name,status,answer,code,kind] of outcomes){
     const h=review();
     finish(h,'one',status,answer,code);
     const expected=kind==='pass'?['next']:[];
-    assert.equal(h.s.tasks[1].verdict.kind,kind);
+    const t=h.s.tasks[1];
+    assert.equal(t.verdict.kind,kind);
+    assert.equal(t.verdict.execution,({completed:'done',interrupted:'stopped'})[status]||'failed');
+    const stage=status==='failed'?'failed':status==='interrupted'?'stopped':kind==='pass'?'passed':kind==='return'?'returned':'blocked';
+    assert.equal(view(h.s).reviewStage(t),stage);
+    if(stage!=='passed')assert.equal(diagnose(h.s,{shared:false,panelCount:1}).reviews[0].stage,stage);
     assert.deepEqual(h.launches,expected);
     // Simulate a checkpoint before the intercepted launch starts.
     const restored=open(saved(h.s));
@@ -89,6 +94,8 @@ test('retry replaces evidence, ignores stale events and retains the initial retu
   finish(h,'second','completed','通过',0);
   const t=h.s.tasks[1];
   assert.equal(t.verdict.turn,'second');
+  assert.equal(t.verdict.recheck,true);
+  assert.equal(view(h.s).memberStatus(t),'rechecked');
   assert.deepEqual(t.checkEvidence.commands.map(c=>c.id),['cmd-second']);
   assert.deepEqual(h.launches,['next']);
   const frames=h.s.timeline.filter(e=>['reviewReturned','reviewPassed'].includes(e.kind));
@@ -96,7 +103,9 @@ test('retry replaces evidence, ignores stale events and retains the initial retu
   const ui=view(saved(h.s));
   for(const [i,kind] of ['return','pass'].entries()){
     vm.runInContext('cursor='+h.s.timeline.indexOf(frames[i]),ui);
-    assert.equal(ui.team().find(x=>x.id==='check').verdictKind,kind);
+    const frame=ui.team().find(x=>x.id==='check');
+    assert.equal(frame.verdictKind,kind);
+    assert.equal(ui.memberStatus(frame),i?'rechecked':'returned');
   }
 });
 
@@ -127,40 +136,85 @@ test('old replay never promotes a coordinator reply or reads a future frame',()=
   assert.deepEqual(state,before);
 });
 
-// Explicit forward checks for stage 3. No production changes in the baseline.
-// Run directly with --target. Promote to the regular suite once fixed.
-if(process.argv.includes('--target')){
-  test('a completed check with a return must still block dependents after reload',()=>{
+
+test('a completed check with a return must still block dependents after reload',()=>{
+  const h=review();
+  finish(h,'one','completed','退回',1);
+  const mixed=saved(h.s);
+  mixed.tasks[1].status='done';
+  const restored=open(mixed);
+  restored.engine.tick();
+  assert.deepEqual(restored.launches,[]);
+});
+for(const [name,status,answer,code,kind] of outcomes.slice(0,2)){
+  test('diagnostics separate '+name+' from an execution failure',()=>{
     const h=review();
-    finish(h,'one','completed','退回',1);
-    const mixed=saved(h.s);
-    mixed.tasks[1].status='done';
-    const restored=open(mixed);
-    restored.engine.tick();
-    assert.deepEqual(restored.launches,[]);
-  });
-  for(const [name,status,answer,code,kind] of outcomes.slice(0,2)){
-    test('diagnostics separate '+name+' from an execution failure',()=>{
-      const h=review();
-      finish(h,'one',status,answer,code);
-      const d=diagnose(h.s,{shared:false,panelCount:1});
-      const reason=[...d.tasks,...d.reviews].filter(x=>x.id==='check').map(x=>x.reason).join(' ');
-      assert.doesNotMatch(reason,/执行失败/);
-      assert.match(reason,kind==='return'?/退回/:/受阻|无法验证/);
-    });
-  }
-  test('live overview identifies a return without reporting a worker failure',()=>{
-    const h=review();
-    finish(h,'one','completed','退回',1);
-    const steps=view(h.s).nextSteps({workers:h.s.tasks,planner:h.s.planner});
-    const label=steps.filter(x=>x.id==='check').map(x=>x.text).join(' ');
-    assert.match(label,/退回/);
-    assert.doesNotMatch(label,/任务失败|执行失败/);
-  });
-  test('replay distinguishes a formal return from a failed worker',()=>{
-    const ui=view({timeline:history()});
-    vm.runInContext('cursor=11',ui);
-    const team=ui.team(),rows=ui.stations(team,team.map(t=>t.id),new Set(),false);
-    for(const id of ['a','c'])assert.match(rows.find(row=>row.id===id).label,/退回/);
+    finish(h,'one',status,answer,code);
+    const d=diagnose(h.s,{shared:false,panelCount:1});
+    const reason=[...d.tasks,...d.reviews].filter(x=>x.id==='check').map(x=>x.reason).join(' ');
+    assert.doesNotMatch(reason,/执行失败/);
+    assert.match(reason,kind==='return'?/退回/:/受阻|无法验证/);
   });
 }
+test('live overview identifies a return without reporting a worker failure',()=>{
+  const h=review();
+  finish(h,'one','completed','退回',1);
+  const steps=view(h.s).nextSteps({workers:h.s.tasks,planner:h.s.planner});
+  const label=steps.filter(x=>x.id==='check').map(x=>x.text).join(' ');
+  assert.match(label,/退回/);
+  assert.doesNotMatch(label,/任务失败|执行失败/);
+});
+test('replay distinguishes a formal return from a failed worker',()=>{
+  const ui=view({timeline:history()});
+  vm.runInContext('cursor=11',ui);
+  const team=ui.team(),rows=ui.stations(team,team.map(t=>t.id),new Set(),false);
+  for(const id of ['a','c'])assert.match(rows.find(row=>row.id===id).label,/退回/);
+});
+
+test('outdated or missing verdict cannot release a restored check',()=>{
+  const h=review();
+  finish(h,'one','completed','通过',0);
+  for(const verdict of [undefined,{kind:'pass',turn:'old'},{kind:'pass',turn:'one',execution:'failed'}]){
+    const state=saved(h.s);
+    state.tasks[1].verdict=verdict;
+    const restored=open(state);
+    restored.engine.changed();
+    restored.engine.tick();
+    assert.deepEqual(restored.launches,[]);
+    assert.equal(state.tasks[2].waiting.kind,'blocked');
+  }
+});
+
+test('a reply about a fix is visible but cannot replace the returned check',()=>{
+  const h=review();
+  finish(h,'first','completed','退回',1);
+  const check=h.s.tasks[1], original=saved(check.verdict);
+  h.engine.mailroom.recordAnswer({id:'reply'},h.s.planner,'复核 通过 修复说明');
+  const restored=open(saved(h.s));
+  restored.engine.tick();
+  assert.equal(restored.s.timeline.at(-1).kind,'mailReply');
+  assert.deepEqual(restored.s.tasks[1].verdict,original);
+  assert.deepEqual(restored.launches,[]);
+  assert.equal(view(restored.s).memberStatus(restored.s.tasks[1]),'returned');
+});
+
+test('old blocked verdict does not claim to know whether the process crashed',()=>{
+  const h=review();
+  finish(h,'first','completed','通过',1);
+  delete h.s.tasks[1].verdict.execution;
+  const d=diagnose(h.s,{shared:false,panelCount:1});
+  assert.equal(d.tasks.find(x=>x.id==='check').status,'unknown');
+  assert.match(d.reviews[0].reason,/无法确认/);
+});
+
+test('a saved current-turn pass still requires the corresponding command evidence',()=>{
+  const h=review();
+  finish(h,'one','completed','通过',0);
+  for(const evidence of [undefined,{commands:[]},{commands:[{status:'completed',exitCode:1}]}]){
+    const state=saved(h.s);
+    state.tasks[1].checkEvidence=evidence;
+    const restored=open(state);
+    restored.engine.tick();
+    assert.deepEqual(restored.launches,[]);
+  }
+});

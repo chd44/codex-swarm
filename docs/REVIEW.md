@@ -2,6 +2,18 @@
 
 **[v1.4.0](https://github.com/chd44/codex-swarm/releases/tag/v1.4.0)**　[English](#workflow) · [中文](#使用方法) · [Eight-worker run / 八蜂实测](#eight-bees)
 
+## 1.9 开发中 · 怎样读复核结果
+
+复核蜂查出缺陷并正式退回时，成员卡显示“退回修改”。即使作者后来回信“已经修好”，依赖这次复核的任务仍要等正式复验。再次检查同一任务并通过后，卡片显示“复验通过”，回放仍能看到原退回。单个工作树和联合快照还要核对文件版本，合回仍需手动确认。共享目录的结论只对应当轮检查。
+
+使用 `--status` 时，在 `reviews[成员编号]` 查看以下字段。
+
+- `execution` 记录执行结果。旧记录无法区分检查受阻与执行异常时显示 `unknown`。快照准备受阻时显示 `notStarted`。
+- `stage` 区分检查中、退回、受阻、执行失败、停止和通过，依次为 `checking`、`returned`、`blocked`、`failed`、`stopped`、`passed`。
+- `recheck` 为真表示这次检查之前有正式退回。复验是否通过仍看 `stage`。
+
+原始任务的 `status` 保留旧引擎的阻断语义，退回时可能仍为 `failed`。调度、诊断和看板共用 `review-state.js`。离线启动器不依赖运行中的服务，可用 `node --test tests/review-contract.test.mjs tests/launcher.test.mjs` 检查两端行为。
+
 ## 1.8.4 · 联合复核
 
 同一个功能分给多人时，先看风险落在哪里。例如预约接口扣减了库存，页面却把失败显示为成功。让复核蜂在同一个副本里运行从提交到显示的完整路径，比重复每个人的单元测试更容易发现这个问题。

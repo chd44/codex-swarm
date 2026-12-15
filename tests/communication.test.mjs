@@ -214,6 +214,7 @@ test('failed remote hop and unrelated open chain release only their own waiters'
 
 test('live mention graph counts accepted envelopes once, including in replay',()=>{
   const context=vm.createContext({state:{goal:'实测',messages:[]}});
+  vm.runInContext(script('review-state.js'),context);
   vm.runInContext(script('hive.js'),context);
   const result=vm.runInContext(`(()=>{
     const events=[
@@ -292,6 +293,7 @@ test('a late live-send acknowledgement is bound to its original turn',async()=>{
 
 test('replay slots stay fixed when a hive grows beyond its first ring or a worker retires',()=>{
   const context=vm.createContext({});
+  vm.runInContext(script('review-state.js'),context);
   vm.runInContext(script('hive.js'),context);
   const {memberLayout,rosterIds}=context;
   const events=Array.from({length:20},(_,n)=>({kind:'assign',agent:{id:'worker-'+n}}));
@@ -305,6 +307,7 @@ test('replay slots stay fixed when a hive grows beyond its first ring or a worke
 
 test('board groups interleaved hops by recorded chain, leaving unrelated and legacy posts separate',()=>{
   const context=vm.createContext({});
+  vm.runInContext(script('review-state.js'),context);
   vm.runInContext(script('hive.js'),context);
   const rows=['ab','xy',undefined,'bd','ab','bd','old'].map((mailId,i)=>({i,e:{mailId}}));
   const letters=new Map([['ab',{id:'ab',chain:'first'}],['bd',{id:'bd',chain:'first'}],['xy',{id:'xy',chain:'second'}],['old',{id:'old'}]]);
@@ -347,6 +350,7 @@ test('chat follow-up waits for structured planning and preserves manual pause',a
 
 test('member number is stable across removed teammates and replay',()=>{
   const context=vm.createContext({});
+  vm.runInContext(script('review-state.js'),context);
   vm.runInContext(script('hive.js'),context);
   assert.equal(vm.runInContext(`(()=>{
     const events=['a','b','a','c'].map(id=>({agent:{id}}));

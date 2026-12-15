@@ -75,14 +75,13 @@ function stations(bees,ids,replying,paused){
     const stage=t.acceptance?.stage||t.reviewStage,verdict=t.verdict?.kind||t.verdictKind;
     const working=t.reviewOf?((t.snapshot?.round||t.reviewRound)?'复验中':'验收中'):
       stage==='reworking'?'返工 · '+t.reworkCount:role==='queen'?'分工中':ROLES[role][1];
-    const outcome=({pass:'复核通过',return:'已退回',blocked:'验收受阻'})[verdict]||
-      ({checking:'等验收',passed:'待合回',applied:'已合回',blocked:'需处理',reworking:'等复验'})[stage];
+    const outcome=({checking:'等验收',passed:'待合回',applied:'已合回',blocked:'需处理',reworking:'等复验'})[stage];
     const label=t.stalled?'疑似停滞':replying.has(t.id)?'回信中':active?working:
       status==='done'&&outcome||reasons[wait?.kind]|| (status==='queued'?'待启动':statuses[status]||status);
-    const held=stage==='blocked'||verdict==='blocked'||verdict==='return';
+    const held=stage==='blocked'||status==='reviewBlocked'||status==='returned';
     // A writer's turn can end while its repair still awaits group review.
     const awaiting=status==='done'&&['checking','reworking'].includes(stage);
-    const kind=active?'busy':held?'blocked':awaiting?'queued':status;
+    const kind=active?'busy':held?'blocked':awaiting?'queued':TONE[status]==='done'?'done':status;
     return {id:t.id,n,role,title:t.title,active,label,kind,reason:wait?.text,stage,verdict,reviewOf:t.reviewOf};
   });
 }

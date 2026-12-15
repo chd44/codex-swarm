@@ -1,5 +1,6 @@
 // Files shared by the HTTP listener and the execution thread. A dormant
 // panel owns only a registration and lock. Its saved history is read on demand.
+import {reviewStage,deliveryReady,executionStatus} from './review-state.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import {randomBytes} from 'node:crypto';
@@ -89,9 +90,9 @@ export function storageBlocker(s){
       s.pendingProgress?.length||s.unsent?.length)return '有待投递或未确认的消息';
   if(members.some(t=>t.acceptance&&t.acceptance.stage!=='applied'||t.recheckReserved||
       t.reviewOf&&(!t.verdict||!s.tasks.some(w=>w.id===t.reviewOf&&w.acceptance?.stage==='applied'))||
-      t.checkKind&&t.verdict?.kind!=='pass'||
+      !deliveryReady(t)||
       t.snapshot?.pendingChecks?.length||t.snapshot?.invalidCheck||
-      t.reviewRequired&&t.acceptance?.stage!=='applied'||t.verdict&&t.verdict.kind!=='pass'))
+      t.reviewRequired&&t.acceptance?.stage!=='applied'))
     return '待复核、返工或合回';
   if(members.some(t=>t.worktree&&t.worktree.pendingFiles>0))return '有未合回的改动';
   if(members.some(t=>t.worktree&&t.worktree.pendingFiles!==0))return '工作树状态不明';
@@ -115,14 +116,17 @@ export function completionClock(s){
 // into the diagnostic response: they can contain prompts, paths and credentials.
 const name=id=>id==='@plan'?'@coordinator':id==='@user'?'你':'@'+id;
 function taskReason(t,s){
-  if(t.status==='failed')return '执行失败，请在成员详情查看错误';
+  const stage=reviewStage(t);
+  if(stage==='returned')return '退回修改，等待正式复验';
+  if(stage==='blocked')return executionStatus(t)==='unknown'?'复核受阻，旧记录无法确认执行结果':'复核受阻，请检查本轮证据';
+  if(stage==='failed'||t.status==='failed')return '执行失败，请在成员详情查看错误';
   if(t.status==='stopped')return '已停止';
   if(t.stalled)return '可能停滞，已超过 '+(s.stallSeconds??180)+' 秒没有新活动';
   if(t.status!=='queued')return ({starting:'正在启动',running:'执行中',stopping:'正在停止'})[t.status]||'状态未确认';
   if(s.paused)return '调度已暂停';
   const {kind,targets=[],mailTurns}=t.waiting||{};
   const who=targets.map(name).join('、');
-  return ({dependency:'等 '+who+' 完成任务',blocked:'上游 '+who+' 尚未完成，请检查失败或停止原因',
+  return ({dependency:'等 '+who+' 完成任务',blocked:'上游 '+who+' 尚未完成，请查看成员详情',
     discarded:who+' 的工作树已丢弃',mail:'等 '+who+' 回信',review:'等 '+who+' 复核',
     workspace:'等 '+who+' 释放工作区',disconnected:'等 Codex 重新连接',
     budget:mailTurns?'回信还差 '+mailTurns+' 轮':'等待可用轮次',rate:'限流中，等待恢复',
@@ -133,15 +137,14 @@ export function diagnose(s,{shared,panelCount,local=false}){
   const backend=local?'local':s.connection==='idle'?'idle':s.connection==='ready'?'ready':
     s.connection==='正在连接'?'connecting':'disconnected';
   const members=[s.planner,...s.tasks].filter(Boolean);
-  const tasks=members.filter(t=>t.status!=='done').map(t=>({
-    id:t.id,status:t.status,stalled:!!t.stalled,reason:taskReason(t,s)
+  const tasks=members.filter(t=>!deliveryReady(t)).map(t=>({
+    id:t.id,status:executionStatus(t),stalled:!!t.stalled,reason:taskReason(t,s)
   }));
   const reviews=[],files=[],mail=[];
   for(const t of members){
-    if(t.checkKind&&(t.status!=='done'||t.verdict?.kind!=='pass')){
-      const pending=['queued','starting','running','stopping'].includes(t.status);
-      reviews.push({id:t.id,stage:pending?'checking':'blocked',reason:pending?'独立复核进行中':'独立复核未通过，请查看成员详情'});
-    }
+    const stage=reviewStage(t);
+    if(stage&&stage!=='passed')
+      reviews.push({id:t.id,stage,reason:stage==='checking'?'复核进行中':taskReason(t,s)});
     const a=t.acceptance;
     if(a && (a.waitingForLimits||['checking','reworking','blocked'].includes(a.stage))){
       reviews.push({id:t.id,stage:a.stage,reason:a.waitingForLimits?'复核等待调整用量上限':
@@ -166,7 +169,7 @@ export function diagnose(s,{shared,panelCount,local=false}){
   for(const {from,to} of s.pendingProgress||[])mail.push({from,to,status:'pending',reason:'暂存，等确认分工或发件轮次'});
   const executionPending=needsExecution(s),panelHeld=needsPanel(s);
   const active=tasks.some(t=>['running','starting','stopping'].includes(t.status));
-  const trouble=tasks.some(t=>t.status==='failed'||t.stalled)||reviews.some(r=>r.stage==='blocked');
+  const trouble=tasks.some(t=>t.status==='failed'||t.stalled)||reviews.some(r=>['blocked','returned','failed'].includes(r.stage));
   const seconds=s.idleSeconds??3600;
   const unverified=files.some(f=>f.count===null);
   const known=files.reduce((n,f)=>n+(f.count??0),0);

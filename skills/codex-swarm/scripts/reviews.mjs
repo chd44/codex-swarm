@@ -1,3 +1,4 @@
+import {reviewStage,deliveryReady,evidenceProblem} from './review-state.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import recipients from './mentions.cjs';
@@ -74,7 +75,7 @@ export class Reviews {
   // A joint check is separate from the single-writer repair loop. It must
   // still protect every participating patch, including after a restart.
   jointReady(t){
-    if(t.status!=='done'||this.host.busy(t)||t.verdict?.kind!=='pass'||!t.snapshot||
+    if(!deliveryReady(t)||this.host.busy(t)||!t.snapshot||
        t.snapshot.revision!==t.verdict.revision)return false;
     if(t.dependencies.some(id=>this.s.tasks.some(w=>w.id===id&&this.host.busy(w))))return false;
     try{checkJoint(this.s,t);return true;}
@@ -129,7 +130,7 @@ export class Reviews {
       if(!checks.length){
         if(this.host.busy(w)||w.acceptance?.stage!=='applied')blocked.add(w.id);
       }else if(this.host.busy(w)||!['passed','applied'].includes(w.acceptance?.stage)||
-          checks.some(x=>x.status!=='done'||x.verdict?.kind!=='pass')){
+          checks.some(x=>!deliveryReady(x))){
         for(const check of checks)blocked.add(check.id);
       }
     }
@@ -272,10 +273,8 @@ export class Reviews {
       if(match&&match[1]===(revision?.slice(0,12)||'')){
         reason=match[3].slice(0,1200);
         if(match[2]!=='受阻'){
-          if(snap.invalidCheck||snap.pendingChecks?.length)reason='检查记录不完整、冲突或不在验收快照内';
-          else if(!snap.commands.length&&t.checkKind!=='independent')reason='没有观察到检查命令执行完成';
-          else if(match[2]==='通过'&&snap.commands.some(c=>c.exitCode!==0||c.status!=='completed'))
-            reason='本轮有检查未成功完成，无法确认通过';
+          const problem=evidenceProblem(t,match[2]==='通过');
+          if(problem)reason=problem;
           else kind=match[2]==='通过'?'pass':'return';
         }
       }
@@ -285,10 +284,15 @@ export class Reviews {
       else if(t.reviewOf)snapshotCwd(this.s,t);
     }
     catch(e){kind='blocked';reason=e.message;}
-    t.verdict={revision,kind,reason,turn:t.turn};
-    const [event,label]={pass:['reviewPassed','复核通过'],return:['reviewReturned','退回修改'],blocked:['reviewBlocked','验收受阻']}[kind];
-    if(t.checkKind&&kind!=='pass'){
-      if(t.status==='done')t.status='failed';
+    // Keep status fail-closed for older engines. Preserve the actual turn
+    // outcome before adapting it, and count only formal prior returns.
+    t.verdict={revision,kind,reason,turn:t.turn,execution:t.status};
+    const prior=this.s.timeline?.findLast(e=>e.kind==='removed'&&e.agent.id===t.id||
+      e.kind==='reviewReturned'&&(e.from||e.agent.id)===t.id);
+    if(prior?.kind==='reviewReturned')t.verdict.recheck=true;
+    const [event,label]={pass:['reviewPassed',t.verdict.recheck?'复验通过':'复核通过'],return:['reviewReturned','退回修改'],blocked:['reviewBlocked','验收受阻']}[kind];
+    if(t.checkKind&&kind!=='pass'&&t.status==='done'){
+      t.status='failed';
       t.error=label+' · '+reason;
     }
     this.host.record(t.reviewOf?this.source(t):t,event,label+' · '+reason,t.reviewOf?t.id:null,{revision,round:snap.round});
@@ -339,7 +343,7 @@ export class Reviews {
     const checks=this.group(w);
     if(!checks.length)return !this.required(w)&&!w.worktreeDiscarded;
     if(w.status!=='done'||w.acceptance?.stage!=='passed'||w.acceptance.revision!==revision||
-       !checks.every(x=>x.status==='done'&&!this.host.busy(x)&&x.verdict?.kind==='pass'&&x.verdict.revision===revision))return false;
+       !checks.every(x=>deliveryReady(x)&&!this.host.busy(x)&&x.verdict.revision===revision))return false;
     try{for(const x of checks)snapshotCwd(this.s,x);}
     catch(e){this.block(w,e.message,revision);return false;}
     return true;
@@ -366,7 +370,7 @@ export class Reviews {
       }
       if(prev?.stage==='applied')continue;
       const rev=w.acceptance?.revision||checks[0].verdict?.revision;
-      const problem=checks.find(t=>t.status!=='queued'&&(t.status!=='done'||!t.verdict||t.verdict.kind==='blocked'));
+      const problem=checks.find(t=>t.status!=='queued'&&!['passed','returned'].includes(reviewStage(t)));
       if(problem){
         this.block(w,problem.error||problem.verdict?.reason||'验收未完成，请检查后重新验收',rev);continue;
       }

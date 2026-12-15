@@ -1061,6 +1061,10 @@ test('saved status distinguishes an independent check from primary completion',c
     {id:'contract',checkKind:'combined',dependencies:['stock','api'],status:'queued'},
     {id:'check',checkKind:'workspace',status:'done',verdict:{kind:'pass'}},
     {id:'second',checkKind:'independent',status:'failed',verdict:{kind:'blocked'}},
+    {id:'sentBack',checkKind:'workspace',status:'failed',verdict:{kind:'return'}},
+    {id:'crashed',checkKind:'workspace',status:'failed',verdict:{kind:'blocked',execution:'failed'}},
+    {id:'again',checkKind:'workspace',status:'done',verdict:{kind:'pass',execution:'done',recheck:true}},
+    {id:'old',checkKind:'workspace',status:'done',turn:'now',verdict:{kind:'pass',turn:'before'}},
     {id:'miss',checkKind:'combined',status:'done'},
     {id:'legacy',status:'done',acceptance:{stage:'passed'}}];
   writeFileSync(path.join(dir,'state.json'),JSON.stringify({tasks:planned,goal:'example'}));
@@ -1070,5 +1074,11 @@ test('saved status distinguishes an independent check from primary completion',c
   assert.deepEqual(s.pendingReviews,['contract']);
   assert.deepEqual(s.reviews.contract,{stage:'checking',scope:'combined',sources:['stock','api']});
   assert.equal(s.reviews.check.stage,'passed');assert.equal(s.reviews.second.stage,'blocked');
+  assert.equal(s.reviews.second.execution,'unknown');
+  assert.equal(s.reviews.sentBack.stage,'returned');
+  assert.equal(s.reviews.sentBack.execution,'done');
+  assert.equal(s.reviews.crashed.stage,'failed');
+  assert.equal(s.reviews.again.recheck,true);
+  assert.equal(s.reviews.old.stage,'blocked');
   assert.equal(s.reviews.miss.stage,'blocked');assert.equal(s.reviews.legacy.stage,'passed');
 });

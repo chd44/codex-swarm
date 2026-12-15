@@ -6,7 +6,7 @@ import vm from 'node:vm';
 import {Swarm} from '../skills/codex-swarm/scripts/engine.mjs';
 
 const context=vm.createContext({});
-for(const f of ['mentions.cjs','hive.js'])
+for(const f of ['mentions.cjs','review-state.js','hive.js'])
   vm.runInContext(readFileSync(new URL('../skills/codex-swarm/scripts/'+f,import.meta.url),'utf8'),context);
 const member=(id,status='done',dependencies=[],extra={})=>({
   id,title:'任务 '+id,status,dependencies,events:[],instruction:'private instructions',

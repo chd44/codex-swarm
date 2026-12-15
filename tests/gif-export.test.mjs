@@ -23,7 +23,7 @@ async function exportSteps(timeline,{focus='',changeSpeed=false}={}){
     document:{body:{append(){}},createElement:tag=>tag==='canvas'?{getContext:()=>canvas}:{click(){},remove(){}}},
     URL:{createObjectURL:()=>'',revokeObjectURL(){}}
   });
-  for(const name of ['flight.js','hive.js'])vm.runInContext(script(name),context,{filename:name});
+  for(const name of ['review-state.js','flight.js','hive.js'])vm.runInContext(script(name),context,{filename:name});
   context.loadFlightArt=async()=>({});
   context.paintFlight=()=>{};
   context.flightGif=()=>({

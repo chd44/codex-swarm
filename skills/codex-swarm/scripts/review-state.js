@@ -1,0 +1,40 @@
+// Shared by the engine and the panel. Old records used failed both for
+// runtime errors and for completed checks that must keep the gate closed.
+function executionStatus(t){
+  const execution=t.verdict?.execution||t.reviewExecution,kind=t.verdict?.kind||t.verdictKind;
+  if(execution)return execution;
+  if(t.status==='failed'&&kind==='return')return 'done';
+  if(t.status==='failed'&&kind==='blocked')return 'unknown';
+  return t.status;
+}
+
+// Same evidence rules at verdict creation and after restoring a saved turn.
+function evidenceProblem(t,pass){
+  const record=t.snapshot||t.checkEvidence;
+  if(!Array.isArray(record?.commands)||record.invalidCheck||record.pendingChecks?.length)
+    return '检查记录不完整、冲突或不在验收快照内';
+  if(!record.commands.length&&t.checkKind!=='independent')return '没有观察到检查命令执行完成';
+  if(pass&&record.commands.some(c=>c?.exitCode!==0||c.status!=='completed'))
+    return '本轮有检查未成功完成，无法确认通过';
+}
+
+function reviewStage(t){
+  const v=t.verdict,kind=v?.kind||t.verdictKind,execution=executionStatus(t);
+  if(!t.checkKind&&!t.reviewOf&&!v&&!kind)return null;
+  if(['queued','starting','running','stopping'].includes(t.status))return 'checking';
+  if(t.status==='stopped'||execution==='stopped')return 'stopped';
+  if(execution==='failed')return 'failed';
+  if(v&&((v.turn??null)!==(t.turn??null)||t.snapshot&&v.revision!==t.snapshot.revision))return 'blocked';
+  if(kind==='return')return 'returned';
+  // Compact historical frames have only verdictKind, never the raw commands.
+  if(v?.turn&&kind==='pass'&&evidenceProblem(t,true))return 'blocked';
+  return kind==='pass'&&t.status==='done'&&execution==='done'?'passed':'blocked';
+}
+
+function deliveryReady(t){
+  if(t?.status!=='done')return false;
+  const stage=reviewStage(t);
+  return stage===null||stage==='passed'&&t.verdict?.kind==='pass';
+}
+
+if(typeof module!=='undefined')module.exports={reviewStage,deliveryReady,executionStatus,evidenceProblem};

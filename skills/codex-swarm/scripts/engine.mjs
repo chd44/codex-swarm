@@ -1,3 +1,4 @@
+import {deliveryReady} from './review-state.js';
 import { createRequire } from 'node:module';
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
@@ -165,8 +166,8 @@ export class Swarm {
     for(const task of this.s.tasks){
       const unavailable=this.s.connection!=='ready';
       if(unavailable || this.s.paused || task.status!=='queued')task.waitingMail=[];
-      const deps=task.dependencies.filter(id=>this.s.tasks.find(t=>t.id===id)?.status!=='done');
-      const blocked=deps.filter(id=>['stopped','failed'].includes(this.s.tasks.find(t=>t.id===id)?.status));
+      const deps=task.dependencies.filter(id=>!deliveryReady(this.s.tasks.find(t=>t.id===id)));
+      const blocked=deps.filter(id=>['done','stopped','failed'].includes(this.s.tasks.find(t=>t.id===id)?.status));
       const mail=task.waitingMail||[];
       const discarded=task.status==='queued'?this.reviews.discarded(task):[];
       const replyBlock=mailBudget&&mail.some(id=>mailBudget.recipients.includes(id));
@@ -212,7 +213,11 @@ export class Swarm {
     if(t.checkKind)agent.checkKind=t.checkKind;
     if(t.reworkCount)agent.reworkCount=t.reworkCount;
     if(t.acceptance)agent.reviewStage=t.acceptance.stage;
-    if(t.verdict)agent.verdictKind=t.verdict.kind;
+    if(t.verdict){
+      agent.verdictKind=t.verdict.kind;
+      if(t.verdict.execution)agent.reviewExecution=t.verdict.execution;
+      if(t.verdict.recheck)agent.reviewRecheck=true;
+    }
     if(t.snapshot&&t.turn){
       agent.snapshotTag=t.snapshot.revision.slice(0,12);
       agent.reviewRound=t.snapshot.round;
@@ -436,7 +441,7 @@ export class Swarm {
     for(const t of this.dispatch.launchOrder()){
       if(t.status!=='queued')continue;
       const ready=!this.reviews.holds(t).length&&t.dependencies.every(id=>
-        this.s.tasks.some(d=>d.id===id&&d.status==='done'&&(t.reviewOf!==id&&!t.checkKind||!this.busy(d))));
+        this.s.tasks.some(d=>d.id===id&&deliveryReady(d)&&(t.reviewOf!==id&&!t.checkKind||!this.busy(d))));
       const blockers=new Set();
       if(ready)this.mailroom.pendingFor(t,waits,blockers);
       const waitingMail=[...blockers];
@@ -450,7 +455,9 @@ export class Swarm {
         if(this.dispatch.reason(t))continue;
         try{this.reviews.prepare(t);}
         catch(e){
-          t.status='failed';t.error=e.message;this.log(t,t.error,'failed');
+          t.status='failed';t.error=e.message;
+          t.verdict={kind:'blocked',reason:t.error,turn:t.turn,execution:'notStarted'};
+          this.log(t,t.error,'reviewBlocked');
           const w=this.reviews.source(t);
           if(w)this.reviews.block(w,t.error,w.acceptance?.revision);
           this.changed();this.checkpoint();continue;
@@ -536,6 +543,7 @@ export class Swarm {
       if(t!==this.s.planner)t.result=this.mailroom.receipts(t,t.thread,t.turn,t.result,this.commentary.has(t));
       if(t!==this.s.planner)this.log(t,t.status==='done'?(t.result.trim()||'已完成'):(t.error||'已停止'),t.status);
       this.mailroom.endTurn(t,t.turn,p.turn.status);
+      // A worktree reviewer may send feedback even when the gate remains closed.
       // A delta-only transport can finish a worker before the roster is complete.
       if(t!==this.s.planner && t.status==='done'&&this.s.planner?.streaming)
         this.mailroom.queueProgress(t,t.result,t.turn,null,true);

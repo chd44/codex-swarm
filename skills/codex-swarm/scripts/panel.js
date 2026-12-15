@@ -213,7 +213,7 @@ $('memberChat').onsubmit=async event=>{
 };
 function infoChips(t,live){
   const row=element('div','chips');
-  const status=live?effectiveStatus(t,tasks()):t.status;
+  const status=live?effectiveStatus(t,tasks()):memberStatus(t);
   row.append(pill(status));
   for(const text of [t.effectiveModel||t.model,(t.effort||live)&&'推理 '+(t.effort||'默认')])if(text)row.append(element('span','chip',text));
   return row;
@@ -223,7 +223,7 @@ function dependencyChips(t,live){
   const row=element('div','chips');row.append(element('span','chipLabel','依赖'));
   for(const id of t.dependencies){
     const d=team().find(x=>x.id===id);
-    const chip=d?button(handle(id),()=>openDetail(id),'chip link tone-'+(TONE[live?effectiveStatus(d,tasks()):d.status]||'idle')):element('span','chip',handle(id)+'（已移除）');
+    const chip=d?button(handle(id),()=>openDetail(id),'chip link tone-'+(TONE[live?effectiveStatus(d,tasks()):memberStatus(d)]||'idle')):element('span','chip',handle(id)+'（已移除）');
     if(d)chip.title=d.title;row.append(chip);
   }
   return row;
@@ -248,7 +248,7 @@ function detail(){
     const past=entries().slice(0,frame()+1).filter(e=>e.agent.id===t.id);
     b.replaceChildren(infoChips(t,false),element('p','historyNote','历史画面：只显示截至 '+timeLabel(entries()[frame()]?.at)+' 的记录。'));
     const deps=dependencyChips(t,false);if(deps)b.append(deps);
-    b.append(element('span','sectionLabel','当时最近的动态'),...past.slice(-5).reverse().map(e=>element('p','event',timeLabel(e.at)+'　'+(kinds[e.kind]||e.kind)+'　'+postText(e))));
+    b.append(element('span','sectionLabel','当时最近的动态'),...past.slice(-5).reverse().map(e=>element('p','event',timeLabel(e.at)+'　'+(eventLabel(e)||e.kind)+'　'+postText(e))));
     return;
   }
   b.replaceChildren(infoChips(t,true));
@@ -259,10 +259,10 @@ function detail(){
   if(t===state.planner&&t.review)b.append(element('p','info',(t.review.needed?'需要独立复核 · ':'复核判断 · ')+t.review.reason));
   const joint=tasks().filter(x=>x.checkKind==='combined'&&x.dependencies.includes(t.id));
   for(const x of joint)b.append(element('p','info','联合复核 · @'+x.id+' · '+
-    (x.status==='done'&&x.verdict?.kind==='pass'?'通过':['stopped','failed'].includes(x.status)?'尚未通过':'等待结果')));
+    statuses[memberStatus(x)]));
   if(t.checkKind){
-    const title=t.checkKind==='combined'?'联合复核':'独立复核';
-    const verdict=({pass:'通过',return:'退回',blocked:'受阻'})[t.verdict?.kind];
+    const title=t.checkKind==='combined'?'联合复核':t.checkKind==='workspace'?'共享目录复核（仅本轮）':'独立复核';
+    const verdict=executionStatus(t)==='unknown'?'复核受阻，旧记录无法确认执行结果':statuses[memberStatus(t)];
     b.append(element('p','info',title+' · '+(verdict||'尚未通过')+
       ' · 检查命令 '+(t.snapshot?.commands||t.checkEvidence?.commands||[]).length+' 条'+(t.verdict?.reason?' · '+t.verdict.reason:'')));
   }
@@ -270,7 +270,7 @@ function detail(){
   const checks=wtask?tasks().filter(x=>x.reviewOf===wtask.id):[];
   if(checks.length)b.append(reviewCard(wtask,checks,true));
   if(t.snapshot)b.append(element('p','info','只读快照 '+t.snapshot.revision.slice(0,12)+' · 改动文件 '+t.snapshot.files.join('、')));
-  if(t.error)b.append(element('p','err',t.error));
+  if(t.error&&(!t.verdict||reviewStage(t)==='failed'))b.append(element('p','err',t.error));
   const delivery=mail.find(m=>m.to===t.id&&m.status==='delivering'&&!m.inline);
   if(t.stalled || delivery?.stalled){
     const at=delivery?.stalled?delivery.lastActivityAt:t.lastActivityAt;
@@ -278,7 +278,7 @@ function detail(){
   }
   if(t.result && (t!==state.planner || t.status==='failed')){
     const box=element('div','result',t.result);
-    b.append(element('span','sectionLabel',t.status==='done'?'执行结果':'实时输出'),box);
+    b.append(element('span','sectionLabel',t.verdict||t.status==='done'?'执行结果':'实时输出'),box);
     requestAnimationFrame(()=>{box.scrollTop=scroll;});
   }
   b.append(element('span','sectionLabel','任务要求'),element('p','instruction',t.instruction||t.title));
