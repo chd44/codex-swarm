@@ -17,10 +17,13 @@ export function reviewPrompt(t){
     ].join('\n');
   }
   if(t.reviewOf||t.checkKind==='combined'){
-    const tag=t.snapshot.revision.slice(0,12);
+    const tag=t.snapshot.revision.slice(0,12),files=t.snapshot.files;
+    const scope=files.length>100?'共 '+files.length+' 项，仅列前 100 项':'共 '+files.length+' 项';
     return [
-      '你正在独立只读快照中验收 '+(t.reviewOf||t.dependencies.join('、'))+' 的实际改动。快照编号 '+tag+'，相对路径 '+JSON.stringify(t.snapshot.files.slice(0,100))+'。',
-      '只在当前快照内读取文件，用终端执行已授权的只读检查（测试尽量禁止写缓存）。不切换到主目录，不安装依赖。此快照不含原仓库历史或被忽略的文件。',
+      '你正在独立只读快照中验收 '+(t.reviewOf||t.dependencies.join('、'))+' 的实际改动。快照编号 '+tag+'。',
+      '系统已按各工作树基线生成改动清单（'+scope+'），相对路径 '+JSON.stringify(files.slice(0,100))+'。',
+      '根据清单核对范围，直接检查文件和行为。快照没有 Git HEAD、提交历史或被忽略的文件。必须对照旧内容却缺少依据时，说明受阻。',
+      '只在当前快照中执行已授权的只读检查，不切换到主目录，不安装依赖，测试尽量禁用写缓存。检查命令失败时本轮无法通过。',
       '在最终答复最后单独写一行验收结论，使用下面一种格式，替换说明为具体证据，不加引号或代码块。只作一次结论，不能用进度消息代替。',
       '验收 '+tag+' 通过 检查内容和通过证据',
       '验收 '+tag+' 退回 可复现问题、预期和实际结果',

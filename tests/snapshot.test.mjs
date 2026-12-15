@@ -1021,3 +1021,20 @@ test('a joint reviewer gets no access to edits outside the authorized subtree',a
   assert.equal(v.status,'failed');assert.match(v.error,/授权|目录/);
   assert.equal(f.s.turnsUsed,2);
 });
+
+test('reviewers get the actual change list and know the export has no Git HEAD', async ()=>{
+  const {reviewPrompt}=await import('../skills/codex-swarm/scripts/reviews.mjs');
+  const snapshot={revision:'1234567890abcdef',files:['a file.mjs','nested/b.mjs']};
+  for(const role of [{reviewOf:'writer'},{checkKind:'combined',dependencies:['one','two']}]){
+    const prompt=reviewPrompt({...role,snapshot});
+    assert.match(prompt,/改动清单/);
+    assert.ok(prompt.includes(JSON.stringify(snapshot.files)));
+    assert.match(prompt,/没有 Git HEAD/);
+    assert.match(prompt,/对照.*受阻/);
+    assert.match(prompt,/命令.*失败.*无法通过/);
+    assert.doesNotMatch(prompt,/仅列前/);
+    const long=reviewPrompt({...role,snapshot:{...snapshot,files:Array.from({length:102},(_,i)=>i+'.mjs')}});
+    assert.match(long,/共 102 项，仅列前 100 项/);
+    assert.ok(long.includes('"99.mjs"')&&!long.includes('"100.mjs"'));
+  }
+});
