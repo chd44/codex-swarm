@@ -383,9 +383,7 @@ export class Mailroom {
       const restore=model!==currentModel||!this.threads.has(thread)||(t===this.host.s.planner&&!t.mailThread);
       if(restore){
         const cwd=taskCwd(this.host.s,t);if(t.worktree)this.host.checkpoint();
-        const r=await this.host.api.call('thread/start',{cwd,model,
-          sandbox:t===this.host.s.planner||t.workspace==='read-only'?'read-only':this.host.s.mode,approvalPolicy:'never',ephemeral:true,
-          developerInstructions:'你是已有 Swarm 的成员，按原任务范围处理队友来信。'});
+        const r=await this.host.startThread(t,cwd,model,'你是已有 Swarm 的成员，按原任务范围处理队友来信。');
         thread=r.thread.id;actualModel=r.model||model;job.restoring=true;
       }
       if(this.jobs.get(t.id)!==job)return;

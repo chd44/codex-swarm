@@ -389,6 +389,12 @@ export class Swarm {
     this.mailroom.markReady(t);
     if(t.reviewOf||t.checkKind==='combined')this.reviews.sent(t);
   }
+  startThread(t,cwd,model,developerInstructions) {
+    const sandbox=t===this.s.planner||t.workspace==='read-only'?'read-only':this.s.mode;
+    // Login profiles can reorder the PATH supplied by this hive's launcher.
+    return this.api.call('thread/start',{cwd,model,sandbox,approvalPolicy:'never',ephemeral:true,
+      config:{allow_login_shell:false},developerInstructions});
+  }
   async launch(t) {
     this.earlyNotices.delete(t);this.commentary.delete(t);
     this.startedTurns.delete(t.id);
@@ -401,9 +407,8 @@ export class Swarm {
       if(t.workspace==='worktree'&&!t.worktree&&(this.s.tasks.some(x=>x.reviewOf===t.id)||this.reviews.jointChecks(t).length))
         throw Error('快照验收需要已提交的 Git 仓库，未启用共享写入');
       if(t.worktree||t.reviewOf||t.checkKind||this.s.turnBudget)this.checkpoint();
-      const r=await this.api.call('thread/start',{cwd,model:t.model,
-        sandbox:planner||t.workspace==='read-only'?'read-only':this.s.mode,approvalPolicy:'never',ephemeral:true,
-        developerInstructions:'只执行分配给你的任务。由面板安排并行工作，不再派生子代理。请用最后一条消息交付完整结果给下游任务。'});
+      const r=await this.startThread(t,cwd,t.model,
+        '只执行分配给你的任务。由面板安排并行工作，不再派生子代理。请用最后一条消息交付完整结果给下游任务。');
       t.thread=r.thread.id;t.mailThread=null;this.mailroom.threads.add(t.thread);t.effectiveModel=r.model;
       t.effort=this.effort(r.model||t.model,t.effort,t.model);
       this.usage.start(t.thread,t.id,r.model||t.model);

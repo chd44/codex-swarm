@@ -252,7 +252,7 @@ Visible manager and watch pages renew their own panel. Hidden tabs and the open 
 
 ## Local data and permissions
 
-The launcher keeps its private listener registration under `$CODEX_HOME/codex-swarm/panel-shared/`. Keep those credentials and each run’s `session.json` private. Use a Codex CLI login saved under that home. The shared listener starts with a limited system environment. Project-specific shell variables, including API keys supplied only in the terminal, are not forwarded. Each hive uses its own launch path and chat ID. Hives with write access to the same folder can still edit the same files.
+The launcher keeps its private listener registration under `$CODEX_HOME/codex-swarm/panel-shared/`. Keep those credentials and each run’s `session.json` private. Use a Codex CLI login saved under that home. The shared listener starts with a limited system environment. Project-specific shell variables, including API keys supplied only in the terminal, are not forwarded. Each hive uses its own launch path and chat ID. Select tool versions before starting a hive. The queen, workers and restored conversations use non-login shells so login profiles do not reorder the search path. Hives with write access to the same folder can still edit the same files.
 
 The service binds to `127.0.0.1` on an ephemeral port. It validates the Host header and any supplied Origin. The manager uses a one-time opening ticket. The separate watch link grants read access to the run, including prompts and results. Treat both as private. The agent project sandbox defaults to read-only. `--write` enables project edits. The launcher stores its own run data under `work/codex-swarm/` in the selected workspace in either mode.
 

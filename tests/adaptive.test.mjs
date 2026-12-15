@@ -187,6 +187,15 @@ test('shared writers serialize without blocking a read-only worker in a writable
   assert.equal(rpc.filter(x=>x.method==='thread/start').at(-1).params.sandbox,'read-only');
   await finish(a);assert.equal(b.status,'running');
 });
+test('workers and restored replies keep the hive tool path without changing sandbox access',async()=>{
+  const {add,s,engine,rpc}=hive({mode:'workspace-write'});
+  add('writer');add('reviewer',[],'read-only');
+  engine.tick();await settle();
+  engine.mailroom.followup(s.planner,'check progress');await settle();
+  const starts=rpc.filter(x=>x.method==='thread/start').map(x=>x.params);
+  assert.deepEqual(starts.map(x=>x.sandbox),['workspace-write','read-only','read-only']);
+  for(const x of starts)assert.equal(x.config?.allow_login_shell,false);
+});
 test('a restored writer reply gets the same workspace lock as a primary task',async()=>{
   const {add,engine,finish}=hive({mode:'workspace-write'});
   const a=add('a'),b=add('b');a.status='done';
