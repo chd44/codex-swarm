@@ -848,7 +848,7 @@ async function upgradeLauncher(f,version,panelProtocol){
   return path.join(copy,'scripts','swarm.py');
 }
 
-test('different releases using the same protocol share the original listener during active work',async ctx=>{
+test('same protocol with different engine versions isolates new turns without interrupting active work',async ctx=>{
   const f=sharedFixture(ctx),a=f.fixture('active'),b=f.fixture('history');
   const {watch}=await a.open();
   const pid=a.read().pid;
@@ -856,12 +856,18 @@ test('different releases using the same protocol share the original listener dur
   await a.follow('KEEP_RUNNING');
   await until(()=>f.calls().some(e=>e.event==='turn'),'mock work did not begin');
   await b.useLauncher(future,'--resume-chat','--panel');
-  assert.equal(b.read().pid,pid);
+  assert.notEqual(b.read().pid,pid);
+  await assert.rejects(b.follow('do not deliver'),/其他版本/);
   assert.equal((await fetch(watch,{redirect:'manual'})).status,302);
   assert.equal((await a.view('view-'+watch.split('/').pop())).goal,'only-active');
   assert.equal((await a.view()).messages[0].status,'delivering');
-  assert.equal((await b.view()).panelVersion,(await a.view()).panelVersion);
+  assert.equal((await b.view()).panelVersion,'2.5.0');
+  assert.notEqual((await b.view()).panelVersion,(await a.view()).panelVersion);
   assert.equal(f.calls().filter(e=>e.event==='turn').length,1);
+  const file=path.join(b.run,'follow-up.txt');writeFileSync(file,'verify');
+  await b.useLauncher(future,'--resume-chat','--continue-file',file);
+  await until(()=>f.calls().filter(e=>e.event==='turn').length===2,'isolated turn missing');
+  assert.equal((await b.view()).swarmVersion,'2.5.0');
   await b.close();await a.close();
 });
 
@@ -945,11 +951,11 @@ test('an incompatible upgrade waits for work, preserves histories and starts onl
   await a.close();await b.close();await c.close();
 });
 
-test('the current launcher can still join a registered 1.6.0 listener from before the shared directory',async ctx=>{
+test('legacy registration without engine version is kept alive but cannot dispatch new work',async ctx=>{
   const f=sharedFixture(ctx),a=f.fixture('legacy');
   const legacy=await upgradeLauncher(f,'1.6.0',1);
   const file=path.join(path.dirname(legacy),'server.mjs');
-  const js=readFileSync(file,'utf8').replace('token:admin,protocol','token:admin');
+  const js=readFileSync(file,'utf8').replace('token:admin,protocol,version','token:admin');
   writeFileSync(file,js);
   const oldDir=path.join(f.cwd,'codex-swarm','panel-v1.6.0');
   mkdirSync(oldDir,{recursive:true,mode:0o700});
@@ -958,7 +964,8 @@ test('the current launcher can still join a registered 1.6.0 listener from befor
   const registration=path.join(oldDir,'hub.json');
   await until(()=>existsSync(registration),'missing legacy service registration');
   await a.open();
-  assert.equal(a.read().pid,service.pid);
+  assert.notEqual(a.read().pid,service.pid);
+  assert.ok(existsSync(registration));
   assert.equal(existsSync(path.join(f.cwd,'codex-swarm','panel-shared','hub.json')),false);
   assert.deepEqual(f.calls(),[]);
   await a.close();

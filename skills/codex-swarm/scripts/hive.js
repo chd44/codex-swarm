@@ -310,7 +310,7 @@ function nextSteps({workers,planner,messages=[],paused,manage}){
     const delivering=messages.find(m=>m.to===t.id&&m.status==='delivering'&&!m.inline);
     const status=memberStatus(t);
     if(status==='returned'||status==='reviewBlocked')
-      add(t,'bad',statuses[status]+(t.verdict?.reason?'：'+t.verdict.reason:''),'open',fix);
+      add(t,'bad',statuses[status]+(t.verdict?.category?' · '+t.verdict.category:'')+(t.verdict?.reason?'：'+t.verdict.reason:''),'open',fix);
     else if(status==='failed')add(t,'bad','任务失败'+(t.error?'：'+t.error:''),'open',fix);
     else if(status==='stopped')add(t,'idle','任务已停止'+(t.error?'：'+t.error:''),'open',fix);
     else if(t.stalled||delivering?.stalled){

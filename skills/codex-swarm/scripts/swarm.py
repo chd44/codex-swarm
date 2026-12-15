@@ -16,6 +16,9 @@ from pathlib import Path
 from uuid import uuid4
 
 
+ENGINE_VERSION = json.loads((Path(__file__).resolve().parents[1] / 'package.json').read_text())['version']
+
+
 def read(path):
     return json.loads(path.read_text())
 
@@ -73,6 +76,8 @@ def existing_session(run, browse=False, protocol=1):
             raise ValueError('面板登记已变化')
         if 'runDir' in state and Path(state['runDir']).resolve() != run.resolve():
             raise ValueError('面板属于另一运行目录')
+        if not browse and state.get('panelVersion') != ENGINE_VERSION and (session.get('shared') or state.get('panelVersion') or state.get('swarmVersion')):
+            sys.exit('现有蜂巢由其他版本管理。请先用 --open-history 查看，待原任务完成并关闭原面板后再接续，未发送新请求。')
         connection = state['connection']
         if not isinstance(connection, str) or not connection or not isinstance(state.get('messages', []), list):
             raise ValueError('无效的连接状态')
@@ -189,16 +194,28 @@ LEGACY_PROTOCOL_1 = {'panel-v1.6.0', 'panel-v1.6.0-preview.3'}
 
 
 def attach_to_hub(home, hub, run, browse, protocol):
+    if hub.get('version') != ENGINE_VERSION:
+        raise ValueError('引擎版本不一致，未派工')
     wait_for_service_exit(run)
     request(hub, '/attach', {'run': str(run), 'thread': os.getenv('CODEX_THREAD_ID'),
                              'path': os.environ.get('PATH', os.defpath),
-                             'browse': browse, 'protocol': protocol})
+                             'browse': browse, 'protocol': protocol, 'version': ENGINE_VERSION})
     session = read(run / 'session.json')
     if (session['pid'] != hub['pid'] or session['url'] != hub['url'] or not session.get('shared')
             or session.get('protocol', 1) != protocol
             or session['token'] == hub['token'] or read(home / 'hub.json') != hub):
         raise ValueError('登记已变化')
     return session
+
+
+def attach_isolated(root, run, node, protocol, browse):
+    # A compatible transport can still run an older planner. Never evict it.
+    key = hashlib.sha256(f'{protocol}:{ENGINE_VERSION}'.encode()).hexdigest()[:20]
+    home = root / ('engine-' + key)
+    home.mkdir(mode=0o700, exist_ok=True)
+    with launch_lock(home):
+        hub = live_registration(home / 'hub.json') or start_hub(home, node)
+        return attach_to_hub(home, hub, run, browse, protocol)
 
 
 def attach(run, node, protocol, browse=False):
@@ -226,6 +243,9 @@ def attach(run, node, protocol, browse=False):
                         if reported is not None and (type(reported) is not int or reported < 1):
                             raise ValueError('看板接口版本无效')
                         if reported == protocol or (reported is None and protocol == 1 and home.name in LEGACY_PROTOCOL_1):
+                            if hub.get('version') != ENGINE_VERSION:
+                                print('共享引擎版本不同，使用独立的 '+ENGINE_VERSION+' 服务，原面板保持运行。', file=sys.stderr)
+                                return attach_isolated(root, run, node, protocol, browse)
                             return attach_to_hub(home, hub, run, browse, protocol)
                         if reported is not None:
                             if reported > protocol:
@@ -475,7 +495,7 @@ def main():
     parser.add_argument('--write', action='store_true', help='Allow workers to edit the selected workspace')
     parser.add_argument('--default-model', help='Preferred available model for a new run (env: CODEX_SWARM_DEFAULT_MODEL)')
     parser.add_argument('--max-parallel', type=int, help='Optional ceiling for simultaneous tasks and replies, default automatic')
-    parser.add_argument('--max-reworks', type=int, help='Automatic fixes per isolated writer, default 2, 0 disables')
+    parser.add_argument('--max-reworks', type=int, help='Automatic fixes per isolated writer or eligible read-only answer, default 2, 0 disables')
     parser.add_argument('--turn-budget', type=int, help='Total worker and reply attempts, excluding initial planning')
     parser.add_argument('--stall-seconds', type=int, help='Inactivity threshold in seconds (default 180)')
     parser.add_argument('--idle-seconds', type=int,

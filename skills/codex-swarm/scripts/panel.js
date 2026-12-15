@@ -264,7 +264,7 @@ function detail(){
     const title=t.checkKind==='combined'?'联合复核':t.checkKind==='workspace'?'共享目录复核（仅本轮）':'独立复核';
     const verdict=executionStatus(t)==='unknown'?'复核受阻，旧记录无法确认执行结果':statuses[memberStatus(t)];
     b.append(element('p','info',title+' · '+(verdict||'尚未通过')+
-      ' · 检查命令 '+(t.snapshot?.commands||t.checkEvidence?.commands||[]).length+' 条'+(t.verdict?.reason?' · '+t.verdict.reason:'')));
+      ' · 检查命令 '+(t.snapshot?.commands||t.checkEvidence?.commands||[]).length+' 条'+(t.verdict?.category?' · '+t.verdict.category:'')+(t.verdict?.reason?' · '+t.verdict.reason:'')));
   }
   const wtask=t.reviewOf?tasks().find(x=>x.id===t.reviewOf):t;
   const checks=wtask?tasks().filter(x=>x.reviewOf===wtask.id):[];

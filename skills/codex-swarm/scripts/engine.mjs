@@ -141,6 +141,7 @@ export class Swarm {
     for(const j of this.mailroom.jobs.values())check(j.t,j.m,{mailId:j.m.id});
   }
   resetTurn(t){
+    delete t.localRepair;delete t.localRecheck;
     this.mailroom.threads.delete(t.thread);
     this.mailroom.threads.delete(t.mailThread);
     delete t.lastActivityAt;delete t.checkEvidence;delete t.recheckReserved;delete t.snapshot;delete t.verdict;
@@ -268,6 +269,7 @@ export class Swarm {
       '按风险决定复核的范围、人数和时机。简单可靠的改动可自测。用户要求、核心逻辑、复杂重构和高风险或易错结论要独立复核，用不同证据核实，不能为赶时间省略。多模块尤其关注接口与整体行为。自测和外部验收不能代替必要的独立复核。',
       this.s.mode==='workspace-write'?'写入文件各有唯一负责人。接口已定时，前后端、不同功能和测试可并行。共享写入串行，已授权且基线在 Git HEAD 时，独立写入优先用不同 worktree。需共编或依赖未提交内容时用共享路径。多处实现同一规则时，common 给出判定式或公式和有区分度的正反例。无法明确时把耦合逻辑交同一人或指出疑问。':'',
       this.s.parallelLimit?'并发上限 '+this.s.parallelLimit+'，限制同时执行数，不限制计划总人数。':'',
+      '按风险分级：普通模块合并为一项验收，依赖实际交付并联测接口；高风险算法独立复核，其余验收只查集成边界，不重复穷举。按最慢独立功能拆分，不按文件凑岗位。显式要求优先。',
       'review.needed 表示是否需要独立复核，reason 简述依据。需要时安排只读 verifier，能独立开始的可并行。代码审查按模块或行为路径划分，首份调查、写代码和新增测试属于 worker。',
       '按 title、common、review、handoffs、batches、tasks 输出。标题简短。空数组填 []。写完的独立只读分工立即启动，不能改动。每只工蜂会收到完整原目标，不要重抄目标和示例。common 写跨模块共同约定：同一业务条件被多处实现时，按用户目标统一其判定、数据类型和边界示例，要求各岗据此自测。不能擅改需求，关键歧义无法消除时将耦合逻辑交同一人或指出待确认项。无共同约定时填 null。',
       '精简 instruction：若目标已逐一明确编号和职责，独立只读岗直接填 null，本机会按本岗编号提示查阅原目标。必须所有相关编号在原文逐个出现，不能用范围推算引用。其余情况给独立可执行的短指令，写入和依赖岗必须写明。',
@@ -290,7 +292,7 @@ export class Swarm {
     const delivery=writing
       ?'本岗如需修改文件，用工具在当前工作目录内实际写入。交付前核对本岗文件差异（含新增文件），仅报告实际执行的检查和结果。没有改动时说明原因，未执行或受阻的工作标明未完成。':'';
     return [this.mailroom.roster(t),t.reviewOf||t.checkKind?'':help,delivery,shared,'总目标\n'+this.s.goal,'本项职责\n'+t.instruction,...t.dependencies.map(id=>{
-      const d=this.s.tasks.find(n=>n.id===id);return '上游任务 '+d.title+' 的结果\n'+d.result+this.reviews.evidence(d);
+      const d=this.s.tasks.find(n=>n.id===id);return '上游任务 '+d.title+(t.checkKind?' (id='+id+')':'')+' 的结果\n'+d.result+this.reviews.evidence(d);
     }),'上游成员通信记录\n'+this.mailroom.history(t.dependencies),reviewPrompt(t)].filter(Boolean).join('\n\n');
   }
   // Validate each record before exposing it. Only the final validation can
@@ -414,7 +416,7 @@ export class Swarm {
       const cwd=taskCwd(this.s,t);
       if(t.workspace==='worktree'&&!t.worktree&&(this.s.tasks.some(x=>x.reviewOf===t.id)||this.reviews.jointChecks(t).length))
         throw Error('快照验收需要已提交的 Git 仓库，未启用共享写入');
-      if(t.worktree||t.reviewOf||t.checkKind||this.s.turnBudget)this.checkpoint();
+      if(t.localRepair||t.worktree||t.reviewOf||t.checkKind||this.s.turnBudget)this.checkpoint();
       const r=await this.startThread(t,cwd,t.model,
         '只执行分配给你的任务。由面板安排并行工作，不再派生子代理。请用最后一条消息交付完整结果给下游任务。');
       t.thread=r.thread.id;t.mailThread=null;this.mailroom.threads.add(t.thread);t.effectiveModel=r.model;
@@ -544,6 +546,13 @@ export class Swarm {
       // pause or budget keeps every verifier from starting this tick.
       if(t.status==='done'&&t.worktree&&!t.acceptance&&this.reviews.group(t).length)
         t.acceptance={stage:'checking'};
+      if(t.localRepair){
+        if(t.status==='done'&&(!t.result.trim()||t.localRepair.previous===t.result||this.commentary.has(t))){
+          t.status='failed';t.error='小修没有交付新的完整答案，保留上次结果';
+        }
+        if(t.status==='done')delete t.localRepair;
+        else t.result=t.localRepair.previous;
+      }
       if(t!==this.s.planner)t.result=this.mailroom.receipts(t,t.thread,t.turn,t.result,this.commentary.has(t));
       if(t!==this.s.planner)this.log(t,t.status==='done'?(t.result.trim()||'已完成'):(t.error||'已停止'),t.status);
       this.mailroom.endTurn(t,t.turn,p.turn.status);

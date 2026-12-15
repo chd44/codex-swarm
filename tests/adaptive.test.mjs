@@ -318,3 +318,89 @@ test('unavailable specialists and unsupported efforts never enter recommendation
   assert.equal(engine.memberSettings(null,null).effort,'low');
   assert.throws(()=>engine.memberSettings('gpt-6.2-sol','high'),/可用列表/);
 });
+
+function textReview(fields={}){
+  const f=hive(fields);
+  const {add,api,engine}=f;
+  const w=add('dev'),other=add('other'),v=add('gate',['dev','other'],'read-only');
+  Object.assign(w,{status:'done',turn:'initial',result:'old answer'});
+  Object.assign(other,{status:'done',turn:'other-1',result:'independent'});
+  Object.assign(v,{assignment:'verifier',checkKind:'independent'});
+  const complete=async(t,text,codes=[])=>{
+    const id=t.turn,threadId=t.thread;
+    const item=item=>api.emit('notice','item/completed',{threadId,turnId:id,item});
+    codes.forEach((exitCode,i)=>item({type:'commandExecution',id:'cmd'+i,status:exitCode?'failed':'completed',exitCode}));
+    item({type:'agentMessage',id:'final',phase:'final_answer',text});
+    api.emit('notice','turn/completed',{threadId,turn:{id,status:'completed'}});
+    await settle();
+  };
+  engine.tick();
+  return {...f,w,v,other,complete};
+}
+const small='复核 退回 [小修:dev:命名] 缺少前缀';
+test('graded review repairs only the named contributor and reruns the dependent check',async()=>{
+  const {engine,s,v,w,other,complete}=textReview({turnBudget:3});await settle();
+  assert.match(engine.prompt(s.planner),/普通模块合并.*高风险算法独立/);
+  await complete(v,small,[0]);
+  assert.equal(w.status,'running');assert.equal(w.reworkCount,1);
+  assert.match(engine.prompt(w),/old answer/);assert.equal(v.recheckReserved,true);
+  await complete(w,'fixed answer');
+  assert.equal(v.status,'running');assert.match(engine.prompt(v),/fixed answer/);
+  assert.match(engine.prompt(v),/只复验/);
+  await complete(v,'复核 通过 复验成功',[0]);
+  assert.equal(s.turnsUsed,3);assert.equal(other.turn,'other-1');
+  assert.equal(v.verdict.kind,'pass');assert.equal(v.verdict.recheck,true);
+});
+for(const [name,answer,codes,opts,expected] of [
+  ['no budget',small,[0],{turnBudget:2},'交付代码'],
+  ['disabled',small,[0],{maxReworks:0},'交付代码'],
+  ['script','复核 退回 [脚本] 基准有误',[1],{},'测试脚本'],
+  ['environment','复核 受阻 [环境] 依赖缺失',[1],{},'环境'],
+  ['missing binary',small,[127,0],{},'环境'],
+  ['unexplained','复核 通过 声称通过',[1,0],{},'待确认'],
+  ['delivery','复核 退回 订单金额错误',[1],{},'交付代码'],
+  ['unknown source','复核 退回 [小修:foreign:格式] 错误',[0],{},'交付代码'],
+  ['no evidence',small,[],{},'交付代码']
+])test('do not dispatch an unsafe repair: '+name,async()=>{
+  const {s,v,w,complete}=textReview(opts);await settle();await complete(v,answer,codes);
+  assert.equal(v.verdict.category,expected);assert.equal(v.status,'failed');
+  assert.equal(v.verdict.kind,expected==='交付代码'?'return':'blocked');
+  assert.equal(w.result,'old answer');assert.equal(s.turnsUsed,1);
+});
+test('stale input, consumed output and changed source cannot trigger automatic repair',async()=>{
+  for(const which of ['stale','consumed','usedReview']){
+    const {w,v,complete,add}=textReview();await settle();
+    if(which==='stale')w.turn='changed';
+    else add('downstream',[which==='consumed'?w.id:v.id]).status='done';
+    await complete(v,small,[0]);assert.equal(w.status,'done');assert.equal(v.status,'failed');
+  }
+});
+test('no command cannot approve a text recheck and a no-op answer never passes',async()=>{
+  for(const unchanged of [false,true]){
+    const {v,w,complete}=textReview();await settle();await complete(v,small,[0]);
+    await complete(w,unchanged?'old answer':'new answer');
+    if(unchanged){assert.equal(w.status,'failed');assert.equal(w.result,'old answer');}
+    else{await complete(v,'复核 通过 信任结果');assert.equal(v.verdict.kind,'blocked');}
+  }
+});
+
+test('all checks consuming the changed reply are revalidated, unrelated results stay valid',async()=>{
+  const {s,add,w,v,complete}=textReview();await settle();
+  const second=add('second',['dev']);Object.assign(second,{checkKind:'independent',assignment:'verifier'});
+  const independent=add('unrelated',['other']);Object.assign(independent,{status:'done',turn:'keep'});
+  await complete(v,'复核 通过 证据',[0]);await complete(second,small,[0]);
+  assert.equal(w.status,'running');assert.ok(v.recheckReserved&&second.recheckReserved);
+  await complete(w,'new answer');
+  assert.equal(v.status,'running');assert.equal(second.status,'running');assert.equal(independent.turn,'keep');
+  assert.equal(s.turnsUsed,5);
+});
+test('unchanged text stops the recheck and frees its reserved turn',async()=>{
+  const {engine,v,w,complete}=textReview({turnBudget:3});await settle();
+  await complete(v,small,[0]);await complete(w,'old answer');
+  assert.equal(v.status,'stopped');assert.equal(engine.dispatch.available(),1);
+});
+test('a second return cannot exceed the writer cap',async()=>{
+  const {s,v,w,complete}=textReview({maxReworks:1});await settle();
+  await complete(v,small,[0]);await complete(w,'new answer');await complete(v,small,[0]);
+  assert.equal(v.status,'failed');assert.equal(w.reworkCount,1);assert.equal(s.turnsUsed,3);
+});

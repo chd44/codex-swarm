@@ -1,8 +1,10 @@
-# codex-swarm · v1.9.1
+# codex-swarm · v1.9.2
 
 [简体中文](README.zh-CN.md) · [Install](#quick-start) · [Download the skill ZIP](https://github.com/chd44/codex-swarm/releases/download/v1.8.0/codex-swarm-v1.8.0.zip) · [Release notes](https://github.com/chd44/codex-swarm/releases/tag/v1.8.0) · [Changelog](CHANGELOG.md) · [Roadmap](#roadmap)
 
 **Run a team of Codex agents from one chat.** Give the queen a goal. She splits the work, and a local pixel-art hive shows who is building, testing or waiting for a reply. Select a bee to follow its handoffs.
+
+**v1.9.2 · Local build** Group ordinary checks and isolate high-risk algorithms. Reviews distinguish environment, test script, deliverable and unknown failures. A verified, single-owner text return such as `复核 退回 [小修:dev:命名] evidence` can send naming or formatting corrections to the original contributor and recheck affected results within existing limits. Consumed results and joint worktree decisions still require manual handling.
 
 **v1.9.1 · Local build** For new skill goals the current chat explains and handles work directly when delegation adds little. No separate pricing call. Say “force a team” to insist on a hive. Navigation, follow-ups and direct CLI launches are unchanged. The queen keeps the chat settings and prefers available Sol for code, Terra for visual tasks, Luna for routine organization and Astra for hard reasoning. Explicit choices take priority.
 
@@ -240,7 +242,7 @@ Reopen a run or inspect `usage` via `--status <run-directory>`. Managers can exp
 
 Each chat and workspace pair points to its current hive. Two chats in the same project can use different hives. Starting an independent hive updates that chat’s binding. Use `--resume RUN_DIRECTORY` to open an older run or when the host provides no chat ID. Each run has its own lock, messages, permissions, budget and links.
 
-Compatible panel versions share one listener per `CODEX_HOME` (default `~/.codex`). For example, ten completed histories need one panel service. Start work in two of them and each gets its own Codex execution backend. Closing one panel stops only that run. The listener exits after the last panel closes.
+Matching panel versions share one listener per `CODEX_HOME` (default `~/.codex`). For example, ten completed histories need one panel service. Start work in two of them and each gets its own Codex execution backend. Closing one panel stops only that run. The listener exits after the last panel closes.
 
 | Activity | Resource use |
 | --- | --- |
@@ -252,7 +254,7 @@ Compatible panel versions share one listener per `CODEX_HOME` (default `~/.codex
 
 Visible manager and watch pages renew their own panel. Hidden tabs and the open diagnostics dialog suspend renewal for that tab. Running or queued work, pending delivery and outstanding checks prevent idle exit. Changes awaiting manual application keep the panel available while the backend can sleep. Reopening a run with pending work respects pause, dependency and budget settings. Follow-ups consume normal turns. Reading completed history never replays the original goal.
 
-**Upgrading and recovery.** Launchers in the same `CODEX_HOME` reuse a listener that supports their panel protocol. When the protocol changes, the new launcher waits for work, mail and reviews to settle. The old listener then closes and the new one starts. Chat bindings, history and worktrees awaiting application stay on disk. Reopen with the same run ID to refresh expired links. Older listeners without automatic handoff must finish and close using their original panel controls. If loopback access fails, retry the same run with the required local permissions.
+**Upgrading and recovery.** Launchers in the same `CODEX_HOME` reuse a matching version and protocol. Different versions with a common protocol isolate new work under an engine-* registration. View old sessions in history and finish and close them before resuming with another version. When the protocol changes, the new launcher waits for work, mail and reviews to settle. The old listener then closes and the new one starts. Chat bindings, history and worktrees awaiting application stay on disk. Reopen with the same run ID to refresh expired links. Older listeners without automatic handoff must finish and close using their original panel controls. If loopback access fails, retry the same run with the required local permissions.
 
 ## Local data and permissions
 

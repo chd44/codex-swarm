@@ -1,5 +1,10 @@
 # Changelog / 更新记录
 
+## v1.9.2 · Local build / 本地构建
+
+- Group routine checks, recheck scoped text corrections, classify unsuccessful reviews and isolate mismatched engines.
+- 普通验收合并、只读小修定向复验、复核异常分类，新任务启动前核对引擎版本。
+
 ## v1.9.1 · Local build / 本地构建
 
 - Route new skill goals before launch and recommend available models by duty without a separate model call.
