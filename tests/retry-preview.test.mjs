@@ -213,3 +213,24 @@ test('snapshot age may prevent checks; never pass through unknown data or promis
   const malformed=snapshot([member('a')],{turnBudget:'unknown',turnsUsed:1});
   assert.equal(preview(malformed).extraTurns,null);
 });
+
+test('a blocker names the affected ID when two tasks share a title',()=>{
+  const s=snapshot([member('a'),member('b','running',['a'],{title:'同名'}),
+    member('c','done',['a'],{title:'同名'})]);
+  assert.match(preview(s).blockers.join(' '),/@b\b/);
+  assert.doesNotMatch(preview(s).blockers.join(' '),/@c\b/);
+  const plan=member('@plan','failed',[],{streaming:true});
+  assert.match(preview({...s,planner:plan},'@plan').blockers.join(' '),/@b\b/);
+});
+
+test('a sleeping backend and incomplete progress cannot promise an exact turn count',()=>{
+  const s=snapshot([member('a'),member('b','queued',['a'])],{connection:'idle'});
+  assert.equal(preview(s).extraTurns,null);
+  assert.match(preview(s).cautions.join(' '),/休眠/);
+  assert.deepEqual(ids(preview(s).direct),['b']);
+  s.connection='ready';
+  assert.equal(preview(s).extraTurns,1);
+  s.messages=[{id:'one',from:'a',to:'b'}];
+  assert.equal(preview(s).extraTurns,null);
+  assert.equal(preview(s).messages,null);
+});

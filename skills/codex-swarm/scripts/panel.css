@@ -534,3 +534,49 @@ main:has(#usage:not([hidden])){--dim:#9ba8a1}
   .diagnosisStats{grid-template-columns:1fr 1fr}
   #diagnosis{padding:15px}
 }
+
+/* The task list scrolls independently from model selection and confirmation. */
+#dialog:has(#retryPreview:not([hidden])){width:min(94vw,580px);padding:0;max-height:94dvh}
+#dialogForm:has(#retryPreview:not([hidden])){display:flex;flex-direction:column;max-height:92dvh;--pad:20px}
+#dialogForm:has(#retryPreview:not([hidden])) h2{padding:16px var(--pad) 12px;margin:0}
+#retryPreview{min-width:0;overflow-wrap:anywhere;overflow:auto;overscroll-behavior:contain;padding:0 var(--pad);outline-offset:-2px}
+#retryPreview:not([hidden])+#fields{
+  display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:12px;
+  flex:none;padding:0 var(--pad) 8px;border-top:1px solid var(--seam)
+}
+#retryPreview:not([hidden])+#fields label{grid-row:1}
+#retryPreview:not([hidden])+#fields select{min-width:0}
+#retryPreview:not([hidden])~.dialog-actions{border-top:1px solid var(--seam);padding:12px var(--pad);margin:0}
+#retryPreview:not([hidden])~.dialog-actions button{padding:9px 16px}
+#retryPreview:not([hidden])~#dialogError:not(:empty){padding-inline:var(--pad);max-height:15dvh;overflow:auto}
+#retryPreview:not([hidden])~#dialogError:empty{display:none}
+.retrySummary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border:1px solid var(--seam-2);background:var(--wax-2);border-radius:10px;padding:12px 0;margin-bottom:6px}
+.retrySummary div{padding:0 14px}
+.retrySummary div+div{border-left:1px solid var(--seam-2)}
+.retrySummary span,.retryName span{color:var(--soft);font-size:12px}
+.retrySummary strong{display:block;color:var(--ink);font-size:17px;font-variant-numeric:tabular-nums;margin-top:2px}
+.retrySummary div:last-child strong{color:var(--honey)}
+.retryRow{display:grid;grid-template-columns:4.3em minmax(0,1fr) auto;align-items:center;gap:2px 9px;padding:9px 0;border-bottom:1px solid var(--seam);font-size:13px}
+.retryName{display:flex;align-items:baseline;gap:0 7px;flex-wrap:wrap;min-width:0}
+.retryName b,.retryName span{min-width:0}
+.retryName b{font-weight:550}
+.retryLoss{color:var(--warn);grid-column:2/-1;font-size:12px}
+.retryRelation{color:var(--soft);font-size:12px}
+.retryScope{font-size:13px;margin:8px 0 0}
+.retryAlert{font-size:13px;color:var(--bad);border-left:3px solid var(--bad);background:#301f1b;padding:9px 12px;margin:0 0 10px}
+.retryQueue{color:var(--wait);font-size:12px;margin-top:10px}
+.retryUpdate{color:var(--warn);font-size:13px;margin:0 0 8px}
+@media(max-width:480px){
+  #dialogForm:has(#retryPreview:not([hidden])){--pad:14px}
+  .retrySummary div{padding:0 8px}
+  .retrySummary strong{font-size:14px}
+  .retryRow{gap:2px 6px;grid-template-columns:48px minmax(0,1fr) auto}
+  .retryName{display:grid;gap:0}
+  #retryPreview:not([hidden])+#fields{column-gap:8px}
+}
+@media(max-height:460px){
+  #dialogForm:has(#retryPreview:not([hidden])) h2{padding-block:7px}
+  #retryPreview:not([hidden])~.dialog-actions{padding-block:6px}
+  #retryPreview:not([hidden])+#fields label{margin:3px 0 0}
+  #retryPreview:not([hidden])+#fields{padding-bottom:1px}
+}

@@ -85,6 +85,11 @@ function render(){
   $('light').classList.toggle('on',state.connection==='ready');
   const empty=!state.goal;
   const manage=!state.viewOnly && cursor===null;
+  const retry=$('retryPreview');
+  if(!retry.hidden&&$('dialog').open){
+    if(!manage||empty)$('dialog').close();
+    else renderRetry(retry);
+  }
   $('openStorage').hidden=!manage||!state.storage;
   $('tabs').hidden=empty;
   const queen=state.queenSettings;
@@ -294,11 +299,7 @@ function detail(){
         t.acceptance?.stage!=='applied')
       add(recover?'保留改动并重新验收':'重新验收当前版本',()=>openRecheck(t,checks.length,recover),'recheck');
     if(!provisional&&['done','stopped','failed'].includes(t.status) && !(t===state.planner&&state.tasks.length&&!t.streaming))
-      add('选择模型并重跑',()=>dialog('重新运行任务',()=>{
-        modelSelect(t.model,t.effort);
-        if(t.streaming)$('fields').append(element('p','info','重新分工可能再次消耗额度。旧任务会移到历史记录，请先等待或停止仍在执行的工蜂。'));
-        if(t.status==='done')$('fields').append(element('p','info','依赖此结果的后续任务也会重新排队。'));
-      },data=>action({op:'retry',id:t.id,model:data.model,effort:data.effort})),'retry');
+      add('选择模型并重跑',()=>openRetry(t),'retry');
     if(!provisional&&t.status==='queued')add('修改分工',()=>openTask(t),'edit');
     if(['running','queued'].includes(t.status))add('停止此项',()=>action({op:'stop',id:t.id}),'stop');
     if(!provisional&&t.status==='done')add('回信模型',()=>dialog('修改后续回信模型',()=>modelSelect(t.mailModel||t.effectiveModel||t.model),
@@ -338,7 +339,86 @@ function modelSelect(chosen,chosenEffort){
   select.onchange=populate;populate();
 }
 function dialog(title,build,submit){
+  const retry=$('retryPreview');
+  retry.hidden=true;retry.replaceChildren();delete retry.previewKey;
   $('submit').textContent='确定';$('dialogTitle').textContent=title;$('fields').replaceChildren();$('dialogError').textContent='';modalAction=submit;build();$('dialog').showModal();
+}
+// Only the projection refreshes on polling. Keep the two live form controls,
+// their focus and the original retry action independent of the forecast.
+function retryRow(t,relation,retire=false){
+  const row=element('div','retryRow');
+  const name=element('div','retryName');
+  name.append(element('b','',t.title),element('span','',handle(t.id)));
+  row.append(element('span','retryRelation',relation),name,pill(t.status,t.status==='queued'?'已排队':undefined));
+  const changes=[];
+  if(retire)changes.push('移入历史');
+  else{
+    if(t.clearsResult)changes.push('清空结果');
+    if(t.clearsReview)changes.push('清空复核');
+  }
+  if(changes.length)row.append(element('span','retryLoss',changes.join(' · ')));
+  return row;
+}
+function renderRetry(box){
+  const offline=!!$('connection').dataset.offline;
+  const p=retryPreview(state,box.dataset.target);
+  const key=JSON.stringify([offline,p]);
+  if(box.previewKey===key)return;
+  const content=document.createDocumentFragment();
+  if(offline)content.append(element('p','retryAlert','连接已中断。以下是上次收到的状态，请等重新连接后再确认。'));
+  else if(box.previewKey)content.append(element('p','retryUpdate','任务状态有变化，已更新预览。'));
+  if(p.blockers.length){
+    const warning=element('div','retryAlert');
+    warning.append(element('b','',p.kind==='unknown'?'暂时无法核对范围':'暂时无法重跑'));
+    for(const reason of p.blockers)warning.append(element('div','',reason));
+    content.append(warning);
+  }
+  if(p.kind==='tasks'){
+    const group=[[p.target,'所选任务'],...p.direct.map(t=>[t,'直接依赖']),...p.indirect.map(t=>[t,'间接依赖'])];
+    const summary=element('div','retrySummary');
+    const metric=(label,value)=>{
+      const item=element('div');
+      item.append(element('span','',label),element('strong','',value));
+      summary.append(item);
+    };
+    metric('重排范围',group.length+' 项');
+    metric('清空旧结果',group.filter(([t])=>t.clearsResult).length+' 项');
+    metric('预计新增',offline||p.extraTurns===null?'暂无法估算':p.extraTurns+' 轮');
+    content.append(summary);
+    for(const [t,label] of group)if(t.status!=='queued')content.append(retryRow(t,label));
+    if(p.queued){
+      content.append(element('div','retryQueue',p.queued+' 项已在排队，不重复计入新增轮次'));
+      for(const [t,label] of group)if(t.status==='queued')content.append(retryRow(t,label));
+    }
+    content.append(element('p','retryScope','另有 '+p.unaffected+' 项不重排。留言和复核仍可能受影响。'));
+    const mail=p.messages;
+    if(mail&&(mail.superseded||mail.retained))
+      content.append(element('p','retryScope','预计 '+mail.superseded+' 封旧留言失效，保留 '+mail.retained+' 封排队来信。'));
+  }else if(p.kind==='plan'){
+    content.append(retryRow(p.target,'重新分工'));
+    if(p.retired.length){
+      content.append(element('p','retryScope','原计划的 '+p.retired.length+' 项任务将移入历史记录。'));
+      for(const t of p.retired)content.append(retryRow(t,'原计划',true));
+    }
+  }
+  for(const note of p.cautions)content.append(element('p','info',note));
+  content.append(element('p','info','预览依据当前看板，确认时会再次检查。'));
+  box.replaceChildren(content);
+  // A new warning must be visible even after reading the bottom of a long list.
+  box.scrollTop=0;box.previewKey=key;
+}
+function openRetry(t){
+  if(state.viewOnly||cursor!==null)return;
+  dialog('重新运行任务',()=>{
+    const box=$('retryPreview');
+    box.dataset.target=t.id;box.hidden=false;
+    renderRetry(box);
+    modelSelect(t.model,t.effort);
+    $('submit').textContent=t.id==='@plan'?'确认重新分工':'确认重跑';
+  },data=>{
+    if(state.viewOnly||cursor!==null||!$('dialog').open)throw Error('请回到管理看板。');
+    return action({op:'retry',id:t.id,model:data.model,effort:data.effort});
+  });
 }
 function openTask(t,batch=false){
   dialog(batch?'批量派发':t?'修改任务':'添加任务',()=>{
@@ -433,7 +513,11 @@ async function poll(){
     return;
   }
   try{await refresh();if($('connection').dataset.offline){delete $('connection').dataset.offline;render();}}
-  catch(e){$('connection').textContent=e.message;$('connection').dataset.offline='1';$('light').classList.remove('on');}
+  catch(e){
+    $('connection').textContent=e.message;$('connection').dataset.offline='1';$('light').classList.remove('on');
+    const retry=$('retryPreview');
+    if(!retry.hidden&&$('dialog').open)renderRetry(retry);
+  }
   if(!closed)setTimeout(poll,850);
 }
 poll();
