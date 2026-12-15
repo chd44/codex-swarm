@@ -24,10 +24,14 @@ function reviewStage(t){
   if(['queued','starting','running','stopping'].includes(t.status))return 'checking';
   if(t.status==='stopped'||execution==='stopped')return 'stopped';
   if(execution==='failed')return 'failed';
-  if(v&&((v.turn??null)!==(t.turn??null)||t.snapshot&&v.revision!==t.snapshot.revision))return 'blocked';
+  const record=t.snapshot||t.checkEvidence;
+  if(v&&(v.turn??null)!==(t.turn??null))return 'blocked';
+  if(v&&(t.snapshot||record?.revision!==undefined)&&v.revision!==record.revision)return 'blocked';
   if(kind==='return')return 'returned';
   // Compact historical frames have only verdictKind, never the raw commands.
-  if(v?.turn&&kind==='pass'&&evidenceProblem(t,true))return 'blocked';
+  // A legacy pass can predate command logging. Never ignore evidence that is present.
+  if(v&&kind==='pass'&&(v.turn||record?.commands!==undefined||record?.invalidCheck||record?.pendingChecks?.length)
+     &&evidenceProblem(t,true))return 'blocked';
   return kind==='pass'&&t.status==='done'&&execution==='done'?'passed':'blocked';
 }
 
@@ -38,19 +42,11 @@ function reviewConsumed(tasks,writer){
   return tasks.some(t=>!group.has(t.id)&&t.status!=='queued'&&t.dependencies.some(id=>group.has(id)));
 }
 
-function deliveryReady(t){
-  if(t?.status!=='done')return false;
+function deliveryState(t){
   const stage=reviewStage(t);
-  return stage===null||stage==='passed'&&t.verdict?.kind==='pass';
+  const ready=t.status==='done'&&(stage===null||stage==='passed'&&t.verdict?.kind==='pass');
+  return {stage,ready};
 }
+function deliveryReady(t){return t?.status==='done'&&deliveryState(t).ready;}
 
-// Only the scheduler can check for in-flight writes before a fresh review.
-function unmetDependencies(t,byId,busy){
-  return (t.dependencies||[]).filter(id=>{
-    const dep=byId.get(id);
-    if(!deliveryReady(dep))return true;
-    return busy&&(t.reviewOf===id||t.checkKind)&&busy(dep);
-  });
-}
-
-if(typeof module!=='undefined')module.exports={unmetDependencies,reviewConsumed,reviewStage,deliveryReady,executionStatus,evidenceProblem};
+if(typeof module!=='undefined')module.exports={deliveryState,reviewConsumed,reviewStage,deliveryReady,executionStatus,evidenceProblem};

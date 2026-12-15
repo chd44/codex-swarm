@@ -11,6 +11,24 @@ function dependents(tasks){
   return children;
 }
 
+// Propagate terminal blockers once, including across shared paths and old cycles.
+// The caller supplies readiness for either a recorded frame or live execution.
+function dependencyView(tasks,ready,propagate=true){
+  const byId=new Map(tasks.map(t=>[t.id,t]));
+  const complete=new Set(tasks.filter(ready).map(t=>t.id));
+  const blocked=new Set();
+  if(propagate){
+    for(const t of tasks)
+      if(['failed','stopped','blocked','done'].includes(t.status)&&!complete.has(t.id))blocked.add(t.id);
+    if(blocked.size){
+      const children=dependents(tasks);
+      for(const id of blocked)for(const child of children.get(id))
+        if(child.status==='queued')blocked.add(child.id);
+    }
+  }
+  return {byId,blocked,pending:t=>(t.dependencies||[]).filter(id=>!complete.has(id))};
+}
+
 // Visit each edge once, including when the roster is in reverse order.
 function dependencyOrder(tasks){
   const children=dependents(tasks);
@@ -49,4 +67,4 @@ function retryImpact(tasks,target,mail){
   return {affected,reset,running,involved,delivering,superseded,retained};
 }
 
-if(typeof module!=='undefined')module.exports={activeTask,chainOf,reservedRechecks,dependencyOrder,retryImpact};
+if(typeof module!=='undefined')module.exports={dependencyView,activeTask,chainOf,reservedRechecks,dependencyOrder,retryImpact};

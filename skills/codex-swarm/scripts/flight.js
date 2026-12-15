@@ -68,7 +68,7 @@ function replyIds(events,last){
 }
 function stations(bees,ids,replying,paused){
   const roster=memberView(bees);
-  const reasons={review:'等验收',paused:'已暂停',task:'等上游',blocked:'受阻',limit:'等并发',budget:'等预算',mail:'等回信',rate:'限流',workspace:'等写入'};
+  const reasons={busy:'等通信',review:'等验收',paused:'已暂停',task:'等上游',blocked:'受阻',limit:'等并发',budget:'等预算',mail:'等回信',rate:'限流',workspace:'等写入'};
   return bees.map(t=>{
     const role=roleOf(t),status=roster.status.get(t.id),n=ids.indexOf(t.id);
     const active=['running','starting'].includes(status)||replying.has(t.id);
@@ -385,7 +385,7 @@ function animateScene(s,now){
   };
   s.raf=requestAnimationFrame(next);
 }
-function drawHive(bees){
+function drawHive(bees,beat){
   const box=$('stage'),w=box.clientWidth;if(!w)return;
   const data=entries(),last=frame(),live=cursor===null,ids=currentRoster();
   const layout=flightLayout(ids.filter(id=>bees.some(b=>b.id===id)),w,ids.length-1);
@@ -424,8 +424,7 @@ function drawHive(bees){
     }
   }
   const prev=scene,now=performance.now(),same=prev&&prev.live===live&&prev.focus===tracking;
-  const first=live?(same?prev.last+1:0):
-    (flightBeats(data,tracking).find(b=>b.last===last)?.first??last);
+  const first=live?(same?prev.last+1:0):(beat?.first??last);
   const incoming=same&&last===prev.last?[]:routes.filter(p=>p.index>=first&&(!live||same||data[p.index].at>=Date.now()-1300));
   const duration=live?1140:stepMs*.94/playbackSpeed();
   const paths=same&&(live||last===prev.last)?prev.paths.filter(p=>p.start+p.duration>now):[];

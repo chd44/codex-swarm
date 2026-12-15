@@ -318,3 +318,49 @@ test('files edited after forecasting cancel the whole retry before either worktr
   assert.ok(fs.existsSync(a.worktree.path));
   assert.equal(fs.readFileSync(file,'utf8'),'keep');
 });
+
+for(const [from,to] of [['worktree','inherit'],['inherit','worktree'],['read-only','inherit']]){
+  test('editing a source cannot silently change its planned review from '+from+' to '+to,async()=>{
+    const {s,h,add,act}=fixture({mode:'workspace-write'});
+    const writer=await add('writer',{workspace:from});
+    const check=await add('qa',{assignment:'verifier',workspace:'read-only',dependencies:['writer']});
+    h.reviews.bind(s.tasks);
+    const before=structuredClone(s);
+    await assert.rejects(act('edit','writer',{workspace:to,instruction:'new'}),/复核|验收/);
+    assert.deepEqual(s,before);
+    await act('edit','writer',{instruction:'clarified'});
+    assert.equal(writer.instruction,'clarified');
+    assert.ok(check.checkKind||check.reviewOf);
+  });
+}
+
+test('failed additional review checkpoint keeps the original approval and pause state',async ctx=>{
+  const {s,h,add}=repository(ctx);
+  const writer=await add('writer',{workspace:'worktree'});
+  await h.launch(writer);
+  writer.status='done';
+  const revision=(await h.action({op:'worktree_diff',id:'writer'})).revision;
+  writer.acceptance={stage:'passed',revision};
+  writer.reviewRequired=true;
+  s.pausedBeforeClose=false;
+  h.changed();
+  const before=structuredClone(s);
+  h.checkpoint=()=>{throw Error('write failed');};
+  await assert.rejects(add('check',{workspace:'read-only',assignment:'verifier',dependencies:['writer']}),/write failed/);
+  assert.deepEqual(s,before);
+  assert.equal(s.tasks[0],writer);
+  h.checkpoint=()=>{};
+  s.pausedBeforeClose=true;
+  await add('check',{workspace:'read-only',assignment:'verifier',dependencies:['writer']});
+  assert.equal(writer.acceptance.stage,'checking');
+});
+
+test('editing a queued verifier cannot drop a planned single-tree review',async()=>{
+  const {s,add,act}=fixture({mode:'workspace-write'});
+  await add('writer',{workspace:'worktree'});
+  await add('qa',{assignment:'verifier',workspace:'read-only',dependencies:['writer']});
+  s.planner.review={needed:true,reason:'required'};
+  const before=structuredClone(s);
+  await assert.rejects(act('edit','qa',{instruction:'edit',dependencies:[]}),/验收|复核/);
+  assert.deepEqual(s,before);
+});

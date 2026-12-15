@@ -74,6 +74,15 @@ export class Reviews {
   bind(tasks,planned=true){
     for(const t of tasks)Object.assign(t,this.binding(t,tasks,planned));
   }
+  // A queued writer can change the kind of review just as an edited verifier can.
+  checkEdit(t,edit){
+    const source=this.s.tasks.some(x=>x.reviewOf===t.id||x.checkKind&&x.dependencies.includes(t.id));
+    if(source&&t.workspace!==edit.workspace)throw Error('不能改变已安排独立复核的交付工作区');
+    if(t.checkKind||this.jointChecks(t).length){
+      if(t.workspace!==edit.workspace||t.assignment!==edit.assignment||JSON.stringify(t.dependencies)!==JSON.stringify(edit.dependencies))
+        throw Error('不能拆开已安排的独立复核与交付');
+    }
+  }
   jointChecks(w){
     return this.s.tasks.filter(t=>t.checkKind==='combined'&&t.dependencies.includes(w.id));
   }

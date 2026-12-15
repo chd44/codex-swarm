@@ -1065,6 +1065,9 @@ test('saved status distinguishes an independent check from primary completion',c
     {id:'crashed',checkKind:'workspace',status:'failed',verdict:{kind:'blocked',execution:'failed'}},
     {id:'again',checkKind:'workspace',status:'done',verdict:{kind:'pass',execution:'done',recheck:true}},
     {id:'old',checkKind:'workspace',status:'done',turn:'now',verdict:{kind:'pass',turn:'before'}},
+    {id:'blankCopy',reviewOf:'w',status:'done',verdict:{kind:'pass',revision:'r'},snapshot:{}},
+    {id:'badLegacy',checkKind:'workspace',status:'done',verdict:{kind:'pass'},
+      checkEvidence:{commands:[{status:'completed',exitCode:1}]}},
     {id:'miss',checkKind:'combined',status:'done'},
     {id:'legacy',status:'done',acceptance:{stage:'passed'}}];
   writeFileSync(path.join(dir,'state.json'),JSON.stringify({tasks:planned,goal:'example'}));
@@ -1080,5 +1083,7 @@ test('saved status distinguishes an independent check from primary completion',c
   assert.equal(s.reviews.crashed.stage,'failed');
   assert.equal(s.reviews.again.recheck,true);
   assert.equal(s.reviews.old.stage,'blocked');
+  assert.equal(s.reviews.blankCopy.stage,'blocked');
+  assert.equal(s.reviews.badLegacy.stage,'blocked');
   assert.equal(s.reviews.miss.stage,'blocked');assert.equal(s.reviews.legacy.stage,'passed');
 });

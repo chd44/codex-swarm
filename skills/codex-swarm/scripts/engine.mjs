@@ -1,5 +1,5 @@
-import {activeTask as active,dependencyOrder,retryImpact} from './retry.js';
-import {unmetDependencies} from './review-state.js';
+import {activeTask as active,dependencyView,dependencyOrder,retryImpact} from './retry.js';
+import {deliveryReady} from './review-state.js';
 import { createRequire } from 'node:module';
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
@@ -156,23 +156,28 @@ export class Swarm {
     return active(t)||this.mailroom.jobs.has(t.id)||this.mailroom.injections.has(t.id)||
       this.s.messages.some(m=>m.inline&&m.status==='delivering'&&m.to===t.id);
   }
+  // A verifier must wait for any in-flight reply by a source, even after its primary turn.
+  busySources(t,byId){
+    return t.dependencies.filter(id=>(t.reviewOf===id||t.checkKind)&&byId.has(id)&&this.busy(byId.get(id)));
+  }
   changed(){
     this.stopPending();
     const mailBudget=this.s.mailBudget=this.mailroom.budgetBlock();
-    const byId=new Map(this.s.tasks.map(t=>[t.id,t]));
+    const graph=dependencyView(this.s.tasks,deliveryReady);
     const unavailable=this.s.connection!=='ready';
     for(const task of this.s.tasks){
       if(unavailable || this.s.paused || task.status!=='queued')task.waitingMail=[];
-      const deps=task.status==='queued'?unmetDependencies(task,byId):[];
-      const blocked=deps.filter(id=>['done','stopped','failed'].includes(byId.get(id)?.status));
+      const deps=task.status==='queued'?graph.pending(task):[];
+      const blocked=deps.filter(id=>graph.blocked.has(id));
+      const busy=task.status==='queued'&&!deps.length?this.busySources(task,graph.byId):[];
       const mail=task.waitingMail||[];
       const discarded=task.status==='queued'?this.reviews.discarded(task):[];
       const replyBlock=mailBudget&&mail.some(id=>mailBudget.recipients.includes(id));
       const reviews=task.status==='queued'?this.reviews.holds(task,discarded):[];
       const kind=task.status!=='queued'?'none':unavailable?'disconnected':this.s.paused?'paused':
-        discarded.length?'discarded':blocked.length?'blocked':deps.length?'dependency':reviews.length?'review':
+        discarded.length?'discarded':blocked.length?'blocked':deps.length?'dependency':busy.length?'busy':reviews.length?'review':
         replyBlock?'budget':mail.length?'mail':this.dispatch.reason(task)||'slot';
-      const targets={discarded,blocked,dependency:deps,review:reviews,mail};
+      const targets={discarded,blocked,busy,dependency:deps,review:reviews,mail};
       task.waiting={kind,targets:kind==='workspace'?[this.dispatch.writer().id]:targets[kind]||[]};
       if(kind==='budget'&&replyBlock){
         task.waiting.targets=mail;task.waiting.mailTurns=mailBudget.needed;
@@ -437,7 +442,8 @@ export class Swarm {
     const verified=new Set();
     for(const t of this.dispatch.launchOrder()){
       if(t.status!=='queued')continue;
-      const ready=!this.reviews.holds(t).length&&!unmetDependencies(t,byId,d=>this.busy(d)).length;
+      const ready=!this.reviews.holds(t).length&&t.dependencies.every(id=>deliveryReady(byId.get(id)))&&
+        !this.busySources(t,byId).length;
       const blockers=new Set();
       if(ready)this.mailroom.pendingFor(t,waits,blockers);
       const waitingMail=[...blockers];
@@ -635,18 +641,22 @@ export class Swarm {
       for(const task of additions){
         task.reviewOf=this.reviews.binding(task,next).reviewOf;this.reviews.checkBinding(task);
       }
-      const length=this.s.timeline.length, version=this.s.version;
+      // Stage reopened approvals on copies. Keep live task identities for in-flight work.
+      const before={...this.s},length=this.s.timeline.length;
+      const sources=new Set(additions.map(t=>t.reviewOf).filter(Boolean));
       try{
         this.thawIdle();
-        this.s.tasks=next;
+        this.s.tasks=next.map(t=>sources.has(t.id)?{...t}:t);
         for(const task of additions){
           this.reviews.reopen(task);this.log(task,task.instruction,'assign','@plan');
         }
-        this.changed();this.checkpoint();
+        this.checkpoint();
       }catch(error){
-        this.s.tasks=previous;this.s.timeline.length=length;this.s.version=version;throw error;
+        Object.assign(this.s,before);this.s.timeline.length=length;throw error;
       }
-      this.tick();return;
+      this.s.tasks.forEach((t,i)=>{if(t!==next[i])Object.assign(next[i],t);});
+      this.s.tasks=next;
+      this.changed();this.tick();return;
     }
     const t=this.all().find(t=>t.id===a.id);
     if(!t)throw Error('找不到任务');
@@ -720,14 +730,11 @@ export class Swarm {
       const edit={...t,workspace:this.memberFields({...a,workspace}),instruction:a.instruction,...settings,
         assignment:a.assignment||t.assignment||(t.role==='verifier'?'verifier':'worker'),role:a.role||t.role,dependencies:deps};
       const updated=this.s.tasks.map(x=>x===t?edit:x);
-      if(t.checkKind||this.reviews.jointChecks(t).length){
-        if(t.workspace!==edit.workspace||t.assignment!==edit.assignment||JSON.stringify(t.dependencies)!==JSON.stringify(edit.dependencies))
-          throw Error('不能拆开已安排的独立复核与交付');
-      }
+      this.reviews.checkEdit(t,edit);
       const links=updated.map(x=>this.reviews.binding(x,updated).reviewOf);
       const link=links[updated.indexOf(edit)];
       if(t.reviewOf!==link){
-        if(t.reviewOf&&this.reviews.source(t)?.worktree)throw Error('已派工的验收不能脱离原工作树');
+        if(t.reviewOf)throw Error('已派工的验收不能脱离原工作树');
         this.reviews.checkBinding({...edit,reviewOf:link});
       }
       Object.assign(t,edit);

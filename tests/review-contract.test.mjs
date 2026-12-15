@@ -211,3 +211,62 @@ test('a saved current-turn pass still requires the corresponding command evidenc
     assert.deepEqual(restored.launches,[]);
   }
 });
+
+test('legacy checks without turn IDs cannot ignore contradictory evidence',()=>{
+  for(const record of [{commands:[{status:'completed',exitCode:1}]},{invalidCheck:true,commands:[]},
+    {commands:[],pendingChecks:['x']}]){
+    const h=review(),check=h.s.tasks[1];
+    Object.assign(check,{status:'done',verdict:{kind:'pass'},checkEvidence:record});
+    h.engine.tick();
+    assert.deepEqual(h.launches,[]);
+    assert.equal(view(h.s).memberStatus(check),'reviewBlocked');
+  }
+});
+
+test('a blocked chain and a busy source have the same explanation in the panel and diagnostics',()=>{
+  const {engine,s}=review(),[writer,check,next]=s.tasks;
+  writer.status='failed';engine.changed();
+  assert.equal(next.waiting.kind,'blocked');
+  assert.match(diagnose(s,{}).tasks.find(x=>x.id===next.id).reason,/上游/);
+  writer.status='done';
+  engine.mailroom.jobs.set(writer.id,{t:writer,m:{status:'delivering'}});
+  engine.changed();
+  assert.equal(check.waiting.kind,'busy');
+  const ui=view(s);
+  assert.match(ui.waitInfo(check,ui.memberView(s.tasks),false).text,/回信|通信/);
+  assert.match(diagnose(s,{}).tasks.find(x=>x.id===check.id).reason,/回信|通信/);
+  engine.mailroom.jobs.clear();engine.changed();
+  assert.equal(check.waiting.kind,'slot');
+});
+
+test('a compact pass clears the recorded wait without granting an execution permission',()=>{
+  const h=review(),{s,engine}=h;
+  engine.record(s.tasks[0],'done','done');
+  engine.record(s.tasks[2],'assign','waiting');
+  finish(h,'one','completed','通过',0);
+  const ui=view(s);
+  vm.runInContext('cursor=entries().length-1',ui);
+  const team=ui.team(),check=team.find(t=>t.id==='check');
+  assert.equal(ui.deliveryReady(check),false);
+  const stations=ui.stations(team,team.map(x=>x.id),new Set(),false);
+  assert.equal(stations.find(x=>x.id==='next').label,'待启动');
+});
+
+test('diagnosis reads a rejected command list once for both task and review',()=>{
+  const {s}=review(),commands=[{status:'completed',exitCode:1}];
+  let reads=0;
+  commands.some=function(...args){reads++;return Array.prototype.some.apply(this,args);};
+  Object.assign(s.tasks[1],{status:'done',turn:'t',verdict:{kind:'pass',turn:'t'},checkEvidence:{commands}});
+  const d=diagnose(s,{});
+  assert.equal(d.tasks.find(t=>t.id==='check').reason,d.reviews[0].reason);
+  assert.equal(reads,1);
+});
+
+test('a missing revision cannot match a specific approved copy after cleanup',()=>{
+  const h=review(),check=h.s.tasks[1];
+  Object.assign(check,{status:'done',verdict:{kind:'pass',revision:'r'},
+    checkEvidence:{revision:null,commands:[{status:'completed',exitCode:0}]}});
+  h.engine.tick();
+  assert.deepEqual(h.launches,[]);
+  assert.equal(view(h.s).memberStatus(check),'reviewBlocked');
+});

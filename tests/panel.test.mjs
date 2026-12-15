@@ -373,3 +373,14 @@ test('mail timing does not infer missing milestones from legacy started, failed 
     assert.deepEqual(plain(mailTiming({...m,...changes})),{recipient:null,delivery:null,reply:null,total:null});
   }
 });
+
+test('review card keeps approval and command results after clearing a verified copy',()=>{
+  const labels=[];
+  const ui=hive({state:{},button:()=>({dataset:{}}),pill:(_,label)=>labels.push(label),
+    element:(_tag,_class,label)=>{if(label)labels.push(label);return {append(){}};}});
+  const writer=member('writer','done',{worktreeDiscarded:true,acceptance:{stage:'applied',revision:'abc'}});
+  const check=member('qa','done',{reviewOf:'writer',turn:'t',verdict:{kind:'pass',turn:'t',revision:'abc'},
+    checkEvidence:{revision:'abc',commands:[{status:'completed',exitCode:0}]}});
+  ui.reviewCard(writer,[check]);
+  assert.match(labels.join(' '),/已合回.*复核通过.*1 项检查.*退出码 0/);
+});
