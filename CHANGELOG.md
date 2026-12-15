@@ -1,5 +1,10 @@
 # Changelog / 更新记录
 
+## v1.8.3 · Local build / 本地构建
+
+- Preview affected tasks, cleared results and reviews, message changes and conditional turn estimates in the existing retry dialog. Keep model selection intact during live updates. The execution engine, permissions and retry policy are unchanged.
+- 重跑前可查看任务名单、会清空的结果与复核、留言变化和轮次估算。状态变化时刷新预览并保留已选模型。执行引擎、权限和重跑规则保持不变。
+
 ## v1.8.2 · Local build / 本地构建
 
 - Split the slowest work by deliverable and file ownership. Start independent implementation and contract-based tests together when the baseline permits. Keep required reviews and avoid routine completion mail.

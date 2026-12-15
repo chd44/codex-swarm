@@ -1,10 +1,12 @@
-# codex-swarm · v1.8.2
+# codex-swarm · v1.8.3
 
 [简体中文](README.zh-CN.md) · [Install](#quick-start) · [Download the skill ZIP](https://github.com/chd44/codex-swarm/releases/download/v1.8.0/codex-swarm-v1.8.0.zip) · [Release notes](https://github.com/chd44/codex-swarm/releases/tag/v1.8.0) · [Changelog](CHANGELOG.md) · [Roadmap](#roadmap)
 
 **Run a team of Codex agents from one chat.** Give the queen a goal. She splits the work, and a local pixel-art hive shows who is building, testing or waiting for a reply. Select a bee to follow its handoffs.
 
-**v1.8.2 · Local build** The queen splits long tasks by feature and file owner. With agreed interfaces and a committed baseline, independent worktrees can develop features and tests together. Dependencies pass reports across worktrees. Integration checks require visible code. Routine completion needs no mail. Report original work and verification separately. The downloads below refer to the published v1.8.0.
+**v1.8.3 · Local build** Open **选择模型并重跑** to see which tasks will requeue, which results will be cleared and how many extra worker turns to expect. Opening or cancelling the preview leaves the run untouched. The downloads below still refer to the published v1.8.0.
+
+**v1.8.2** The queen splits long tasks by feature and file owner. With agreed interfaces and a committed baseline, independent worktrees can develop features and tests together. Dependencies pass reports across worktrees. Integration checks require visible code. Routine completion needs no mail. Report original work and verification separately.
 
 **New in v1.8.0** · Open [数据管理](#workspace-storage-v180) on the management panel to find the largest hives, pin important records and preview what you can remove. The default retention period is 30 days. **Expiry never deletes files automatically.**
 
@@ -144,6 +146,8 @@ In the [eight-worker replay](https://github.com/chd44/codex-swarm/releases/downl
 - A worker may end its delivery with a separate line such as `@coordinator 请求增援 核对数据来源`. The queen can approve one extra read-only verifier for each original worker. Its downstream tasks wait for the review. Verifiers added this way cannot request another helper.
 - Use **用量保护** in the manager or start a run with `--max-parallel N` or `--turn-budget N`. Blank fields restore automatic dispatch. Every attempt to launch a worker, rerun, helper or independent reply counts as a turn. Initial planning and steering an active turn are excluded. The limit counts turns. Billing depends on your Codex account. Lowering a limit leaves existing work running.
 - Rate limits pause new work. Dispatch restarts with one probe and scales up on success. Retry failed work manually. The panel explains waits for dependencies, messages, shared writes, rate limits and budgets.
+- The retry dialog lists the selected worker, direct and indirect dependants, and tasks already queued. It counts each affected worker once. The estimate assumes one new turn per worker that needs to restart. Further replies, rework and reviews can add turns. A partial plan or an uncertain state has no exact estimate.
+- The preview follows panel updates and keeps your model and effort selection. Cancelling sends no action. Confirmation still uses the existing full retry and its execution checks. You cannot pick a subset of dependants.
 - In **蜂巢与回放**, select a bee to follow its tasks and letters. Select it again to restore the full view. **下载 GIF** captures the current view, focus and speed. Playback advances by event. Exports over 100 steps prioritize review milestones and include the first and last steps. Check titles and message excerpts before sharing.
 
 ## Continue in the same chat
