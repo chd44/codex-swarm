@@ -51,12 +51,12 @@ export class Usage {
     this.threads=new Map();
     this.legacy=!state.usage && !!(state.planner?.thread||state.turnsUsed||state.timeline?.some(e=>e.kind==='start'));
   }
-  start(thread,id,model){
+  start(thread,id,model,phase=null){
     if(!thread)return;
     const s=this.state;
     const u=s.usage??={total:empty(),members:[],missing:0,legacy:this.legacy};
     const entry=this.threads.get(thread) || {id,last:zero()};
-    entry.model=model;
+    entry.phase=phase;entry.model=model;
     entry.waiting=true;
     this.threads.set(thread,entry);
     u.missing++;
@@ -84,6 +84,10 @@ export class Usage {
     if(!row){
       row={model:entry.model,rateDate:'2026-12-13',rates:rates.get(entry.model)||null,...empty()};
       member.models.push(row);
+    }
+    if(entry.phase){
+      const phases=u.phases??={};
+      add(phases[entry.phase]??=empty(),delta,row.rates);
     }
     for(const target of [row,member,u.total])add(target,delta,row.rates);
     this.state.version++;this.save();

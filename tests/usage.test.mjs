@@ -84,3 +84,16 @@ test('legacy history keeps its unknown baseline and distinguishes missing data',
   assert.equal(s.usage.missing,1);
   assert.deepEqual(s.usage.members,[]);
 });
+
+test('separate development, blind, fixed checks, repair and rechecks in the same total',()=>{
+  const s={version:0},u=new Usage(s,()=>{});
+  const phases=['development','check-blind','check-regression','repair','recheck-blind','recheck-regression','planning-repair'];
+  for(const [i,phase] of phases.entries()){
+    u.start(phase,'actor',luna,phase);
+    u.notice(update,snapshot(phase,10,i));
+    u.notice(update,snapshot(phase,10,i));
+    assert.equal(s.usage.phases[phase].totalTokens,10+i);
+  }
+  assert.equal(s.usage.total.totalTokens,91);
+  assert.equal(s.usage.members.length,1);
+});

@@ -49,6 +49,7 @@ export class Mailroom {
   }
   // parent may be a letter or a function choosing the letter per recipient.
   route(sender,text,parent=null,liveTurn=null,onlyTo=null){
+    if(this.host.s.independent)return;
     let fresh;
     for(const {to,body} of recipients(text,this.host.all(),sender.id)){
       if(onlyTo && to!==onlyTo)continue;
@@ -139,6 +140,7 @@ export class Mailroom {
     }
   }
   queueProgress(sender,text,turn,parent,hold=false){
+    if(this.host.s.independent)return;
     if(!turn||!text?.includes('发送 @'))return;
     let changed=false;
     for(const {visible,raw} of recipients.visibleLines(text)){

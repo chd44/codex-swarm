@@ -1207,6 +1207,10 @@ function usageSummary(u,key,open){
     body.append(element('p','usageExample','以 1 万个普通输入 Token 为例，'+examples.map(([model,rate])=>modelLabel(model)+' 约需 '+formatCredits(rate/100)+' 积分').join('，')+'。'));
   }
   body.append(element('p','','此处仅统计本次蜂群的分工、执行、重跑和回信，不含外层聊天。实际套餐用量和扣费请查看账号账单。'),usageMetrics(total));
+  const labels={development:'开发','check-blind':'独立盲审','check-regression':'固定回归',repair:'开发返工',
+    'recheck-blind':'盲审复验','recheck-regression':'回归复验','planning-repair':'规划纠错'};
+  for(const [phase,row] of Object.entries(u.phases||{}))
+    body.append(element('p','usageExample',(labels[phase]||phase)+' · '+usageLabel(row)));
   explain.append(body);
   summary.append(money);
   return summary;

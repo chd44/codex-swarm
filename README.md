@@ -1,4 +1,4 @@
-# codex-swarm · v1.9.2
+# codex-swarm · v1.9.3
 
 [简体中文](README.zh-CN.md) · [Install](#quick-start) · [Download the skill ZIP](https://github.com/chd44/codex-swarm/releases/download/v1.8.0/codex-swarm-v1.8.0.zip) · [Release notes](https://github.com/chd44/codex-swarm/releases/tag/v1.8.0) · [Changelog](CHANGELOG.md) · [Roadmap](#roadmap)
 
@@ -105,6 +105,22 @@ In Codex, start a team with `$codex-swarm` followed by your goal. In the managem
 When mail is available, **一封一行** shows four letters per page with the most recent activity first. Each member keeps their number across the panel. Select a name or use **全部成员** to see that person's incoming and outgoing mail. Only the actual sender and recipient count. Replies stay with the original letter. Select the other person to follow the conversation or **返回全部** to return to the previous page.
 
 **完整时间线** preserves the original order and numbering of assignments, deliveries, letters and replies. It opens by default when there is no mail. You can also group conversations with **按通信链** or select an arrow in the handoff or mention graph to see its source posts.
+
+## Choosing a strategy
+
+For new skill goals, the current chat judges shared logic, separately deliverable units and review risk without another model call. Routine one-off work stays in chat. Complex coupled edits or a single high-risk change get one writer and two fresh checks. Automatic speedups require at least two independent heavy units. Count only multi-stage subsystem work or long jobs on separate resources whose overlap clearly outweighs setup, handoff and verification. Bounded local algorithms alone normally stay with one author. A short bundle that one author can check cheaply stays together. Pass `--lightweight` for that workload. Review risk still takes priority. Automatic parallel editing requires a clean Git baseline, two available slots and room for planning and review. The panel estimates concurrent writers before dispatch. Isolated changes require manual integration. Parallel edits require coverage of each writer. Read-only verification stays read-only. Explicit choices win, and existing runs keep their original context.
+
+The CLI consumes these facts through `--strategy auto` and does not interpret free text. Use `--shared-core`, `--parallel-units N`, `--heavy-units H` (defaults to zero) and `--needs-review` as appropriate. Missing the speed threshold keeps any required independent checks. New snapshot reviews record nonblocking suggestions and require a concrete contract, expected behavior and observed behavior before automatic defect repair. Add `--explain-route` to preview without creating a run. Forced choices are `--strategy direct`, `--strategy independent` and `--strategy swarm`. Direct returns control to the calling chat. The original `--goal` command without strategy options still launches a hive.
+
+## Local 1.9.3 preview · One writer and isolated checks
+
+Use this route for coupled Git edits. Replace the example with a committed test that can run in a read-only checkout of the proposed changes.
+
+```sh
+python3 scripts/swarm.py --workspace . --write --independent --goal 'Fix pagination edge cases without changing the API' --regression 'node tests/pagination.js' --max-reworks 1 --turn-budget 6
+```
+
+One writer starts at Git HEAD. Two fresh sessions check the same snapshot in order, first with adversarial cases and then with the listed regression commands. A repair and both rechecks cost three more turns. Apply manually after both pass. Ordinary teams keep parallel planning with up to two corrective turns. See [review rules](docs/REVIEW.md).
 
 ## Pre-merge review
 

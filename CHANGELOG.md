@@ -1,5 +1,15 @@
 # Changelog / 更新记录
 
+## v1.9.3 · Local preview / 本地预览
+
+- Build 5 requires two heavy units for automatic speedups and grades snapshot findings before repair.
+- 第五构建提高自动并行门槛，区分建议、有证据的缺陷和受阻情况。建议保留在验收记录中，固定回归仍须完成。
+- Build 3 selects direct work, independent checks or parallel planning from task facts. Preview the choice without dispatch.
+- 第四构建按工作量和并发条件选择分工。自动并行开发使用独立工作树，验收失败显示摘要，已纠正的自测脚本可在同版限次复验。
+- 第三构建加入三档选择和理由预览。并行写入需要覆盖实际改动，漏验时进入有限纠错。
+- Optional single-writer delivery with fresh adversarial and fixed regression checks, mixed code and report dependencies, and bounded plan correction.
+- 可选单人开发、独立盲审和固定回归。联合验收区分工作树和只读报告。蜂后在派发前检查依赖，纠错最多两轮。
+
 ## v1.9.2 · Local build / 本地构建
 
 - Group routine checks, recheck scoped text corrections, classify unsuccessful reviews and isolate mismatched engines.
