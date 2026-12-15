@@ -282,14 +282,23 @@ function eventLabel(e){
   if((e.kind==='failed'||e.kind==='done')&&reviewStage(e.agent))return statuses[memberStatus(e.agent)];
   return kinds[e.kind];
 }
-// "queued" behind a failed or stopped upstream will never start on its own.
-function effectiveStatus(t,members,seen=new Set()){
-  if(t.status!=='queued'||seen.has(t.id))return memberStatus(t);
-  seen.add(t.id);
-  return (t.dependencies||[]).some(id=>{
-    const d=members.find(n=>n.id===id);
-    return d&&['failed','stopped','blocked','returned','reviewBlocked'].includes(effectiveStatus(d,members,new Set(seen)));
-  })?'blocked':'queued';
+// Use only the supplied frame. Propagate each blocker once through queued tasks,
+// including shared paths and cycles in older plans.
+function memberView(members,propagate=true){
+  const byId=new Map(members.map(t=>[t.id,t]));
+  const status=new Map(members.map(t=>[t.id,memberStatus(t)]));
+  const blocked=new Set();
+  if(propagate){
+    for(const [id,value] of status)
+      if(['failed','stopped','blocked','returned','reviewBlocked'].includes(value))blocked.add(id);
+    const children=blocked.size&&dependents(members);
+    for(const id of blocked)for(const child of children.get(id)){
+      if(status.get(child.id)!=='queued')continue;
+      blocked.add(child.id);
+      status.set(child.id,'blocked');
+    }
+  }
+  return {byId,blocked,status};
 }
 // Why a queued member has not started. The first reason is the one to act on.
 //   blocked  – an upstream task failed or stopped; it needs a rerun
@@ -297,14 +306,14 @@ function effectiveStatus(t,members,seen=new Set()){
 //   task     – an upstream task is still running or queued
 //   mail     – the scheduler is holding it for a reply another member owes
 //   schedule – no specific blocker yet
-function waitInfo(t,members,paused){
+function waitInfo(t,{byId,blocked},paused){
   if(t.status!=='queued')return null;
   if(t.waiting?.kind==='disconnected'){
     const reason={kind:'schedule',ids:[],text:'等待 Codex 重新连接'};
     return {kind:reason.kind,reasons:[reason],text:reason.text};
   }
-  const deps=(t.dependencies||[]).filter(id=>!deliveryReady(members.find(d=>d.id===id)));
-  const broken=deps.filter(id=>{const d=members.find(x=>x.id===id);return d&&['failed','stopped','blocked','returned','reviewBlocked'].includes(effectiveStatus(d,members));});
+  const deps=unmetDependencies(t,byId);
+  const broken=deps.filter(id=>blocked.has(id));
   const names=ids=>ids.map(handle).join('、');
   const reasons=[];
   if(t.waiting?.kind==='discarded'){
@@ -312,13 +321,13 @@ function waitInfo(t,members,paused){
     reasons.push({kind:'blocked',ids,text:'上游 '+names(ids)+' 的工作树已丢弃，需重跑或修改依赖'});
   }else if(broken.length)reasons.push({kind:'blocked',ids:broken,text:'上游 '+names(broken)+' 没有完成，需先重跑'});
   if(paused)reasons.push({kind:'paused',ids:[],text:'调度已暂停'});
-  const pending=deps.filter(id=>!broken.includes(id));
+  const pending=deps.filter(id=>!blocked.has(id));
   if(pending.length)reasons.push({kind:'task',ids:pending,text:'等 '+names(pending)+' 的任务完成'});
   else if(!reasons.length&&t.waiting?.mailTurns)reasons.push({kind:'budget',ids:t.waiting.targets,text:'处理回信还差 '+t.waiting.mailTurns+' 轮，请打开用量保护'});
   else if(!reasons.length&&t.waitingMail?.length)reasons.push({kind:'mail',ids:t.waitingMail,text:'等 '+names(t.waitingMail)+' 回信'});
   if(!reasons.length){
     const why=t.waiting?.kind,ids=t.waiting?.targets||[];
-    const text={review:ids.some(id=>members.find(m=>m.id===id)?.reviewRequired)?'请为 '+names(ids)+' 添加只读验收成员':'等 '+names(ids)+' 完成验收',budget:'当前轮次预算不足，请核对复验预留和用量保护',workspace:'等 '+names(ids)+' 完成共享目录写入',
+    const text={review:ids.some(id=>byId.get(id)?.reviewRequired)?'请为 '+names(ids)+' 添加只读验收成员':'等 '+names(ids)+' 完成验收',budget:'当前轮次预算不足，请核对复验预留和用量保护',workspace:'等 '+names(ids)+' 完成共享目录写入',
       rate:'服务限流，等待恢复派单',limit:'等待自设并发上限腾出位置'}[why];
     reasons.push({kind:text?why:'schedule',ids,text:text||'等待调度'});
   }
@@ -432,9 +441,6 @@ function mailTiming(m){
   return {recipient:elapsed(created,readyAt),delivery:elapsed(readyAt,deliveredAt),
     reply:answered?elapsed(deliveredAt,ended):null,total:answered?elapsed(created,ended):null};
 }
-function taskBrief(t,rows){
-  return t.instruction||rows.find(p=>p.e.kind==='assign'&&p.to===t.id)?.e.message||t.title;
-}
 function mailStatus(id){
   const mail=(state.messages||[]).find(m=>m.id===id);
   if(!mail)return '工蜂寄信';
@@ -524,8 +530,8 @@ function sectionHead(text,count){
 }
 
 // ── Member card (overview and member list share it) ──────────────────────
-function memberCard(t,rows,full){
-  const live=cursor===null,status=live?effectiveStatus(t,tasks()):memberStatus(t);
+function memberCard(t,rows,full,roster){
+  const live=cursor===null,status=roster.status.get(t.id);
   const card=element('div','member tone-'+(TONE[status]||'idle'));card.dataset.member=t.id;
   card.style.setProperty('--tint',ROLES[roleOf(t)][2]);
   const open=keyed(button('',()=>choose(t),'memberOpen'),'open:'+t.id);
@@ -537,7 +543,7 @@ function memberCard(t,rows,full){
   if(live){
     const usage=memberUsage(t.id);
     if(usage)main.append(element('span','usageLine',usageLabel(usage)));
-    const w=waitInfo(t,tasks(),state.paused);if(w)main.append(waitLine(w));
+    const w=waitInfo(t,roster,state.paused);if(w)main.append(waitLine(w));
     running=(state.messages||[]).find(m=>m.to===t.id&&m.status==='delivering'&&!m.inline);
     if(running)main.append(waitLine({kind:'replying',text:'正在处理 '+(running.from==='@user'?'你':handle(running.from))+' 的来信'}));
     if(t.stalled||running?.stalled)main.append(waitLine({kind:'stalled',text:'可能停滞，已有一段时间没有新活动'}));
@@ -570,12 +576,12 @@ function memberCard(t,rows,full){
 
 // ── Overview ──────────────────────────────────────────────────────────────
 // A honeycomb row: one cell per member, coloured by status, in roster order.
-function comb(bees){
-  const live=cursor===null,box=element('section','comb');box.setAttribute('aria-label','成员状态一览');
+function comb(bees,roster){
+  const box=element('section','comb');box.setAttribute('aria-label','成员状态一览');
   const cells=element('div','cells'),tally={done:0,busy:0,wait:0,bad:0,idle:0};
   const workers=bees.filter(t=>t.id!=='@plan');
   for(const t of bees){
-    const status=live?effectiveStatus(t,tasks()):memberStatus(t),tone=TONE[status]||'idle';
+    const status=roster.status.get(t.id),tone=TONE[status]||'idle';
     if(t.id!=='@plan')tally[tone]++;
     const mark=memberMark(t.id);
     const cell=keyed(button('',()=>choose(t),'cell tone-'+tone+(selected===t.id?' chosen':'')),'cell:'+t.id);
@@ -644,7 +650,8 @@ function drawOverview(bees,rows){
       const card=element('details','overviewGoal');
       card.open=!!goalOpen;card.append(keyed(element('summary','',goal.split('\n')[0]),'goal'),element('p','instruction',goal));root.append(card);
     }
-    root.append(comb(bees));
+    const roster=memberView(bees,cursor===null);
+    root.append(comb(bees,roster));
     const workers=bees.filter(t=>t.id!=='@plan'),planner=bees.find(t=>t.id==='@plan');
     const writers=workers.filter(t=>workers.some(x=>x.reviewOf===t.id));
     if(writers.length){
@@ -681,7 +688,7 @@ function drawOverview(bees,rows){
     }
     root.append(sectionHead('成员与任务',bees.length));
     const list=element('div','members');
-    for(const t of [planner,...workers].filter(Boolean))list.append(memberCard(t,rows,false));
+    for(const t of [planner,...workers].filter(Boolean))list.append(memberCard(t,rows,false,roster));
     root.append(list);
   });
 }
@@ -890,11 +897,12 @@ function drawRecords(bees,rows){
       }
       if(mode==='time')for(const p of (boardEdge?(edgePosts||[]):rows).filter(matches))root.append(postRow(p,byId,letters));
     }else{
-      const filtered=bees.filter(t=>[handle(t.id),t.title,roleLabel(t),t.model,t.effectiveModel,statuses[memberStatus(t)]].join(' ').toLowerCase().includes(q));
+      const roster=memberView(bees,cursor===null);
+      const filtered=bees.filter(t=>[handle(t.id),t.title,roleLabel(t),t.model,t.effectiveModel,statuses[roster.status.get(t.id)]].join(' ').toLowerCase().includes(q));
       for(const [label,members] of [['协调者',filtered.filter(t=>t.id==='@plan')],['工作成员',filtered.filter(t=>t.id!=='@plan')]]){
         if(!members.length)continue;
         root.append(sectionHead(label,members.length));
-        const list=element('div','members');members.forEach(t=>list.append(memberCard(t,rows,true)));root.append(list);
+        const list=element('div','members');members.forEach(t=>list.append(memberCard(t,rows,true,roster)));root.append(list);
       }
     }
     if(!root.children.length)root.append(element('p','empty',q||memberFilter?'没有匹配的记录，换个关键词或成员试试。':'还没有记录。'));
@@ -908,7 +916,7 @@ function hiveRender(){
   $('flag').textContent=live?'Swarm'+((state.panelVersion||state.swarmVersion)?' v'+(state.panelVersion||state.swarmVersion):''):'历史回放';
   $('heading').textContent=(state.title||state.goal||'蜂群工作台').split('\n')[0];
   // In a history frame the counts describe that moment, not the run so far.
-  $('postCount').textContent=live?posts(data).length:rows.length;$('memberCount').textContent=bees.length;
+  $('postCount').textContent=rows.length;$('memberCount').textContent=bees.length;
   for(const [v,id] of [['overview','overviewTab'],['board','boardTab'],['list','listTab'],['map','mapTab'],['usage','usageTab']]){
     $(id).setAttribute('aria-current',view===v?'page':'false');$(id).classList.toggle('current',view===v);
   }

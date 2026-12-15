@@ -211,32 +211,31 @@ $('memberChat').onsubmit=async event=>{
   }
   finally{sending.delete(id);detailKey='';detail();}
 };
-function infoChips(t,live){
+function infoChips(t,{status}){
   const row=element('div','chips');
-  const status=live?effectiveStatus(t,tasks()):memberStatus(t);
-  row.append(pill(status));
-  for(const text of [t.effectiveModel||t.model,(t.effort||live)&&'推理 '+(t.effort||'默认')])if(text)row.append(element('span','chip',text));
+  row.append(pill(status.get(t.id)));
+  for(const text of [t.effectiveModel||t.model,(t.effort||cursor===null)&&'推理 '+(t.effort||'默认')])if(text)row.append(element('span','chip',text));
   return row;
 }
-function dependencyChips(t,live){
+function dependencyChips(t,{byId,status}){
   if(!t.dependencies?.length)return null;
   const row=element('div','chips');row.append(element('span','chipLabel','依赖'));
   for(const id of t.dependencies){
-    const d=team().find(x=>x.id===id);
-    const chip=d?button(handle(id),()=>openDetail(id),'chip link tone-'+(TONE[live?effectiveStatus(d,tasks()):memberStatus(d)]||'idle')):element('span','chip',handle(id)+'（已移除）');
+    const d=byId.get(id);
+    const chip=d?button(handle(id),()=>openDetail(id),'chip link tone-'+(TONE[status.get(id)]||'idle')):element('span','chip',handle(id)+'（已移除）');
     if(d)chip.title=d.title;row.append(chip);
   }
   return row;
 }
 function detail(){
-  const t=team().find(x=>x.id===selected);
+  const bees=team(),t=bees.find(x=>x.id===selected);
   $('detail').hidden=!t;document.body.classList.toggle('sheetOpen',!!t);
   if(!t){detailKey='';return;}
   chatForm(t);
   const live=cursor===null;
   const mail=live?(state.messages||[]).filter(m=>m.from===t.id||m.to===t.id):[];
   // Skip identical rebuilds: each poll used to reset focus, open logs and the result's scroll.
-  const key=JSON.stringify([t,live&&memberUsage(t.id),live&&state.planner?.streaming,live?null:frame(),mail,state.viewOnly,state.paused,live&&state.maxReworks,live&&tasks().map(x=>[x.id,x.status,x.title,x.verdict,x.snapshot?.commands?.length,x.acceptance])]);
+  const key=JSON.stringify([t,live&&memberUsage(t.id),live&&state.planner?.streaming,live?null:frame(),mail,state.viewOnly,state.paused,live&&state.maxReworks,live&&bees.map(x=>[x.id,x.status,x.title,x.dependencies,x.verdict,x.snapshot?.commands?.length,x.acceptance])]);
   if(key===detailKey)return;detailKey=key;
   const who=$('detailWho');who.replaceChildren(avatar(t),element('b','',handle(t.id)),element('span','role',roleLabel(t)));
   $('detailTitle').textContent=t.title;
@@ -244,18 +243,19 @@ function detail(){
   const openLogs=new Set([...b.querySelectorAll('details[open]')].map(d=>d.dataset.key));
   const scroll=b.querySelector('.result')?.scrollTop||0;
   const log=(name,summary)=>{const d=element('details');d.dataset.key=name;d.open=openLogs.has(name);d.append(keyed(element('summary','',summary),'summary:'+name));return d;};
+  const roster=memberView(bees,live);
+  b.replaceChildren(infoChips(t,roster));
+  if(live){
+    const usage=memberUsage(t.id);
+    if(usage)b.append(element('p','usageLine',usageLabel(usage)),usageMetrics(usage));
+  }else b.append(element('p','historyNote','历史画面：只显示截至 '+timeLabel(entries()[frame()]?.at)+' 的记录。'));
+  const deps=dependencyChips(t,roster);if(deps)b.append(deps);
   if(!live){
     const past=entries().slice(0,frame()+1).filter(e=>e.agent.id===t.id);
-    b.replaceChildren(infoChips(t,false),element('p','historyNote','历史画面：只显示截至 '+timeLabel(entries()[frame()]?.at)+' 的记录。'));
-    const deps=dependencyChips(t,false);if(deps)b.append(deps);
     b.append(element('span','sectionLabel','当时最近的动态'),...past.slice(-5).reverse().map(e=>element('p','event',timeLabel(e.at)+'　'+(eventLabel(e)||e.kind)+'　'+postText(e))));
     return;
   }
-  b.replaceChildren(infoChips(t,true));
-  const usage=memberUsage(t.id);
-  if(usage)b.append(element('p','usageLine',usageLabel(usage)),usageMetrics(usage));
-  const deps=dependencyChips(t,true);if(deps)b.append(deps);
-  const w=waitInfo(t,tasks(),state.paused);if(w)b.append(waitLine(w));
+  const w=waitInfo(t,roster,state.paused);if(w)b.append(waitLine(w));
   if(t===state.planner&&t.review)b.append(element('p','info',(t.review.needed?'需要独立复核 · ':'复核判断 · ')+t.review.reason));
   const joint=tasks().filter(x=>x.checkKind==='combined'&&x.dependencies.includes(t.id));
   for(const x of joint)b.append(element('p','info','联合复核 · @'+x.id+' · '+

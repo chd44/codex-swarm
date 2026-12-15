@@ -1,3 +1,4 @@
+import {hive} from './fixtures/panel-scripts.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
@@ -15,7 +16,6 @@ const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..
 const LAUNCHER = path.join(REPO_ROOT, 'skills', 'codex-swarm', 'scripts', 'swarm.py');
 const SERVER = path.join(REPO_ROOT, 'skills', 'codex-swarm', 'scripts', 'server.mjs');
 const nextTick = () => new Promise(resolve => setImmediate(resolve));
-const readScript = name => fs.readFileSync(path.join(REPO_ROOT, 'skills', 'codex-swarm', 'scripts', name), 'utf8');
 
 function withTmpDir(prefix, fn) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -92,9 +92,8 @@ function makeFixture(spec, opts = {}) {
 }
 
 function replayMembers(state) {
-  const ctx = { state, tasks: () => [state.planner, ...state.tasks].filter(Boolean) };
-  vm.runInNewContext(readScript('hive.js') + '\nthis._team = () => { cursor = entries().length - 1; return team(); };', ctx);
-  return ctx._team();
+  const ctx=hive({state,tasks:()=>[state.planner,...state.tasks].filter(Boolean)});
+  return vm.runInContext('cursor=entries().length-1; team()',ctx);
 }
 
 function runPython(code, args = [], env = {}) {

@@ -1,22 +1,13 @@
 // Front-end regressions: the pure derivation in hive.js and the contracts between
 // panel.html, the scripts and server.mjs. Browser-level checks live in
 // tests/fixtures/browser-check.mjs (needs Chrome, so it is not part of node --test).
+import {hive,script} from './fixtures/panel-scripts.mjs';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import vm from 'node:vm';
 import { demoState } from './fixtures/demo-state.mjs';
 
-const script = name => readFileSync(new URL('../skills/codex-swarm/scripts/' + name, import.meta.url), 'utf8');
 const plain = value => JSON.parse(JSON.stringify(value));
-function hive(globals = {}) {
-  const context = vm.createContext({ ...globals });
-  vm.runInContext(script('mentions.cjs'), context);
-  vm.runInContext(script('retry.js'),context);
-  vm.runInContext(script('review-state.js'),context);
-  vm.runInContext(script('hive.js'), context);
-  return context;
-}
 const member = (id, status, extra = {}) => ({ id, status, title: id, dependencies: [], ...extra });
 
 test('storage preview respects the exact seven-day and expiration boundaries, unknown dates and pins',()=>{
@@ -50,13 +41,13 @@ test('a background tab does not keep an otherwise idle service alive and polls w
 });
 
 test('waiting reasons tell a task, a reply, a pause and a broken upstream apart', () => {
-  const { waitInfo } = hive();
+  const {waitInfo,memberView}=hive();
   const members = [member('a', 'running'), member('b', 'done'), member('f', 'failed'),
     member('onTask', 'queued', { dependencies: ['a'] }),
     member('onMail', 'queued', { dependencies: ['b'], waitingMail: ['c'] }),
     member('onBroken', 'queued', { dependencies: ['f', 'a'] }),
     member('free', 'queued')];
-  const kind = (id, paused = false) => waitInfo(members.find(t => t.id === id), members, paused);
+  const kind = (id, paused = false) => waitInfo(members.find(t => t.id === id), memberView(members), paused);
   assert.equal(kind('onTask').kind, 'task');
   assert.match(kind('onTask').text, /等 @a 的任务完成/);
   assert.equal(kind('onMail').kind, 'mail');
@@ -71,13 +62,40 @@ test('waiting reasons tell a task, a reply, a pause and a broken upstream apart'
   const broken = kind('onBroken');
   assert.equal(broken.kind, 'blocked');
   assert.deepEqual(plain(broken.reasons[0].ids), ['f']);
-  assert.equal(waitInfo(members[0], members, false), null);
+  assert.equal(waitInfo(members[0], memberView(members), false), null);
+});
+
+test('shared upstreams are visited once per view and a new view sees the latest verdict',()=>{
+  const {waitInfo,memberView}=hive(),members=[];
+  let reads=0;
+  for(let i=0;i<14;i++){
+    const deps=members.map(t=>t.id);
+    members.push({...member('t'+i,'queued'),get dependencies(){reads++;return deps;}});
+  }
+  const last=members.at(-1);
+  assert.equal(waitInfo(last,memberView(members),false).kind,'task');
+  assert.ok(reads<=3*members.length,'dependency reads: '+reads);
+  Object.assign(members[0],{status:'done',checkKind:'independent',verdict:{kind:'return'}});
+  assert.deepEqual(plain(waitInfo(last,memberView(members),false).reasons[0].ids),members.slice(0,-1).map(t=>t.id));
+  members[0].verdict.kind='pass';
+  assert.equal(waitInfo(last,memberView(members),false).kind,'task');
+});
+
+test('a cycle in an old plan propagates real blockers and leaves missing inputs pending',()=>{
+  const {waitInfo,memberView}=hive();
+  const members=[member('a','queued',{dependencies:['b','missing']}),
+    member('b','queued',{dependencies:['a','c']}),member('c','running')];
+  assert.equal(waitInfo(members[0],memberView(members),false).kind,'task');
+  members[2].status='failed';
+  assert.deepEqual(plain(waitInfo(members[0],memberView(members),false).reasons.map(r=>[r.kind,r.ids])),
+    [['blocked',['b']],['task',['missing']]]);
 });
 
 test('a dependency chain behind a failed task is blocked, not queued', () => {
-  const { effectiveStatus } = hive();
+  const { memberView } = hive();
   const members = [member('f', 'stopped'), member('x', 'queued', { dependencies: ['f'] }), member('y', 'queued', { dependencies: ['x'] }), member('z', 'queued')];
-  assert.deepEqual(members.map(t => effectiveStatus(t, members)), ['stopped', 'blocked', 'blocked', 'queued']);
+  assert.equal(memberView(members,false).status.get('y'),'queued');
+  assert.deepEqual([...memberView(members).status.values()], ['stopped', 'blocked', 'blocked', 'queued']);
 });
 
 test('latest delivery counts a member\'s own results and replies only', () => {
@@ -312,14 +330,14 @@ test('unaccepted work does not offer a merge or claim final delivery in overview
 });
 
 test('review waits distinguish a discarded delivery and a budget-blocked reply from ordinary mail',()=>{
-  const {waitInfo}=hive();
+  const {waitInfo,memberView}=hive();
   const t=member('qa','queued',{dependencies:['b'],waitingMail:['b'],waiting:{kind:'budget',mailTurns:2,targets:['b']}});
   const b=member('b','done'),members=[b,t];
-  assert.equal(waitInfo(t,members,false).kind,'budget');
-  assert.match(waitInfo(t,members,false).text,/回信.*2 轮/);
-  assert.equal(waitInfo(t,members,true).kind,'paused');
+  assert.equal(waitInfo(t,memberView(members),false).kind,'budget');
+  assert.match(waitInfo(t,memberView(members),false).text,/回信.*2 轮/);
+  assert.equal(waitInfo(t,memberView(members),true).kind,'paused');
   t.waitingMail=[];t.waiting={kind:'discarded',targets:['b']};b.worktreeDiscarded=true;
-  assert.match(waitInfo(t,members,false).text,/丢弃.*重跑/);
+  assert.match(waitInfo(t,memberView(members),false).text,/丢弃.*重跑/);
 });
 
 test('usage display separates unknown prices, tiny shares and rounded balances',()=>{

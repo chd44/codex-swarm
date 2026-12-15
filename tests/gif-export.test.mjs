@@ -1,9 +1,7 @@
+import {hive} from './fixtures/panel-scripts.mjs';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
-import vm from 'node:vm';
 
-const script=name=>readFileSync(new URL('../skills/codex-swarm/scripts/'+name,import.meta.url),'utf8');
 const agent={id:'a',title:'review',status:'done',dependencies:[]};
 const steps=n=>Array.from({length:n},(_,i)=>({at:1000*i,agent,kind:'done',message:'step#'+(i+1)}));
 
@@ -18,12 +16,11 @@ async function exportSteps(timeline,{focus='',changeSpeed=false}={}){
     fillText(text){if(text.includes('step#'))caption=Number(text.split('step#')[1]);},
     getImageData(){return {data:caption};}
   };
-  const context=vm.createContext({
+  const context=hive({
     state:{timeline},$:id=>controls[id],render(){},toast(){},setTimeout:fn=>fn(),clearTimeout(){},
     document:{body:{append(){}},createElement:tag=>tag==='canvas'?{getContext:()=>canvas}:{click(){},remove(){}}},
     URL:{createObjectURL:()=>'',revokeObjectURL(){}}
   });
-  for(const name of ['retry.js','review-state.js','flight.js','hive.js'])vm.runInContext(script(name),context,{filename:name});
   context.loadFlightArt=async()=>({});
   context.paintFlight=()=>{};
   context.flightGif=()=>({

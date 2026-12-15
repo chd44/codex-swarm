@@ -1,13 +1,10 @@
+import {hive} from './fixtures/panel-scripts.mjs';
 import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
-import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
-import vm from 'node:vm';
 import {Swarm} from '../skills/codex-swarm/scripts/engine.mjs';
 
-const context=vm.createContext({});
-for(const f of ['mentions.cjs','retry.js','review-state.js','hive.js'])
-  vm.runInContext(readFileSync(new URL('../skills/codex-swarm/scripts/'+f,import.meta.url),'utf8'),context);
+const context=hive();
 const member=(id,status='done',dependencies=[],extra={})=>({
   id,title:'任务 '+id,status,dependencies,events:[],instruction:'private instructions',
   result:status==='done'?'private result':'',model:'test',...extra

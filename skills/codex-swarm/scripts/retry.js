@@ -5,14 +5,19 @@ function reservedRechecks(tasks,excluded){
   return tasks.filter(t=>t.status==='queued'&&t.recheckReserved&&!excluded?.has(t.id)).length;
 }
 
+function dependents(tasks){
+  const children=new Map(tasks.map(t=>[t.id,[]]));
+  for(const t of tasks)for(const id of t.dependencies||[])children.get(id)?.push(t);
+  return children;
+}
+
 // Visit each edge once, including when the roster is in reverse order.
 function dependencyOrder(tasks){
-  const children=new Map(tasks.map(t=>[t.id,[]]));
+  const children=dependents(tasks);
   const remaining=new Map(),order=[];
   for(const t of tasks){
     remaining.set(t,t.dependencies.length);
     if(!t.dependencies.length)order.push(t);
-    for(const id of t.dependencies)children.get(id)?.push(t);
   }
   for(const t of order)for(const child of children.get(t.id)){
     remaining.set(child,remaining.get(child)-1);

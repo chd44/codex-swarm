@@ -121,8 +121,8 @@ export class Reviews {
     if(w.worktreeDiscarded||this.stillApplied(w))throw Error('这个工作树已处理，请重新派工');
     if(this.consumed(w))throw Error('已有下游使用旧结果，请先处理相关任务');
   }
-  holds(t){
-    const blocked=new Set(this.discarded(t));
+  holds(t,discarded=this.discarded(t)){
+    const blocked=new Set(discarded);
     for(const id of t.dependencies){
       const d=this.s.tasks.find(x=>x.id===id);
       if(!d)continue;

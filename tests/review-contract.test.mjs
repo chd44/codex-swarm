@@ -1,6 +1,6 @@
+import {hive} from './fixtures/panel-scripts.mjs';
 import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
-import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
 import vm from 'node:vm';
 import {Swarm} from '../skills/codex-swarm/scripts/engine.mjs';
@@ -41,14 +41,7 @@ function finish({s,engine},id,status,answer,exitCode){
   if(answer)item({type:'agentMessage',id:'final-'+id,phase:'final_answer',text:'复核 '+answer+' 样例'});
   notice('turn/completed',{turn:{id,status}});
 }
-function view(state){
-  const ui=vm.createContext({state});
-  for(const file of ['mentions.cjs','retry.js','review-state.js','hive.js','flight.js']){
-    const url=new URL('../skills/codex-swarm/scripts/'+file,import.meta.url);
-    vm.runInContext(readFileSync(url,'utf8'),ui);
-  }
-  return ui;
-}
+const view=state=>hive({state});
 const outcomes=[
   ['return','completed','退回',1,'return'],
   ['failed check','completed','通过',1,'blocked'],

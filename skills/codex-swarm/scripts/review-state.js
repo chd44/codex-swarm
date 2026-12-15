@@ -44,4 +44,13 @@ function deliveryReady(t){
   return stage===null||stage==='passed'&&t.verdict?.kind==='pass';
 }
 
-if(typeof module!=='undefined')module.exports={reviewConsumed,reviewStage,deliveryReady,executionStatus,evidenceProblem};
+// Only the scheduler can check for in-flight writes before a fresh review.
+function unmetDependencies(t,byId,busy){
+  return (t.dependencies||[]).filter(id=>{
+    const dep=byId.get(id);
+    if(!deliveryReady(dep))return true;
+    return busy&&(t.reviewOf===id||t.checkKind)&&busy(dep);
+  });
+}
+
+if(typeof module!=='undefined')module.exports={unmetDependencies,reviewConsumed,reviewStage,deliveryReady,executionStatus,evidenceProblem};

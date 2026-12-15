@@ -67,11 +67,12 @@ function replyIds(events,last){
   return new Set(letters.values());
 }
 function stations(bees,ids,replying,paused){
+  const roster=memberView(bees);
   const reasons={review:'等验收',paused:'已暂停',task:'等上游',blocked:'受阻',limit:'等并发',budget:'等预算',mail:'等回信',rate:'限流',workspace:'等写入'};
   return bees.map(t=>{
-    const role=roleOf(t),status=effectiveStatus(t,bees),n=ids.indexOf(t.id);
+    const role=roleOf(t),status=roster.status.get(t.id),n=ids.indexOf(t.id);
     const active=['running','starting'].includes(status)||replying.has(t.id);
-    const wait=waitInfo(t,bees,paused);
+    const wait=waitInfo(t,roster,paused);
     const stage=t.acceptance?.stage||t.reviewStage,verdict=t.verdict?.kind||t.verdictKind;
     const working=t.reviewOf?((t.snapshot?.round||t.reviewRound)?'复验中':'验收中'):
       stage==='reworking'?'返工 · '+t.reworkCount:role==='queen'?'分工中':ROLES[role][1];

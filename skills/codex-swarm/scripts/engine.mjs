@@ -1,5 +1,5 @@
 import {activeTask as active,dependencyOrder,retryImpact} from './retry.js';
-import {deliveryReady} from './review-state.js';
+import {unmetDependencies} from './review-state.js';
 import { createRequire } from 'node:module';
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
@@ -159,15 +159,16 @@ export class Swarm {
   changed(){
     this.stopPending();
     const mailBudget=this.s.mailBudget=this.mailroom.budgetBlock();
+    const byId=new Map(this.s.tasks.map(t=>[t.id,t]));
+    const unavailable=this.s.connection!=='ready';
     for(const task of this.s.tasks){
-      const unavailable=this.s.connection!=='ready';
       if(unavailable || this.s.paused || task.status!=='queued')task.waitingMail=[];
-      const deps=task.dependencies.filter(id=>!deliveryReady(this.s.tasks.find(t=>t.id===id)));
-      const blocked=deps.filter(id=>['done','stopped','failed'].includes(this.s.tasks.find(t=>t.id===id)?.status));
+      const deps=task.status==='queued'?unmetDependencies(task,byId):[];
+      const blocked=deps.filter(id=>['done','stopped','failed'].includes(byId.get(id)?.status));
       const mail=task.waitingMail||[];
       const discarded=task.status==='queued'?this.reviews.discarded(task):[];
       const replyBlock=mailBudget&&mail.some(id=>mailBudget.recipients.includes(id));
-      const reviews=task.status==='queued'?this.reviews.holds(task):[];
+      const reviews=task.status==='queued'?this.reviews.holds(task,discarded):[];
       const kind=task.status!=='queued'?'none':unavailable?'disconnected':this.s.paused?'paused':
         discarded.length?'discarded':blocked.length?'blocked':deps.length?'dependency':reviews.length?'review':
         replyBlock?'budget':mail.length?'mail':this.dispatch.reason(task)||'slot';
@@ -432,11 +433,11 @@ export class Swarm {
     }else this.mailroom.dispatch();
     if(!this.s.planner?.streaming)this.reviews.advance();
     const waits=new Map(this.s.tasks.map(t=>[t.id,new Set([...t.dependencies,...this.reviews.holds(t)])]));
+    const byId=new Map(this.s.tasks.map(t=>[t.id,t]));
     const verified=new Set();
     for(const t of this.dispatch.launchOrder()){
       if(t.status!=='queued')continue;
-      const ready=!this.reviews.holds(t).length&&t.dependencies.every(id=>
-        this.s.tasks.some(d=>d.id===id&&deliveryReady(d)&&(t.reviewOf!==id&&!t.checkKind||!this.busy(d))));
+      const ready=!this.reviews.holds(t).length&&!unmetDependencies(t,byId,d=>this.busy(d)).length;
       const blockers=new Set();
       if(ready)this.mailroom.pendingFor(t,waits,blockers);
       const waitingMail=[...blockers];

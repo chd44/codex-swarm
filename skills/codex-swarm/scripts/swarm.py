@@ -42,23 +42,30 @@ def request(session, route, body=None):
         client.close()
 
 
+def live_registration(file):
+    try:
+        record = read(file)
+    except FileNotFoundError:
+        return None
+    pid = record['pid']
+    if type(pid) is not int or not 0 < pid <= 2**31-1:
+        raise ValueError('无效的进程号')
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return None
+    except PermissionError:
+        pass  # The authenticated attach may still succeed.
+    return record
+
+
 def existing_session(run, browse=False, protocol=1):
     """Only a missing record or a demonstrably dead owner allows a replacement."""
     file = run / 'session.json'
     try:
-        try:
-            session = read(file)
-        except FileNotFoundError:
+        session = live_registration(file)
+        if session is None:
             return None, False
-        pid = session['pid']
-        if type(pid) is not int or not 0 < pid <= 2**31-1:
-            raise ValueError('无效的进程号')
-        try:
-            os.kill(pid, 0)
-        except ProcessLookupError:
-            return None, False
-        except PermissionError:
-            pass  # An authenticated local request may still succeed.
         if session.get('shared') and session.get('protocol', 1) != protocol:
             return None, False  # The shared listener must finish its upgrade first.
         state = request(session, '/state')
@@ -86,7 +93,7 @@ def existing_session(run, browse=False, protocol=1):
                 if session.get('shared'):
                     return None, False  # Other panels may still use the listener.
                 try:
-                    os.kill(pid, 0)
+                    os.kill(session['pid'], 0)
                 except ProcessLookupError:
                     return None, old_idle and not state.get('paused', False)
             time.sleep(.1)
@@ -108,24 +115,6 @@ def wait_for_service_exit(run, name='service'):
             except BlockingIOError:
                 time.sleep(.05)
     sys.exit('该运行仍有服务持锁，未启动新服务。请检查原面板，勿删除锁文件。')
-
-
-def live_hub(home):
-    file = home / 'hub.json'
-    try:
-        hub = read(file)
-    except FileNotFoundError:
-        return None
-    pid = hub['pid']
-    if type(pid) is not int or not 0 < pid <= 2**31-1:
-        raise ValueError('无效的进程号')
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return None
-    except PermissionError:
-        pass  # The authenticated attach may still succeed.
-    return hub
 
 
 def start_hub(home, node):
@@ -182,7 +171,7 @@ def find_hub(root, current):
     listeners = []
     for home in [current, *sorted(root.glob('panel-v*'))]:
         with launch_lock(home):
-            hub = live_hub(home)
+            hub = live_registration(home / 'hub.json')
             if hub:
                 listeners.append((home, hub))
             elif hub_is_stopping(home):
@@ -231,7 +220,7 @@ def attach(run, node, protocol, browse=False):
                 if listener:
                     home, hub = listener
                     with launch_lock(home):
-                        if live_hub(home) != hub:
+                        if live_registration(home / 'hub.json') != hub:
                             continue
                         reported = hub.get('protocol')
                         if reported is not None and (type(reported) is not int or reported < 1):
@@ -245,7 +234,7 @@ def attach(run, node, protocol, browse=False):
                                 outcome = request(hub, '/handoff', {'protocol': protocol})
                             except (OSError, http.client.HTTPException):
                                 # An automatic idle exit can race this request.
-                                if live_hub(home) == hub:
+                                if live_registration(home / 'hub.json') == hub:
                                     raise
                             else:
                                 if outcome.get('status') not in ('busy', 'closing'):
@@ -538,15 +527,15 @@ def main():
             args.resume = run
         except (OSError, ValueError, RuntimeError) as exc:
             parser.error('未找到当前项目的有效蜂巢，请用 --history 核对编号。' + str(exc))
-    if args.idle_seconds is not None and (not 0 <= args.idle_seconds <= (2**53-1)//1000 or
-                                         args.resume or args.resume_chat or args.status or args.chat_status):
+    existing = args.resume or args.resume_chat or args.status or args.chat_status
+    if args.idle_seconds is not None and (not 0 <= args.idle_seconds <= (2**53-1)//1000 or existing):
         parser.error('--idle-seconds requires a nonnegative number of seconds on a new run')
     for flag, value in [('--backend-idle-seconds', args.backend_idle_seconds), ('--max-parallel', args.max_parallel), ('--turn-budget', args.turn_budget)]:
-        if value is not None and (not 1 <= value <= 2**53-1 or args.resume or args.resume_chat or args.status or args.chat_status):
+        if value is not None and (not 1 <= value <= 2**53-1 or existing):
             parser.error(flag + ' requires a positive integer on a new run')
-    if args.max_reworks is not None and (not 0 <= args.max_reworks <= 2**53-1 or args.resume or args.resume_chat or args.status or args.chat_status):
+    if args.max_reworks is not None and (not 0 <= args.max_reworks <= 2**53-1 or existing):
         parser.error('--max-reworks requires a nonnegative integer on a new run')
-    if args.write and (args.resume or args.resume_chat or args.status or args.chat_status):
+    if args.write and existing:
         parser.error('--write 仅用于新建蜂群；已有运行沿用原权限')
     if args.to and not args.continue_file:
         parser.error('--to requires --continue-file')
