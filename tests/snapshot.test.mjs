@@ -1030,6 +1030,10 @@ test('reviewers get the actual change list and know the export has no Git HEAD',
     assert.match(prompt,/改动清单/);
     assert.ok(prompt.includes(JSON.stringify(snapshot.files)));
     assert.match(prompt,/没有 Git HEAD/);
+    assert.match(prompt,/空 .*\.git.*不属于交付/);
+    assert.match(prompt,/临时文件/);
+    assert.match(prompt,/here-doc/);
+    assert.match(prompt,/内联/);
     assert.match(prompt,/对照.*受阻/);
     assert.match(prompt,/命令.*失败.*无法通过/);
     assert.doesNotMatch(prompt,/仅列前/);
