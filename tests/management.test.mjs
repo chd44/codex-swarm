@@ -364,3 +364,16 @@ test('editing a queued verifier cannot drop a planned single-tree review',async(
   await assert.rejects(act('edit','qa',{instruction:'edit',dependencies:[]}),/验收|复核/);
   assert.deepEqual(s,before);
 });
+
+test('manual additions, batches and edits validate before read-only workspace fallback',async()=>{
+  const {s,act,add}=fixture();
+  const a=await add('a',{workspace:'worktree'});
+  assert.equal(a.workspace,'inherit');
+  for(const field of ['workspace','assignment','role']){
+    const invalid={[field]:'unsupported'};
+    await assert.rejects(add('b',invalid),/未知/);
+    await assert.rejects(act('add_batch',null,{prefix:'batch',count:2,...invalid}),/未知/);
+    await assert.rejects(act('edit','a',{instruction:'edited',...invalid}),/未知/);
+  }
+  assert.deepEqual(s.tasks,[a]);assert.equal(a.instruction,'工作要求');
+});

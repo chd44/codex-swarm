@@ -103,7 +103,7 @@ export class Reviews {
   group(writer){return this.s.tasks.filter(t=>t.reviewOf===writer.id);}
   // The review requirement belongs to the delivery, not the current roster.
   // Older saved runs already carry acceptance even if a reviewer has left.
-  required(w){return !!(w.reviewRequired||w.acceptance||this.group(w).length);}
+  required(w,checks){return !!(w.reviewRequired||w.acceptance||(checks??this.group(w)).length);}
   discarded(t){
     return t.dependencies.filter(id=>{
       const dep=this.s.tasks.find(x=>x.id===id);
@@ -138,7 +138,7 @@ export class Reviews {
       const w=d.reviewOf?this.source(d):d;
       if(!w||w.id===t.reviewOf)continue;
       const checks=this.group(w);
-      if(!this.required(w))continue;
+      if(!this.required(w,checks))continue;
       if(!checks.length){
         if(this.host.busy(w)||w.acceptance?.stage!=='applied')blocked.add(w.id);
       }else if(this.host.busy(w)||!['passed','applied'].includes(w.acceptance?.stage)||
@@ -347,7 +347,7 @@ export class Reviews {
   permits(w,revision,includeJoint=true){
     if(includeJoint&&this.jointChecks(w).some(t=>!this.jointReady(t)))return false;
     const checks=this.group(w);
-    if(!checks.length)return !this.required(w)&&!w.worktreeDiscarded;
+    if(!checks.length)return !this.required(w,checks)&&!w.worktreeDiscarded;
     if(w.status!=='done'||w.acceptance?.stage!=='passed'||w.acceptance.revision!==revision||
        !checks.every(x=>deliveryReady(x)&&!this.host.busy(x)&&x.verdict.revision===revision))return false;
     try{for(const x of checks)snapshotCwd(this.s,x);}

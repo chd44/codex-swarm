@@ -270,3 +270,33 @@ test('a missing revision cannot match a specific approved copy after cleanup',()
   assert.deepEqual(h.launches,[]);
   assert.equal(view(h.s).memberStatus(check),'reviewBlocked');
 });
+
+test('one group lookup per dependency when no reviewer is assigned',()=>{
+  const {s,engine}=review();
+  s.tasks=Array.from({length:14},(_,i)=>engine.task({id:String(i),dependencies:Array.from({length:i},(_,j)=>String(j))}));
+  const find=engine.reviews.group.bind(engine.reviews);
+  let calls=0;
+  engine.reviews.group=w=>{calls++;return find(w);};
+  engine.changed();
+  assert.ok(calls<=91,String(calls));
+});
+
+for(const connection of ['ready','idle'])test('live wait priority agrees with diagnostics when paused: '+connection,()=>{
+  const {s,engine}=review(),[writer,check]=s.tasks;
+  s.connection=connection;s.paused=true;writer.status='failed';
+  engine.changed();
+  const ui=view(s),wait=ui.waitInfo(check,ui.memberView(s.tasks),s.paused);
+  const expected=connection==='ready'?/暂停/:/重连|重新连接/;
+  assert.match(wait.reasons[0].text,expected);
+  assert.match(diagnose(s,{}).tasks.find(t=>t.id===check.id).reason,expected);
+  if(connection==='ready')assert.ok(wait.reasons.some(r=>r.kind==='blocked'));
+});
+
+test('diagnostics and the panel both call for a missing required verifier',()=>{
+  const {s,engine}=review(),[writer,check]=s.tasks;
+  writer.reviewRequired=true;
+  engine.changed();
+  const ui=view(s),wait=ui.waitInfo(check,ui.memberView(s.tasks),false);
+  assert.match(wait.text,/添加只读验收/);
+  assert.equal(diagnose(s,{}).tasks.find(t=>t.id===check.id).reason,wait.text);
+});

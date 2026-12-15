@@ -19,7 +19,6 @@ const kinds={snapshotSent:'交接代码快照',reviewCheck:'执行验收检查',
   reviewBlocked:'验收受阻',reviewHold:'等待人工处理',rework:'开始返工',reviewReady:'验收通过 · 等待合回',userMessage:'你发的消息',removed:'移除成员',stalled:'可能停滞',workspace:'工作树',mailQueued:'工蜂寄信',mailRead:'已送达',mailReply:'工蜂回信',mailUnconfirmed:'已送达 · 未回执',mailFailed:'投递失败',mailLimited:'通信已收束',assign:'派发任务',handoff:'成果交接',start:'开始工作',done:'交付完成',failed:'任务失败',stopped:'任务停止',stopping:'正在停止',activity:'工作动态',retry:'重新调度',edit:'分工调整',snapshot:'已有进度',error:'连接异常'};
 const WAIT_ICON={review:'◎',blocked:'!',paused:'Ⅱ',task:'⧗',mail:'✉',schedule:'…',stalled:'?',replying:'✉'};
 const timeLabel=t=>new Date(t).toLocaleTimeString('zh-CN',{hour12:false});
-const handle=id=>id==='@plan'?'@coordinator':id==='@user'?'你':'@'+id;
 const addressed=e=>reviewTransfers.includes(e.kind)||e.kind==='assign'||e.kind==='handoff'||e.kind==='mailQueued';
 
 // ── Replay cursor ─────────────────────────────────────────────────────────
@@ -288,39 +287,6 @@ function memberView(members,propagate=true){
   const graph=dependencyView(members,t=>['done','passed','rechecked'].includes(status.get(t.id)),propagate);
   for(const id of graph.blocked)if(status.get(id)==='queued')status.set(id,'blocked');
   return {...graph,status};
-}
-// Why a queued member has not started. The first reason is the one to act on.
-//   blocked  – an upstream task failed or stopped; it needs a rerun
-//   paused   – the user paused scheduling
-//   task     – an upstream task is still running or queued
-//   mail     – the scheduler is holding it for a reply another member owes
-//   schedule – no specific blocker yet
-function waitInfo(t,{byId,blocked,pending:waitingFor},paused){
-  if(t.status!=='queued')return null;
-  if(t.waiting?.kind==='disconnected'){
-    const reason={kind:'schedule',ids:[],text:'等待 Codex 重新连接'};
-    return {kind:reason.kind,reasons:[reason],text:reason.text};
-  }
-  const deps=waitingFor(t);
-  const broken=deps.filter(id=>blocked.has(id));
-  const names=ids=>ids.map(handle).join('、');
-  const reasons=[];
-  if(t.waiting?.kind==='discarded'){
-    const ids=t.waiting.targets||[];
-    reasons.push({kind:'blocked',ids,text:'上游 '+names(ids)+' 的工作树已丢弃，需重跑或修改依赖'});
-  }else if(broken.length)reasons.push({kind:'blocked',ids:broken,text:'上游 '+names(broken)+' 没有完成，需先重跑'});
-  if(paused)reasons.push({kind:'paused',ids:[],text:'调度已暂停'});
-  const pending=deps.filter(id=>!blocked.has(id));
-  if(pending.length)reasons.push({kind:'task',ids:pending,text:'等 '+names(pending)+' 的任务完成'});
-  else if(!reasons.length&&t.waiting?.mailTurns)reasons.push({kind:'budget',ids:t.waiting.targets,text:'处理回信还差 '+t.waiting.mailTurns+' 轮，请打开用量保护'});
-  else if(!reasons.length&&t.waitingMail?.length)reasons.push({kind:'mail',ids:t.waitingMail,text:'等 '+names(t.waitingMail)+' 回信'});
-  if(!reasons.length){
-    const why=t.waiting?.kind,ids=t.waiting?.targets||[];
-    const text={busy:'等 '+names(ids)+' 结束通信再复核',review:ids.some(id=>byId.get(id)?.reviewRequired)?'请为 '+names(ids)+' 添加只读验收成员':'等 '+names(ids)+' 完成验收',budget:'当前轮次预算不足，请核对复验预留和用量保护',workspace:'等 '+names(ids)+' 完成共享目录写入',
-      rate:'服务限流，等待恢复派单',limit:'等待自设并发上限腾出位置'}[why];
-    reasons.push({kind:text?why:'schedule',ids,text:text||'等待调度'});
-  }
-  return {kind:reasons[0].kind,reasons,text:reasons.map(r=>r.text).join('；')};
 }
 // What a member most recently handed over: its own completions and replies only.
 // (mailFailed is recorded against the recipient, so it must not count as theirs.)

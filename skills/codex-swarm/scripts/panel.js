@@ -452,7 +452,10 @@ function openTask(t,batch=false){
       if(!data.goals.trim())delete data.goals;
       if(data.count)data.count=Number(data.count);else delete data.count;
     }
-    return action({op:batch?'add_batch':t?'edit':'add',id:t?.id,...data,dependencies:form.getAll('dependency')});
+    // Checkbox order follows the roster, not necessarily the reviewed snapshot.
+    const deps=form.getAll('dependency');
+    if(!t?.dependencies||deps.length!==t.dependencies.length||deps.some(id=>!t.dependencies.includes(id)))data.dependencies=deps;
+    return action({op:batch?'add_batch':t?'edit':'add',id:t?.id,...data});
   });
 }
 $('dialogForm').onsubmit=async e=>{e.preventDefault();$('submit').disabled=true;const form=new FormData(e.target);

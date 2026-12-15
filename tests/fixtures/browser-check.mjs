@@ -252,6 +252,29 @@ if(!baselineOnly)await check('review outcome survives mail, recheck and historic
   return labels.join(' / ');
 });
 
+if(!baselineOnly)await check('editing instructions preserves the original joint source order',async()=>{
+  await browser.open(base+'/#demo',430);
+  const result=await evaluate(`(async()=>{
+    const save=state,oldAction=action,sent=[];
+    const t={...state.tasks[0],id:'joint',assignment:'verifier',role:'verifier',workspace:'read-only',
+      checkKind:'combined',dependencies:['b','a'],instruction:'original',status:'queued'};
+    try{
+      state={...save,mode:'workspace-write',tasks:[{id:'a'},{id:'b'},t]};
+      action=async data=>sent.push(data);
+      for(const remove of [false,true]){
+        openTask(t);
+        const form=$('dialogForm');
+        form.elements.instruction.value='edited';
+        if(remove)form.querySelector('[value="a"][name="dependency"]').checked=false;
+        await form.onsubmit({preventDefault(){},target:form});
+      }
+      return sent.map(m=>[m.instruction,m.dependencies??t.dependencies]);
+    }finally{state=save;action=oldAction;$('dialog').close();}
+  })()`);
+  ok(JSON.stringify(result)===JSON.stringify([['edited',['b','a']],['edited',['b']]]),JSON.stringify(result));
+  return 'original order retained, real removal submitted for validation';
+});
+
 if(!baselineOnly)await check('review cards, Diff and limits respect holds, zero and viewer permissions',async()=>{
   await browser.open(base+'/#demo',368);
   const result=await evaluate(`(async()=>{

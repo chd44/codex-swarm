@@ -1,5 +1,6 @@
 // Files shared by the HTTP listener and the execution thread. A dormant
 // panel owns only a registration and lock. Its saved history is read on demand.
+import {activeTask,waitInfo} from './retry.js';
 import {deliveryState,deliveryReady,executionStatus} from './review-state.js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -114,33 +115,26 @@ export function completionClock(s){
 
 // Only describe this registration. Never spread task, worktree or mail objects
 // into the diagnostic response: they can contain prompts, paths and credentials.
-const name=id=>id==='@plan'?'@coordinator':id==='@user'?'你':'@'+id;
-function taskReason(t,s,stage){
+function taskReason(t,s,stage,byId){
   if(stage==='returned')return '退回修改，等待正式复验';
   if(stage==='blocked')return executionStatus(t)==='unknown'?'复核受阻，旧记录无法确认执行结果':'复核受阻，请检查本轮证据';
   if(stage==='failed'||t.status==='failed')return '执行失败，请在成员详情查看错误';
   if(t.status==='stopped')return '已停止';
   if(t.stalled)return '可能停滞，已超过 '+(s.stallSeconds??180)+' 秒没有新活动';
   if(t.status!=='queued')return ({starting:'正在启动',running:'执行中',stopping:'正在停止'})[t.status]||'状态未确认';
-  if(s.paused)return '调度已暂停';
-  const {kind,targets=[],mailTurns}=t.waiting||{};
-  const who=targets.map(name).join('、');
-  return ({busy:'等 '+who+' 结束通信再复核',dependency:'等 '+who+' 完成任务',blocked:'上游 '+who+' 尚未完成，请查看成员详情',
-    discarded:who+' 的工作树已丢弃',mail:'等 '+who+' 回信',review:'等 '+who+' 复核',
-    workspace:'等 '+who+' 释放工作区',disconnected:'等 Codex 重新连接',
-    budget:mailTurns?'回信还差 '+mailTurns+' 轮':'等待可用轮次',rate:'限流中，等待恢复',
-    limit:'等空出并发名额'})[kind]||'等待调度';
+  return waitInfo(t,{byId},s.paused).text;
 }
 
 export function diagnose(s,{shared,panelCount,local=false}){
   const backend=local?'local':s.connection==='idle'?'idle':s.connection==='ready'?'ready':
     s.connection==='正在连接'?'connecting':'disconnected';
   const members=[s.planner,...s.tasks].filter(Boolean);
+  const byId=new Map(members.map(t=>[t.id,t]));
   const tasks=[],reviews=[],files=[],mail=[];
   for(const t of members){
     const {stage,ready}=deliveryState(t);
     if(!ready){
-      const reason=taskReason(t,s,stage);
+      const reason=taskReason(t,s,stage,byId);
       tasks.push({id:t.id,status:executionStatus(t),stalled:!!t.stalled,reason});
       if(stage&&stage!=='passed')
         reviews.push({id:t.id,stage,reason:stage==='checking'?'复核进行中':reason});
@@ -155,7 +149,7 @@ export function diagnose(s,{shared,panelCount,local=false}){
   }
   for(const m of s.messages||[]){
     if(!['queued','delivering'].includes(m.status))continue;
-    const target=members.find(t=>t.id===m.to);
+    const target=byId.get(m.to);
     let reason;
     if(m.stalled)reason='回信可能停滞，请检查收件人';
     else if(m.status==='delivering')reason=m.accepted||m.deliveredAt!=null?'已送达，等答复':'等待投递确认';
@@ -168,7 +162,7 @@ export function diagnose(s,{shared,panelCount,local=false}){
   }
   for(const {from,to} of s.pendingProgress||[])mail.push({from,to,status:'pending',reason:'暂存，等确认分工或发件轮次'});
   const executionPending=needsExecution(s),panelHeld=needsPanel(s);
-  const active=tasks.some(t=>['running','starting','stopping'].includes(t.status));
+  const active=tasks.some(activeTask);
   const trouble=tasks.some(t=>t.status==='failed'||t.stalled)||reviews.some(r=>['blocked','returned','failed'].includes(r.stage));
   const seconds=s.idleSeconds??3600;
   const unverified=files.some(f=>f.count===null);

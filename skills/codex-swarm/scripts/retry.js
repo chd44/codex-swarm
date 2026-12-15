@@ -5,6 +5,40 @@ function reservedRechecks(tasks,excluded){
   return tasks.filter(t=>t.status==='queued'&&t.recheckReserved&&!excluded?.has(t.id)).length;
 }
 
+const handle=id=>id==='@plan'?'@coordinator':id==='@user'?'你':'@'+id;
+
+// Live reasons come from the scheduler. A recorded frame may only have dependencies.
+function waitInfo(t,{byId,blocked,pending:waitingFor},paused){
+  if(t.status!=='queued')return null;
+  const {kind,targets=[],mailTurns}=t.waiting||{};
+  const reasons=[],names=ids=>ids.map(handle).join('、');
+  const add=(code,ids,text)=>{
+    const reason={kind:code,ids,text};
+    if(code===kind)reasons.unshift(reason);
+    else reasons.push(reason);
+  };
+  if(kind==='disconnected')add('schedule',[],'等待 Codex 重新连接');
+  else{
+    const deps=waitingFor?.(t)||[];
+    const broken=kind==='blocked'?targets:deps.filter(id=>blocked.has(id));
+    const pending=kind==='dependency'?targets:deps.filter(id=>!blocked.has(id));
+    if(kind==='discarded')add('blocked',targets,'上游 '+names(targets)+' 的工作树已丢弃，需重跑或修改依赖');
+    else if(broken.length)add('blocked',broken,'上游 '+names(broken)+' 没有完成，需先重跑');
+    if(paused||kind==='paused')add('paused',[],'调度已暂停');
+    if(pending.length)add('task',pending,'等 '+names(pending)+' 的任务完成');
+  }
+  if(!reasons.length){
+    const why=kind||(t.waitingMail?.length?'mail':'slot');
+    const ids=why==='mail'&&!targets.length?t.waitingMail||[]:targets,who=names(ids);
+    const text={busy:'等 '+who+' 结束通信再复核',mail:'等 '+who+' 回信',workspace:'等 '+who+' 完成共享目录写入',
+      review:ids.some(id=>byId.get(id)?.reviewRequired)?'请为 '+who+' 添加只读验收成员':'等 '+who+' 完成验收',
+      budget:mailTurns?'处理回信还差 '+mailTurns+' 轮，请打开用量保护':'当前轮次预算不足，请核对复验预留和用量保护',
+      rate:'服务限流，等待恢复派单',limit:'等待自设并发上限腾出位置'}[why];
+    add(text?why:'schedule',ids,text||'等待调度');
+  }
+  return {kind:reasons[0].kind,reasons,text:reasons.map(r=>r.text).join('；')};
+}
+
 function dependents(tasks){
   const children=new Map(tasks.map(t=>[t.id,[]]));
   for(const t of tasks)for(const id of t.dependencies||[])children.get(id)?.push(t);
@@ -67,4 +101,4 @@ function retryImpact(tasks,target,mail){
   return {affected,reset,running,involved,delivering,superseded,retained};
 }
 
-if(typeof module!=='undefined')module.exports={dependencyView,activeTask,chainOf,reservedRechecks,dependencyOrder,retryImpact};
+if(typeof module!=='undefined')module.exports={waitInfo,dependencyView,activeTask,chainOf,reservedRechecks,dependencyOrder,retryImpact};

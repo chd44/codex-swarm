@@ -1,4 +1,5 @@
 import {test} from 'node:test';
+import {reviewStage} from '../skills/codex-swarm/scripts/review-state.js';
 import assert from 'node:assert/strict';
 import {spawn,spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
@@ -1086,4 +1087,19 @@ test('saved status distinguishes an independent check from primary completion',c
   assert.equal(s.reviews.blankCopy.stage,'blocked');
   assert.equal(s.reviews.badLegacy.stage,'blocked');
   assert.equal(s.reviews.miss.stage,'blocked');assert.equal(s.reviews.legacy.stage,'passed');
+});
+
+test('offline review revisions distinguish an absent field from explicit null',ctx=>{
+  const dir=mkdtempSync(path.join(tmpdir(),'swarm-revisions-'));
+  ctx.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const tasks=[],versions=[{},{revision:null},{revision:'r'},{revision:'other'}];
+  for(const key of ['snapshot','checkEvidence'])for(const turn of [{},{turn:'current'}])
+    for(const verdict of versions)for(const record of versions)for(const kind of ['pass','return','blocked'])
+      tasks.push({id:'v'+tasks.length,status:'done',reviewOf:'w',...turn,verdict:{kind,...turn,...verdict},
+        [key]:{...record,commands:[{exitCode:0,status:'completed'}]}});
+  writeFileSync(path.join(dir,'state.json'),JSON.stringify({tasks}));
+  const p=spawnSync('python3',['-B',launcher,'--status',dir],{encoding:'utf8'});
+  assert.equal(p.status,0,p.stderr);
+  const {reviews}=JSON.parse(p.stdout);
+  for(const t of tasks)assert.equal(reviews[t.id].stage,reviewStage(t),JSON.stringify(t));
 });

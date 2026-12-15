@@ -75,15 +75,15 @@ export class Codex extends EventEmitter {
 
 const textInput = text => [{type:'text',text}];
 const maxTasks = 20;
-function validateMember(id,workspace){
+function validateMemberId(id){
   if(typeof id!=='string'||!/^[a-zA-Z0-9_-]+$/.test(id)||['all','coordinator'].includes(id))
     throw Error('成员编号只能包含英文、数字、下划线和连字符；all 和 coordinator 为保留名称');
-  if(workspace!=null&&!['inherit','read-only','worktree'].includes(workspace))throw Error('未知工作区类型');
 }
-export function validatePlan(tasks) {
-  if (!Array.isArray(tasks) || !tasks.length || tasks.length>maxTasks) throw Error('任务数量须为 1–20 项');
+export function validatePlan(tasks,partial=false) {
+  if (!Array.isArray(tasks) || (!partial&&!tasks.length) || tasks.length>maxTasks) throw Error('任务数量须为 1–20 项');
   const ids=new Set(tasks.map(t=>t.id));
   if(ids.size!==tasks.length) throw Error('任务编号重复');
+  if(partial)return; // A streamed plan can still refer to members that haven't arrived.
   for(const t of tasks) {
     if(typeof t.id!=='string'||!t.id.trim()||typeof t.title!=='string'||!t.title.trim()||typeof t.instruction!=='string'||!t.instruction.trim()||!Array.isArray(t.dependencies)) throw Error('任务缺少编号、标题、要求或依赖');
     if(t.dependencies.some(d=>!ids.has(d))) throw Error('依赖指向不存在的任务');
@@ -124,8 +124,10 @@ export class Swarm {
     }
   }
   memberFields(fields){
-    if(fields.role!=null && !planSchema.properties.tasks.items.properties.role.enum.includes(fields.role))throw Error('未知工蜂形象');
-    if(fields.assignment!=null && !['worker','verifier'].includes(fields.assignment))throw Error('未知成员职责');
+    const allowed=planSchema.properties.tasks.items.properties;
+    if(fields.workspace!=null&&!allowed.workspace.enum.includes(fields.workspace))throw Error('未知工作区类型');
+    if(fields.role!=null&&!allowed.role.enum.includes(fields.role))throw Error('未知工蜂形象');
+    if(fields.assignment!=null&&!allowed.assignment.enum.includes(fields.assignment))throw Error('未知成员职责');
     return this.s.mode==='read-only'?'inherit':fields.workspace||'inherit';
   }
   checkStalls(now=Date.now()){
@@ -293,11 +295,9 @@ export class Swarm {
   // authorize dependent work or writes. In-flight task objects own the RPC state.
   planTasks(plan,partial){
     const specs=expandPlan(plan,partial,this.s.goal);
-    if(!partial)validatePlan(specs);
-    if(specs.length>maxTasks||new Set(specs.map(x=>x.id)).size!==specs.length)
-      throw Error('成员重复或超出上限');
+    validatePlan(specs,partial);
     const prepared=specs.map(x=>{
-      validateMember(x.id,x.workspace);
+      validateMemberId(x.id);
       const workspace=this.memberFields(x);
       const settings=this.memberSettings(x.model,x.effort);
       // Compare the assignment, not the runtime model/effort after a reroute.
@@ -587,7 +587,8 @@ export class Swarm {
     }
     source.reviewAssigned=helper.id;
     for(const t of this.s.tasks){
-      if(t.status==='queued'&&t.reviewOf!==source.id&&t.dependencies.includes(source.id)){
+      // Joint dependencies name ordered Git inputs. holds() already waits for this helper.
+      if(t.status==='queued'&&t.checkKind!=='combined'&&t.reviewOf!==source.id&&t.dependencies.includes(source.id)){
         t.dependencies=[...t.dependencies,helper.id];
         this.log(t,'等待增援复核结果','edit');
       }
@@ -610,7 +611,7 @@ export class Swarm {
       const used=new Set([...this.s.tasks.map(t=>t.id),...(this.s.removedIds||[])]);
       let specs;
       if(a.op==='add_batch'){
-        validateMember(a.prefix,a.workspace);
+        validateMemberId(a.prefix);
         if(a.goals!=null && a.count!=null)throw Error('请选择多行子目标或数量');
         const goals=typeof a.goals==='string'?a.goals.split(/\r?\n/).map(s=>s.trim()).filter(Boolean):a.goals;
         if(goals!=null && (!Array.isArray(goals)||goals.some(g=>typeof g!=='string'||!g.trim())))
@@ -631,7 +632,7 @@ export class Swarm {
         specs=[{id,title:a.title,instruction:a.instruction}];
       }
       const additions=specs.map(spec=>{
-        validateMember(spec.id,a.workspace);
+        validateMemberId(spec.id);
         if(used.has(spec.id))throw Error('成员编号已使用：'+spec.id);
         return this.task({...spec,workspace:this.memberFields(a),assignment:a.assignment||'worker',
           role:a.role||'worker',dependencies:a.dependencies||[],...this.memberSettings(a.model,a.effort)});
@@ -725,7 +726,6 @@ export class Swarm {
       const deps=a.dependencies??t.dependencies;
       validatePlan(this.s.tasks.map(x=>x===t?{...x,dependencies:deps}:x));
       const workspace=a.workspace??t.workspace??'inherit';
-      if(!['inherit','read-only','worktree'].includes(workspace))throw Error('未知工作区类型');
       if(t.worktree && workspace!==t.workspace)throw Error('请先处理已有工作树');
       const edit={...t,workspace:this.memberFields({...a,workspace}),instruction:a.instruction,...settings,
         assignment:a.assignment||t.assignment||(t.role==='verifier'?'verifier':'worker'),role:a.role||t.role,dependencies:deps};

@@ -384,3 +384,10 @@ test('review card keeps approval and command results after clearing a verified c
   ui.reviewCard(writer,[check]);
   assert.match(labels.join(' '),/已合回.*复核通过.*1 项检查.*退出码 0/);
 });
+
+test('a replay without a recorded wait keeps the upstream blocker ahead of a pause',()=>{
+  const {waitInfo,memberView}=hive();
+  const t=member('next','queued',{dependencies:['a']});
+  const wait=waitInfo(t,memberView([member('a','failed'),t]),true);
+  assert.deepEqual(plain(wait.reasons.map(r=>r.kind)),['blocked','paused']);
+});

@@ -373,7 +373,7 @@ def check_stage(t):
         return 'failed'
     snapshot = t.get('snapshot')
     record = snapshot if snapshot is not None else t.get('checkEvidence') or {}
-    if v.get('turn') != t.get('turn') or ((snapshot is not None or 'revision' in record) and v.get('revision') != record.get('revision')):
+    if v.get('turn') != t.get('turn') or ((snapshot is not None or 'revision' in record) and v.get('revision', ...) != record.get('revision', ...)):
         return 'blocked'
     if v.get('kind') == 'return':
         return 'returned'

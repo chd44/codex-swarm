@@ -1044,3 +1044,28 @@ test('reviewers get the actual change list and know the export has no Git HEAD',
     assert.ok(long.includes('"99.mjs"')&&!long.includes('"100.mjs"'));
   }
 });
+
+for(const outcome of ['first','last','return','changed'])test('joint sources stay ordered during reinforcement: '+outcome,async ctx=>{
+  const f=await combined(ctx,{maxReworks:0}),[a,b,joint]=f.s.tasks;
+  f.put(f.dirs()[1],'tracked','first');f.put(f.dirs()[2],'second','second');
+  await f.finish(a,'@coordinator 请求增援 单独核查 A');
+  await f.finish(f.h.mailroom.jobs.get('@plan'),'增援 核查 A');
+  const helper=f.s.tasks.at(-1);
+  assert.equal(helper.reviewOf,'a');
+  if(outcome!=='first')await f.finish(b);
+  assert.equal(joint.status,'queued');
+  await vote(f,helper,outcome==='return'?'退回':'通过');
+  if(outcome==='first'){assert.equal(joint.status,'queued');await f.finish(b);}
+  assert.deepEqual(joint.dependencies,['a','b']);
+  const diff=()=>f.h.action({op:'worktree_diff',id:'a'});
+  if(outcome==='return'){
+    assert.equal(joint.status,'queued');assert.equal((await diff()).canApply,false);
+    await f.h.action({op:'retry',id:helper.id});await settle();
+    assert.equal(joint.status,'queued');await vote(f,helper,'通过');
+  }
+  assert.equal(joint.status,'running',joint.error);
+  assert.deepEqual(joint.snapshot.parts.map(p=>p.id),['a','b']);
+  if(outcome==='changed')f.put(f.dirs()[1],'tracked','edited');
+  await vote(f,joint,'通过');
+  assert.equal((await diff()).canApply,outcome!=='changed');
+});
