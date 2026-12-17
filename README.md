@@ -1,32 +1,34 @@
-# codex-swarm · v1.9.4
+# Codex Swarm
 
-## Local 1.9.4 preview · Blocked work and follow-ups
+[简体中文](README.zh-CN.md) · [Quick start](#quick-start) · [Strategy guide](#choosing-a-strategy) · [Demos](docs/DEMOS.md) · [Changelog](CHANGELOG.md)
 
-Ordinary workers flag incomplete work on the first line with `[环境受阻]`, `[部分完成]`, `[等待协助]` or `[执行失败]`. Resolve the issue before retrying. A pilot checks shared browser prerequisites before matching workers start. Review verdicts remain separate from later replies. Resend rejected coordinator mail after recovery. Check evidence before repeating an unacknowledged request. Live coordinator follow-ups omit unchanged summaries and reload them on session restore.
+**Plan, test and review work from one Codex chat.** Give Codex a goal and it explains how it will handle the work. When a team starts, click a bee in the local pixel-art hive to see its instructions, changes and review history. You decide which patches to apply to your checkout.
 
-[简体中文](README.zh-CN.md) · [Install](#quick-start) · [Download the skill ZIP](https://github.com/chd44/codex-swarm/releases/download/v1.8.0/codex-swarm-v1.8.0.zip) · [Release notes](https://github.com/chd44/codex-swarm/releases/tag/v1.8.0) · [Changelog](CHANGELOG.md) · [Roadmap](#roadmap)
+> **Trying 1.9.4?** [Install from main](#quick-start) for automatic team selection and browser checks. The [published ZIP](https://github.com/chd44/codex-swarm/releases/tag/v1.8.0) is still v1.8.0.
 
-**Run a team of Codex agents from one chat.** Give the queen a goal. She splits the work, and a local pixel-art hive shows who is building, testing or waiting for a reply. Select a bee to follow its handoffs.
+## Who works on your request?
 
-**v1.9.2 · Local build** Group ordinary checks and isolate high-risk algorithms. Reviews distinguish environment, test script, deliverable and unknown failures. A verified, explicitly attributed text return such as `复核 退回 [小修:dev:命名] evidence` can send naming or formatting corrections to the original contributor and recheck affected results within existing limits. Consumed results and joint worktree decisions still require manual handling.
+| Ask Codex to… | What happens |
+| --- | --- |
+| Rewrite a login error message | **Direct** · The current chat edits and checks the copy without starting a team. |
+| Fix duplicate charges after a reconnect | **One writer, two independent checks** · A fresh session tries to break the fix. Another runs the project's regression tests on the same snapshot. |
+| Build two substantial storage adapters against an agreed interface | **Parallel development** · When the work can overlap enough to justify coordination and resources allow, the queen assigns separate Git worktrees. Reviewers can test the changes together. |
 
-**v1.9.1 · Local build** For new skill goals the current chat explains and handles work directly when delegation adds little. No separate pricing call. Say “force a team” to insist on a hive. Navigation, follow-ups and direct CLI launches are unchanged. The queen keeps the chat settings and prefers available Sol for code, Terra for visual tasks, Luna for routine organization and Astra for hard reasoning. Explicit choices take priority.
+Try a read-only run to see how one agent checks another's findings. Live runs use your Codex account quota.
 
-**v1.9.0 · Local build** The panel distinguishes returned work, blocked reviews and execution errors. Retry previews and execution share the same rules. Independent checks still require evidence for the current revision. Public download links still point to v1.8.0.
+```text
+$codex-swarm Find one edge case this project is likely to miss. Have another agent verify it independently. Include file locations and reproduction steps. Keep the project read-only.
+```
 
-**v1.8.4 · Local build** The queen explains the review decision and chooses staffing based on risk. Small fixes can use self-tests. Core logic, complex refactors, error-prone results and requested checks require independent evidence. Reviewers can test related worktrees together in an isolated snapshot. Download links still point to the public v1.8.0 release.
+## When a task stalls
 
-**v1.8.3 · Local build** Open **选择模型并重跑** to see which tasks will requeue, which results will be cleared and how many extra worker turns to expect. Opening or cancelling the preview leaves the run untouched. The downloads below still refer to the published v1.8.0.
+- **Can the browser start?** One worker checks the shared browser setup before others in the group begin.
+- **Can the next task proceed?** A worker reporting blocked or partial work holds up dependent tasks. Follow-up messages stay separate from formal review decisions.
+- **What will a retry reset?** Open **选择模型并重跑** to preview affected tasks, cleared results and estimated extra turns. Cancel to leave the run unchanged.
 
-**v1.8.2** The queen splits long tasks by feature and file owner. With agreed interfaces and a committed baseline, independent worktrees can develop features and tests together. Dependencies pass reports across worktrees. Integration checks require visible code. Routine completion needs no mail. Report original work and verification separately.
+## Watch a fix go through review
 
-**New in v1.8.0** · Open [数据管理](#workspace-storage-v180) on the management panel to find the largest hives, pin important records and preview what you can remove. The default retention period is 30 days. **Expiry never deletes files automatically.**
-
-**Upgrading from v1.7.0?** A compatible panel service can keep showing the previous UI. Finish pending tasks, messages and reviews, then let the old service close. Use `$codex-swarm 历史` to find the hive and `$codex-swarm 打开 <ID>` to reopen it with the new UI.
-
-**Shared panels** · Chats keep separate panels and share one local service. In a browser test, opening 23 simulated histories across four workspaces used **one listener and zero Codex backends**. A follow-up wakes just the selected hive. [How sharing and sleep work](#shared-panels)
-
-In the v1.4.0 demo below, reviewers test an isolated copy of a builder’s changes. They return failing cases to the builder, then test the new revision. **You decide whether to apply the patch.**
+This recorded v1.4.0 run follows eight agents as they repair and retest shipping and storage fees in a sandbox.
 
 ![Eight Codex workers review shipping and storage fees. Six reviewers catch four errors. After the builders exchange totals, all 18 tests pass on recheck.](docs/media/review-en.gif)
 
@@ -42,22 +44,22 @@ Open the downloaded HTML in a browser. Select **Replies** or click a bee, change
 
 You need macOS, Linux or WSL, Node.js 18+, Python 3.10+ and a signed-in Codex CLI on your PATH with `codex app-server` support. Snapshot review needs Git and at least one commit. No npm or pip dependencies are required.
 
-**Choose one installation method.** If Codex already lists this skill, [check the existing installation](#ways-to-run) before upgrading.
+**Choose 1 or 3 for main, or 2 for the published release.** If Codex already lists this skill, [check the existing installation](#ways-to-run) before upgrading.
 
 **Before upgrading**, back up your previous skill outside the discovery directory and keep the project’s `work/codex-swarm/` history. If you still run v1.5.0, let tasks, message delivery and reviews finish, then close completed runs from their old panels. That service needs to exit before the new one can take over.
 
 1. **From Codex** with the skill installer available, send the following message.
-   > Use $skill-installer to install https://github.com/chd44/codex-swarm/tree/v1.8.0/skills/codex-swarm
-2. **From the [standalone ZIP](https://github.com/chd44/codex-swarm/releases/download/v1.8.0/codex-swarm-v1.8.0.zip)**, extract the single `codex-swarm` folder into `~/.agents/skills/`. The file `~/.agents/skills/codex-swarm/SKILL.md` should exist. The runtime and art are included. [SHA-256 checksums](https://github.com/chd44/codex-swarm/releases/download/v1.8.0/SHA256SUMS.txt)
+   > Use $skill-installer to install https://github.com/chd44/codex-swarm/tree/main/skills/codex-swarm
+2. **From the [v1.8.0 standalone ZIP](https://github.com/chd44/codex-swarm/releases/download/v1.8.0/codex-swarm-v1.8.0.zip)**, extract the single `codex-swarm` folder into `~/.agents/skills/`. The file `~/.agents/skills/codex-swarm/SKILL.md` should exist. The runtime and art are included. [SHA-256 checksums](https://github.com/chd44/codex-swarm/releases/download/v1.8.0/SHA256SUMS.txt)
 3. **From source**, use the commands below. Keep the checkout in place because the installer links to it.
 
 ```sh
-git clone --depth 1 --branch v1.8.0 https://github.com/chd44/codex-swarm.git
+git clone --depth 1 --branch main https://github.com/chd44/codex-swarm.git
 cd codex-swarm
 python3 install.py codex
 ```
 
-**Verify the installed copy.** Run the command for your installation method. It should print `codex-swarm 1.8.0` without starting workers. This identifies the launcher. A compatible panel may still run an earlier version.
+**Verify the installed copy.** Run the command for your installation method. Expect `codex-swarm 1.9.4` from current main or `codex-swarm 1.8.0` from the release ZIP. This starts no workers. This identifies the launcher. A compatible panel may still run an earlier version.
 
 ```sh
 # Skill installer, using its default destination
@@ -116,7 +118,15 @@ For new skill goals, the current chat judges shared logic, separately deliverabl
 
 The CLI consumes these facts through `--strategy auto` and does not interpret free text. Use `--shared-core`, `--parallel-units N`, `--heavy-units H` (defaults to zero) and `--needs-review` as appropriate. Missing the speed threshold keeps any required independent checks. New snapshot reviews record nonblocking suggestions and require a concrete contract, expected behavior and observed behavior before automatic defect repair. Add `--explain-route` to preview without creating a run. Forced choices are `--strategy direct`, `--strategy independent` and `--strategy swarm`. Direct returns control to the calling chat. The original `--goal` command without strategy options still launches a hive.
 
-## Local 1.9.3 preview · One writer and isolated checks
+Preview direct work, an edit with a shared core, and a parallel read-only task from a source checkout. These examples only explain the choice. Replace the sample test with a real project command before launching.
+
+```sh
+python3 scripts/swarm.py --explain-route --write
+python3 scripts/swarm.py --explain-route --write --shared-core --regression 'node tests/pagination.js'
+python3 scripts/swarm.py --explain-route --parallel-units 3 --heavy-units 2
+```
+
+## One writer and isolated checks
 
 Use this route for coupled Git edits. Replace the example with a committed test that can run in a read-only checkout of the proposed changes.
 
@@ -163,6 +173,8 @@ In the [eight-worker replay](https://github.com/chd44/codex-swarm/releases/downl
 - Early reads count toward usage. An interrupted or inconsistent plan stops pending work and keeps earlier deliveries in the timeline. Let active reads finish or stop them before explicitly retrying the queen. Replanning can consume additional turns.
 
 ## Message delivery and recovery
+
+Ordinary workers flag incomplete work on the first line with `[环境受阻]`, `[部分完成]`, `[等待协助]` or `[执行失败]`. Resolve the issue before retrying. A pilot checks shared browser prerequisites before matching workers start. Review verdicts remain separate from later replies. Resend rejected coordinator mail after recovery. Check evidence before repeating an unacknowledged request. Live coordinator follow-ups omit unchanged summaries and reload them on session restore.
 
 - **Inline messages.** The service supplies a unique ID with each message added to an active turn. The recipient can reply on a separate final line using `回执 <id> <answer>`, with the supplied ID. A confirmed injection and matching reply produce `handled` and `receipt: true`. The main task report stays separate. A finished turn without a matching reply shows `delivered` (已送达 · 未回执). This state ends the wait without spending another turn. A dedicated reply turn can answer its own letter directly.
 - **After a restart.** Check `python3 scripts/swarm.py --status <run-directory>`. Entries in `pendingProgress` await validation. Validated, queued messages follow the usual pause, dependency and budget rules. Messages to unknown recipients and pending sends from an interrupted plan appear in `unsent`. Review or copy the original in 总览. A delivery with an uncertain outcome is flagged for review. The engine never automatically resends it or forwards provisional mail into a new plan.
