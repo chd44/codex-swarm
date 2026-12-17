@@ -1,5 +1,47 @@
 # Codex Swarm · Replay gallery / 回放图集
 
+<a id="pagination"></a>
+
+## v1.9.4 · One writer, two checks / 一人开发，两次验收
+
+[Offline walkthrough / 双语离线演示](https://github.com/chd44/codex-swarm/releases/download/v1.9.4/codex-swarm-1.9.4.html) · [English GIF](media/v194-en.gif) · [中文 GIF](media/v194-zh.gif)
+
+![Pagination review / 分页验收](media/v194-zh.gif)
+
+This six-step walkthrough uses the 1.9.4 panel with a real run’s saved events. It shortens the goal, hides local identifiers and adds captions. The retry and Diff screens were opened on an offline copy. No retry or merge was submitted. Download the HTML and open it locally to step through the screenshots, switch languages or play them automatically.
+
+六步演示使用 1.9.4 看板重放真实记录，精简目标、隐藏本机标识并配上字幕。重跑预览和代码差异在离线副本中打开，没有提交重跑或合回。下载 HTML 后可切换语言、自动播放或用左右键逐步查看。每步停留时间与实际耗时无关。
+
+### Reproduce / 复现
+
+In a **new empty folder** with Git identity configured, run the following setup. The first check intentionally fails on 0, 10 and 20. / 在已配置 Git 身份的空目录执行。第一次测试会在 0、10、20 条时失败。
+
+```sh
+git init
+echo 'work/' > .gitignore
+echo 'module.exports = (n, size) => Math.floor(n / size) + 1;' > pages.js
+cat > check.js <<'EOF'
+const pages = require('./pages')
+const rows = [[0,0],[1,1],[9,1],[10,1],[11,2],[19,2],[20,2],[21,3]]
+const count = rows.filter(([n,want])=>pages(n,10)===want).length
+console.log(count+'/8')
+process.exitCode = count===8 ? 0 : 1
+EOF
+git add pages.js check.js .gitignore
+git commit -m 'Pagination exercise'
+node check.js
+```
+
+After installing the ZIP, run this in the same folder. This uses live Codex turns. / 安装 ZIP 后在同一目录运行，会消耗 Codex 额度。
+
+```sh
+python3 ~/.agents/skills/codex-swarm/scripts/swarm.py --workspace . --strategy auto --write --needs-review --regression 'node check.js' --max-reworks 1 --turn-budget 6 --goal '修复 pages.js 的总页数函数，输入为非负安全整数总条数和正安全整数每页大小。零条返回零，整页不多算，余数另起一页。只修改 pages.js，保持接口。用中文简短报告。'
+```
+
+The recorded patch used `Math.ceil(n / size)` and passed 8/8 in the reviewed copy. The original keeps reporting 5/8 until you apply the patch. / 这次修复用向上取整，验收副本通过 8/8，未合回前原目录仍为 5/8。
+
+---
+
 ## v1.4.0 · Two teams compare notes and recheck fixes / 两组返工与跨组回信
 
 **[Download the bilingual offline player / 下载双语离线回放](https://github.com/chd44/codex-swarm/releases/download/v1.4.0/codex-swarm-review.html)** · [Evidence / 逐项数据](REVIEW.md#eight-bees)

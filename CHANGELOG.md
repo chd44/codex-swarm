@@ -1,6 +1,10 @@
 # Changelog / 更新记录
 
-## v1.9.4 · Local preview / 本地预览
+## v1.9.4 · 2026-12-17
+
+[Demo / 实跑演示](docs/DEMOS.md#pagination) · [ZIP](https://github.com/chd44/codex-swarm/releases/download/v1.9.4/codex-swarm-v1.9.4.zip)
+
+Includes the changes since v1.8.0 listed below. / 包含下方自 v1.8.0 以来的各项改动。
 
 - 普通工蜂标明受阻后不再放行下游，同组浏览器任务先验证环境。
 - 蜂后给失败成员的指令明确退回。补测与原判分列，优先核对同轮最终回执，同会话减少重复摘要。

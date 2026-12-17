@@ -4,7 +4,7 @@
 
 **在一个 Codex 聊天里完成分工、验收和代码审阅。** 给出目标，Codex 会先解释这次工作适合怎么做。组队后，你可以在本机像素蜂巢里点开每只工蜂，查看它收到了什么、改了哪些文件、谁验证过结果。隔离开发的改动由你决定是否合回。
 
-> **想体验 1.9.4？** [从 main 安装](#快速安装)可使用下方的自动分工和浏览器预检。[已发布的 ZIP](https://github.com/chd44/codex-swarm/releases/tag/v1.8.0) 仍是 v1.8.0。
+**v1.9.4** · [下载技能 ZIP](https://github.com/chd44/codex-swarm/releases/download/v1.9.4/codex-swarm-v1.9.4.zip) · [安装说明](#快速安装) · [离线看演示](https://github.com/chd44/codex-swarm/releases/download/v1.9.4/codex-swarm-1.9.4.html)
 
 ## 给一个目标，看看谁来做
 
@@ -20,46 +20,40 @@
 $codex-swarm 找出这个项目最容易漏测的一个边界条件。让另一位成员独立核对，给出文件位置和复现步骤。全程只读。
 ```
 
+## v1.9.4 实测 · 为什么刚好 10 条记录会出现第 2 页？
+
+每页 10 条，旧代码总是多加一页。开发岗在独立工作目录里修复公式，盲审岗用精确整数运算核对了 14,900 组输入，回归岗再跑原有测试。**同一版代码通过两次验收，固定用例从 5/8 提升到 8/8。** 示例主目录保留原样。
+
+![v1.9.4 分页实测，从单人开发、独立盲审、固定回归到重跑预览和代码审阅](docs/media/v194-zh.gif)
+
+[下载双语离线演示](https://github.com/chd44/codex-swarm/releases/download/v1.9.4/codex-swarm-1.9.4.html) · [复现实验](docs/DEMOS.md#pagination) · [验收规则](docs/REVIEW.md)
+
 ## 任务卡住时，看板能告诉你什么
 
 - **浏览器能启动吗？** 同组多人要操作浏览器时，先派一人检查环境。通过后再放行同组成员。
 - **哪些结果可以继续用？** 工蜂报告受阻或只完成一部分时，依赖它的任务会等待。补测回信和正式验收结论分开显示。
 - **重跑会影响谁？** 点「选择模型并重跑」可先查看要重做的任务、会清空的结果和预计新增轮次，取消预览不会改变进度。
 
-## 看一次真实返工
-
-下面是 v1.4.0 的历史演示。八只工蜂在隔离项目中修复并复验运费和仓储费规则。
-
-![八只工蜂验收运费和仓储费。六只复核蜂找出四处错误，两只实现蜂返工后互相核对金额，复验 18 项全部通过。](docs/media/review-zh.gif)
-
-**看左侧的 01 和 02 号。** 它们分别修正运费和仓储费规则，再给对方发信核对同一笔订单。两封回信的编号都对上了，算出的合计都是 **9 元**。六只复核蜂又测了一遍，结果从 **14/18 提升到 18/18**。
-
-[下载交互回放](https://github.com/chd44/codex-swarm/releases/download/v1.4.0/codex-swarm-review.html) · [竖版 GIF](https://github.com/chd44/codex-swarm/releases/download/v1.4.0/review-mobile-zh.gif) · [逐项核验记录](docs/REVIEW.md#eight-bees) · [更多演示](docs/DEMOS.md)
-
-下载 HTML 后用浏览器打开。点「回信」可以直接看两组如何核对金额，也可以点选工蜂、切换倍速、下载 GIF。回放支持中英文切换，断网也能看，不消耗 Codex 额度。
-
-*这是一次真实调用 Codex 的隔离练习，首版预置了 4 个边界错误。共 8 只工蜂参与，峰值 6 只同时运行。30 秒 GIF 压缩了等待，实际耗时 88.01 秒，含人工调整轮次上限的时间。示例主目录保持原样。*
-
 ## 快速安装
 
 准备 macOS、Linux 或 WSL、Node.js 18+、Python 3.10+，并确保终端能找到已登录且支持 `codex app-server` 的 Codex CLI。使用快照验收还需要 Git，项目要有至少一次提交。无需安装 npm 或 pip 依赖。
 
-**体验新版请选择方式 1 或 3，安装发布版请选择方式 2。** 已经装过的用户请先[确认安装位置](#三种入口)，避免同时加载多份。
+**以下三种方式任选一种，均安装 v1.9.4。** 已经装过的用户请先[确认安装位置](#三种入口)，避免同时加载多份。
 
 **升级前**，先把原技能备份到技能扫描目录之外，保留项目中的 `work/codex-swarm/` 运行记录。若仍在使用 v1.5.0，先等任务、消息投递和复核全部完成，再从旧看板关闭已完成的运行，让旧后台退出。
 
 1. **让 Codex 帮你装。** 在支持技能安装器的聊天里直接发这句话。
-   > 请用 $skill-installer 安装 https://github.com/chd44/codex-swarm/tree/main/skills/codex-swarm
-2. **下载即用。** 下载[v1.8.0 独立技能 ZIP](https://github.com/chd44/codex-swarm/releases/download/v1.8.0/codex-swarm-v1.8.0.zip)，把里面的 `codex-swarm` 文件夹解压到 `~/.agents/skills/`。确认文件位置为 `~/.agents/skills/codex-swarm/SKILL.md`，中间不要多套一层目录。包里已含运行脚本和美术素材。[SHA-256 校验值](https://github.com/chd44/codex-swarm/releases/download/v1.8.0/SHA256SUMS.txt)
+   > 请用 $skill-installer 安装 https://github.com/chd44/codex-swarm/tree/v1.9.4/skills/codex-swarm
+2. **下载即用。** 下载[v1.9.4 独立技能 ZIP](https://github.com/chd44/codex-swarm/releases/download/v1.9.4/codex-swarm-v1.9.4.zip)，把里面的 `codex-swarm` 文件夹解压到 `~/.agents/skills/`。确认文件位置为 `~/.agents/skills/codex-swarm/SKILL.md`，中间不要多套一层目录。包里已含运行脚本和美术素材。[SHA-256 校验值](https://github.com/chd44/codex-swarm/releases/download/v1.9.4/SHA256SUMS.txt)
 3. **从源码安装。** 在终端执行下列命令。安装器会链接到这份源码，请保留克隆目录。
 
 ```sh
-git clone --depth 1 --branch main https://github.com/chd44/codex-swarm.git
+git clone --depth 1 --branch v1.9.4 https://github.com/chd44/codex-swarm.git
 cd codex-swarm
 python3 install.py codex
 ```
 
-**核对实际安装的版本。** 按安装方式选择下面一条命令，当前 main 应输出 `codex-swarm 1.9.4`，发布版 ZIP 应输出 `codex-swarm 1.8.0`。查看版本不会启动工蜂。这里显示的是启动器版本，仍在运行的兼容看板可能显示旧版。
+**核对实际安装的版本。** 按安装方式选择下面一条命令，应输出 `codex-swarm 1.9.4`。查看版本不会启动工蜂。这里显示的是启动器版本，仍在运行的兼容看板可能显示旧版。
 
 ```sh
 # 技能安装器默认路径
@@ -94,13 +88,11 @@ python3 scripts/swarm.py --workspace . --write --max-reworks 1 --turn-budget 4 -
 ```
 
 <details>
-<summary>查看 v1.3.1 任务总览和代码审阅界面</summary>
+<summary>查看 1.9.4 验收总览、重跑预览和代码改动</summary>
 
-下面两张截图使用会话刷新示例数据。点开工蜂的改动，核对补丁再决定是否合回。
-
-![总览列出成员、等待处理的回信和待审阅的改动](docs/media/panel-overview.png)
-
-![审阅对 auth/refresh.ts 的示例修改](docs/media/worktree-diff.png)
+![验收总览](docs/media/v194-overview.png)
+![重跑影响预览](docs/media/v194-retry.png)
+![分页公式改动](docs/media/v194-diff.png)
 
 </details>
 
@@ -159,18 +151,7 @@ python3 scripts/swarm.py --workspace . --write --independent --goal '修正分�
 
 ## 在面板里跟一次交接
 
-打开[八蜂交互回放](https://github.com/chd44/codex-swarm/releases/download/v1.4.0/codex-swarm-review.html)，选择「01 运费实现」。先看 04 号退回「满 100 仍收运费」的问题，再跟着 01 和 02 号的信件核对总价。再点一次 01 号恢复全景。「下载 GIF」会保留选中的工蜂和倍速。
-
-<details>
-<summary>展开看此前的 3 蜂与 15 蜂实测及示例</summary>
-
-- [v1.3.5 派工实测](docs/HANDOFFS.md) · 15 只工蜂在 9.25 秒内全部启动，5 只收件蜂对 10 封信逐一给出匹配回执。
-- [v1.3.1 项目验收](docs/REAL-RUN.md) · 15 只工蜂检查 codex-swarm 自己，18 封留言均已处理。[离线回放](https://github.com/chd44/codex-swarm/releases/download/v1.3.1/codex-swarm-real.html) · [视频](https://github.com/chd44/codex-swarm/releases/download/v1.3.1/swarm-live.mp4)
-- [社区花园实跑](docs/media/garden.gif) · 三只工蜂核对日程、制作开放卡、检查改动。
-- [单蜂追踪操作](docs/media/click-to-follow.gif) · 用购物车示例演示 03 → 08 → 13 的交接过程。
-- [回放图集和测量说明](docs/DEMOS.md) · [未指定人数的派工实测](docs/DEMOS.md#measured)
-
-</details>
+打开「蜂巢与回放」，按时间线依次查看开发、盲审和回归。回到「总览」核对验收版本，再点开发岗的「查看改动 / Diff」。[演示和历史记录](docs/DEMOS.md)
 
 ## 边规划边派工
 

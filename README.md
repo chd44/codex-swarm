@@ -4,7 +4,7 @@
 
 **Plan, test and review work from one Codex chat.** Give Codex a goal and it explains how it will handle the work. When a team starts, click a bee in the local pixel-art hive to see its instructions, changes and review history. You decide which patches to apply to your checkout.
 
-> **Trying 1.9.4?** [Install from main](#quick-start) for automatic team selection and browser checks. The [published ZIP](https://github.com/chd44/codex-swarm/releases/tag/v1.8.0) is still v1.8.0.
+**v1.9.4** · [Download skill ZIP](https://github.com/chd44/codex-swarm/releases/download/v1.9.4/codex-swarm-v1.9.4.zip) · [Install](#quick-start) · [Offline walkthrough](https://github.com/chd44/codex-swarm/releases/download/v1.9.4/codex-swarm-1.9.4.html)
 
 ## Who works on your request?
 
@@ -20,46 +20,40 @@ Try a read-only run to see how one agent checks another's findings. Live runs us
 $codex-swarm Find one edge case this project is likely to miss. Have another agent verify it independently. Include file locations and reproduction steps. Keep the project read-only.
 ```
 
+## v1.9.4 in action · Why is there a second page?
+
+Ten records should fit on one page of ten. The original function always added a page. One agent fixed it in a separate Git worktree, a second checked 14,900 inputs against exact integer arithmetic and a third reran the existing tests. **Both checks passed on the same revision. The suite went from 5/8 to 8/8.** The original checkout stayed unchanged.
+
+![v1.9.4 pagination run with blind review, regression checks, retry preview and patch inspection](docs/media/v194-en.gif)
+
+[Download the bilingual walkthrough](https://github.com/chd44/codex-swarm/releases/download/v1.9.4/codex-swarm-1.9.4.html) · [Reproduce the run](docs/DEMOS.md#pagination) · [Review rules](docs/REVIEW.md)
+
 ## When a task stalls
 
 - **Can the browser start?** One worker checks the shared browser setup before others in the group begin.
 - **Can the next task proceed?** A worker reporting blocked or partial work holds up dependent tasks. Follow-up messages stay separate from formal review decisions.
 - **What will a retry reset?** Open **选择模型并重跑** to preview affected tasks, cleared results and estimated extra turns. Cancel to leave the run unchanged.
 
-## Watch a fix go through review
-
-This recorded v1.4.0 run follows eight agents as they repair and retest shipping and storage fees in a sandbox.
-
-![Eight Codex workers review shipping and storage fees. Six reviewers catch four errors. After the builders exchange totals, all 18 tests pass on recheck.](docs/media/review-en.gif)
-
-**Watch bees 01 and 02.** They fix the shipping and storage rules, then ask each other to check the same order. Both replies carry the right code and total **9 yuan**. Six reviewers check the revised files. The result goes from **14/18 to 18/18**.
-
-[Download the interactive replay](https://github.com/chd44/codex-swarm/releases/download/v1.4.0/codex-swarm-review.html) · [Portrait GIF](https://github.com/chd44/codex-swarm/releases/download/v1.4.0/review-mobile-en.gif) · [Check the run data](docs/REVIEW.md#eight-bees) · [More demos](docs/DEMOS.md)
-
-Open the downloaded HTML in a browser. Select **Replies** or click a bee, change the speed and save a GIF. This bilingual replay works offline without Codex credits. The live management panel is in Chinese.
-
-*Real Codex run on a sandbox project with four seeded boundary errors. Eight workers took part, with up to six active at once. The 30-second GIF condenses 88.01 seconds, including a manual change to the turn limit. The main checkout stayed unchanged.*
-
 ## Quick start
 
 You need macOS, Linux or WSL, Node.js 18+, Python 3.10+ and a signed-in Codex CLI on your PATH with `codex app-server` support. Snapshot review needs Git and at least one commit. No npm or pip dependencies are required.
 
-**Choose 1 or 3 for main, or 2 for the published release.** If Codex already lists this skill, [check the existing installation](#ways-to-run) before upgrading.
+**Choose one of three ways to install v1.9.4.** If Codex already lists this skill, [check the existing installation](#ways-to-run) before upgrading.
 
 **Before upgrading**, back up your previous skill outside the discovery directory and keep the project’s `work/codex-swarm/` history. If you still run v1.5.0, let tasks, message delivery and reviews finish, then close completed runs from their old panels. That service needs to exit before the new one can take over.
 
 1. **From Codex** with the skill installer available, send the following message.
-   > Use $skill-installer to install https://github.com/chd44/codex-swarm/tree/main/skills/codex-swarm
-2. **From the [v1.8.0 standalone ZIP](https://github.com/chd44/codex-swarm/releases/download/v1.8.0/codex-swarm-v1.8.0.zip)**, extract the single `codex-swarm` folder into `~/.agents/skills/`. The file `~/.agents/skills/codex-swarm/SKILL.md` should exist. The runtime and art are included. [SHA-256 checksums](https://github.com/chd44/codex-swarm/releases/download/v1.8.0/SHA256SUMS.txt)
+   > Use $skill-installer to install https://github.com/chd44/codex-swarm/tree/v1.9.4/skills/codex-swarm
+2. **From the [v1.9.4 standalone ZIP](https://github.com/chd44/codex-swarm/releases/download/v1.9.4/codex-swarm-v1.9.4.zip)**, extract the single `codex-swarm` folder into `~/.agents/skills/`. The file `~/.agents/skills/codex-swarm/SKILL.md` should exist. The runtime and art are included. [SHA-256 checksums](https://github.com/chd44/codex-swarm/releases/download/v1.9.4/SHA256SUMS.txt)
 3. **From source**, use the commands below. Keep the checkout in place because the installer links to it.
 
 ```sh
-git clone --depth 1 --branch main https://github.com/chd44/codex-swarm.git
+git clone --depth 1 --branch v1.9.4 https://github.com/chd44/codex-swarm.git
 cd codex-swarm
 python3 install.py codex
 ```
 
-**Verify the installed copy.** Run the command for your installation method. Expect `codex-swarm 1.9.4` from current main or `codex-swarm 1.8.0` from the release ZIP. This starts no workers. This identifies the launcher. A compatible panel may still run an earlier version.
+**Verify the installed copy.** Run the command for your installation method. Expect `codex-swarm 1.9.4`. This starts no workers. This identifies the launcher. A compatible panel may still run an earlier version.
 
 ```sh
 # Skill installer, using its default destination
@@ -94,13 +88,11 @@ python3 scripts/swarm.py --workspace . --write --max-reworks 1 --turn-budget 4 -
 ```
 
 <details>
-<summary>See the v1.3.1 overview and patch review screens</summary>
+<summary>View the 1.9.4 review, retry preview and patch</summary>
 
-These screenshots use sample session-refresh data. Inspect the worker’s patch before applying it to your checkout.
-
-![Overview with worker assignments, pending replies and a patch to review](docs/media/panel-overview.png)
-
-![Worktree review showing a sample change to auth/refresh.ts](docs/media/worktree-diff.png)
+![Review overview](docs/media/v194-overview.png)
+![Retry impact](docs/media/v194-retry.png)
+![Pagination patch](docs/media/v194-diff.png)
 
 </details>
 
@@ -147,18 +139,7 @@ One writer starts at Git HEAD. Two fresh sessions check the same snapshot in ord
 
 ## Follow a handoff
 
-In the [eight-worker replay](https://github.com/chd44/codex-swarm/releases/download/v1.4.0/codex-swarm-review.html), pick **Shipping** (01). Watch 04 send back the failing case for an order of 100, then follow the conversation between 01 and 02. Select 01 again to see the full team. **Save GIF** keeps your selection and speed.
-
-<details>
-<summary>Earlier runs and examples with 3 or 15 workers</summary>
-
-- [v1.3.5 dispatch test](docs/HANDOFFS.md) · All 15 workers started by 9.25 seconds. Five reviewers returned 10 matching receipts for 10 messages.
-- [v1.3.1 project review](docs/REAL-RUN.md) · 15 workers checked codex-swarm and handled 18 messages. [Replay](https://github.com/chd44/codex-swarm/releases/download/v1.3.1/codex-swarm-real.html) · [Video](https://github.com/chd44/codex-swarm/releases/download/v1.3.1/swarm-live.mp4)
-- [Community garden](docs/media/garden.gif) · Three workers checked a schedule, made a card and reviewed the change.
-- [How to follow a bee](docs/media/click-to-follow.gif) · An illustrative cart task goes from 03 to 08 to 13.
-- [Gallery and measurement notes](docs/DEMOS.md) · [A run with no specified team size](docs/DEMOS.md#measured)
-
-</details>
+Open **蜂巢与回放** to follow the writer and both reviewers. Return to **总览** to check the snapshot, then open **查看改动 / Diff** on the writer. [Walkthrough and earlier runs](docs/DEMOS.md)
 
 ## Dispatch during planning
 
