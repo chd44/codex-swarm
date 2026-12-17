@@ -24,7 +24,7 @@ $codex-swarm 找出这个项目最容易漏测的一个边界条件。让另一�
 
 每页 10 条，旧代码总是多加一页。开发岗在独立工作目录里修复公式，盲审岗用精确整数运算核对了 14,900 组输入，回归岗再跑原有测试。**同一版代码通过两次验收，固定用例从 5/8 提升到 8/8。** 示例主目录保留原样。
 
-![v1.9.4 分页实测，从单人开发、独立盲审、固定回归到重跑预览和代码审阅](docs/media/v194-zh.gif)
+![v1.9.4 连续动画，开发岗把代码交给盲审和回归两岗，收到两次通过回执](docs/media/v194-zh.gif)
 
 [下载双语离线演示](https://github.com/chd44/codex-swarm/releases/download/v1.9.4/codex-swarm-1.9.4.html) · [复现实验](docs/DEMOS.md#pagination) · [验收规则](docs/REVIEW.md)
 

@@ -8,9 +8,9 @@
 
 ![Pagination review / 分页验收](media/v194-zh.gif)
 
-This six-step walkthrough uses the 1.9.4 panel with a real run’s saved events. It shortens the goal, hides local identifiers and adds captions. The retry and Diff screens were opened on an offline copy. No retry or merge was submitted. Download the HTML and open it locally to step through the screenshots, switch languages or play them automatically.
+The 18-second animation follows the recorded assignments, snapshot transfers and review decisions in order. It uses the v1.9.4 hive renderer with localized labels and adjusted flight paths. Timing is compressed. Blue folders carry code and green checks carry approvals. Open the offline HTML to pause, scrub or switch languages.
 
-六步演示使用 1.9.4 看板重放真实记录，精简目标、隐藏本机标识并配上字幕。重跑预览和代码差异在离线副本中打开，没有提交重跑或合回。下载 HTML 后可切换语言、自动播放或用左右键逐步查看。每步停留时间与实际耗时无关。
+这段 18 秒动画按实测顺序重放派工、两次代码交接和验收回传。画面使用 v1.9.4 蜂巢动画引擎，调整了飞行路线和双语标注，压缩了等待时间。蓝色文件夹传递代码，绿色对勾带回验收结果。下载离线 HTML 可以暂停、拖动进度条或切换语言。
 
 ### Reproduce / 复现
 

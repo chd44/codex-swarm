@@ -24,7 +24,7 @@ $codex-swarm Find one edge case this project is likely to miss. Have another age
 
 Ten records should fit on one page of ten. The original function always added a page. One agent fixed it in a separate Git worktree, a second checked 14,900 inputs against exact integer arithmetic and a third reran the existing tests. **Both checks passed on the same revision. The suite went from 5/8 to 8/8.** The original checkout stayed unchanged.
 
-![v1.9.4 pagination run with blind review, regression checks, retry preview and patch inspection](docs/media/v194-en.gif)
+![v1.9.4 animated replay of the writer sending code to two reviewers and receiving both approvals](docs/media/v194-en.gif)
 
 [Download the bilingual walkthrough](https://github.com/chd44/codex-swarm/releases/download/v1.9.4/codex-swarm-1.9.4.html) · [Reproduce the run](docs/DEMOS.md#pagination) · [Review rules](docs/REVIEW.md)
 
