@@ -1119,7 +1119,7 @@ test('same release but stale build cannot run a new request',async ctx=>{
   await b.open();
   assert.notEqual(a.read().pid,b.read().pid);
   await assert.rejects(a.follow('must not start'),/其他版本/);
-  assert.equal((await b.view()).engineBuild,5);
+  assert.equal((await b.view()).engineBuild,6);
   assert.deepEqual(f.calls(),[]);
   await b.close();await a.close();
 });
@@ -1216,7 +1216,7 @@ test('actual launch uses the automatic decision, preserves binding for direct an
   const goal=path.join(f.cwd,'new-goal.txt');writeFileSync(goal,'KEEP_RUNNING');
   const launch=(...flags)=>a.cli('--strategy','auto','--goal-file',goal,'--no-open',...flags);
   await launch('--write');
-  assert.equal((await a.cli('--chat-status')).run,a.run);assert.equal(f.calls().length,0);
+  assert.equal(realpathSync((await a.cli('--chat-status')).run),realpathSync(a.run));assert.equal(f.calls().length,0);
   for(const [mode,flags] of [
     ['independent',['--write','--shared-core','--regression','node known.js']],
     ['swarm',['--parallel-units','2','--needs-review']]

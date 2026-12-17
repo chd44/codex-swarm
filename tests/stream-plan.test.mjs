@@ -728,3 +728,14 @@ test('parallel write review covers every writer before dispatch and can extend a
     assert.deepEqual(s.tasks[2].dependencies,['core','client']);
   }
 });
+
+test('browser probe protects late arrivals during streaming planning',async()=>{
+  const {s,q,delta,finish}=await start();
+  const text=plan([task('a',{instruction:'Playwright 盲测'}),task('b',{instruction:'Playwright 盲测'})]);
+  const split=text.indexOf('{"id":"b"');
+  delta(text.slice(0,split));await wait();
+  assert.equal(s.tasks[0].status,'running');
+  finish(s.tasks[0],'[环境受阻] mkdtemp EPERM');await wait();
+  delta(text.slice(split));finish(q,text);await wait();
+  assert.equal(s.tasks[1].status,'failed');assert.equal(s.turnsUsed,1);
+});

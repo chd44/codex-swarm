@@ -13,6 +13,27 @@ import { verifyParallelBase, taskCwd, reviewFileCount, worktreeDiff, applyWorktr
 
 const {version}=createRequire(import.meta.url)('../package.json');
 
+// A transport completion only confirms the end of a turn. Reviewers
+// have a separate verdict protocol, which must remain authoritative.
+function incomplete(text){
+  const first=text.trim().split('\n')[0].replace(/^[#*\s]+/,'');
+  const tag=first.match(/^[【\[](环境受阻|部分完成|等待协助|执行失败|未完成)[】\]]/);
+  if(tag)return tag[1];
+  if(/^(?:\[环境\]\s*)?[^。，：:！？]{0,28}(?:盲测|核账|测试|验证|任务|执行|启动)受阻(?:[，。：:*]|$)/.test(first))
+    return '环境受阻';
+  return '';
+}
+function browserTask(t){
+  return !t.reviewOf&&!t.checkKind&&!t.phase&&t.assignment!=='verifier'&&t.workspace!=='worktree'&&
+    /playwright|chromium|浏览器(?:实操|盲测|测试)|启动浏览器/i.test(t.instruction);
+}
+
+function skipBrowserPeer(host,peer,probe){
+  peer.status='failed';
+  peer.error='浏览器预检受阻，未执行。修复环境后重跑。见 '+probe.id;
+  host.log(peer,peer.error,'failed');
+}
+
 export class Codex extends EventEmitter {
   constructor(cwd) {
     super();
@@ -141,6 +162,7 @@ export class Swarm {
     for(const j of this.mailroom.jobs.values())check(j.t,j.m,{mailId:j.m.id});
   }
   resetTurn(t){
+    t.browserProbe=false;delete t.browserReady;delete t.probeBlocked;
     delete t.localRepair;delete t.localRecheck;delete t.scriptRetry;
     this.mailroom.threads.delete(t.thread);
     this.mailroom.threads.delete(t.mailThread);
@@ -322,7 +344,9 @@ export class Swarm {
       ?'跨模块规则以用户要求和项目已有类型、接口为准。复用共同判定式和边界示例，避免各自推断。若一个值直接作为条件且没有其他约定，统一使用语言原生的条件语义，不自行改成与布尔常量严格相等。自测能区分两种解释的输入，并说明实际采用的判断。':'';
     const delivery=writing
       ?'本岗如需修改文件，用工具在当前工作目录内实际写入。交付前核对本岗文件差异（含新增文件），仅报告实际执行的检查和结果。没有改动时说明原因，未执行或受阻的工作标明未完成。':'';
-    return [this.mailroom.roster(t),t.reviewOf||t.checkKind?'':help,delivery,shared,'总目标\n'+this.s.goal,'本项职责\n'+t.instruction,...t.dependencies.map(id=>{
+    const outcome=t.reviewOf||t.checkKind?'':'若未交付，首行以 [环境受阻]、[部分完成]、[等待协助] 或 [执行失败] 开头，说明原因和缺口。成功时直接写结果。';
+    const probe=t.browserProbe?'先在原权限内检查所需工具、临时目录、浏览器启动和必要输出位置。成功后单独发进度 [浏览器预检通过] 再继续本岗，环境不允许则立即按环境受阻交付。':'';
+    return [outcome,probe,this.mailroom.roster(t),t.reviewOf||t.checkKind?'':help,delivery,shared,'总目标\n'+this.s.goal,'本项职责\n'+t.instruction,...t.dependencies.map(id=>{
       const d=this.s.tasks.find(n=>n.id===id);return '上游任务 '+d.title+(t.checkKind?' (id='+id+')':'')+' 的结果\n'+d.result+this.reviews.evidence(d);
     }),'上游成员通信记录\n'+this.mailroom.history(t.dependencies),reviewPrompt(t)].filter(Boolean).join('\n\n');
   }
@@ -490,6 +514,7 @@ export class Swarm {
     return true;
   }
   async launch(t) {
+    delete t.browserReady;
     this.earlyNotices.delete(t);this.commentary.delete(t);
     this.startedTurns.delete(t.id);
     t.lastActivityAt=Date.now();t.stalled=false;t.status='starting';t.error='';t.result='';t.thread=null;t.turn=null;
@@ -555,6 +580,18 @@ export class Swarm {
           this.changed();this.checkpoint();continue;
         }
       }
+      if(browserTask(t)&&!this.dispatch.reason(t)){
+        const peers=this.s.tasks.filter(n=>n!==t&&browserTask(n)&&n.workspace===t.workspace);
+        // During streaming the first member may already have failed before
+        // the rest of the roster exists. Only block newly assigned peers.
+        const blocked=peers.find(n=>n.probeBlocked&&n.status==='failed');
+        if(blocked&&t.browserProbe===undefined){
+          skipBrowserPeer(this,t,blocked);this.changed();this.checkpoint();continue;
+        }
+        const probe=peers.find(n=>n.browserProbe&&active(n));
+        if(probe&&!probe.browserReady)continue;
+        t.browserProbe=!probe&&(!!this.s.planner?.streaming||peers.some(n=>n.status==='queued'))&&!peers.some(n=>n.browserReady&&n.status==='done');
+      }
       if(this.dispatch.reserve(t))void this.launch(t);
     }
   }
@@ -608,6 +645,9 @@ export class Swarm {
       t.result=p.item.text || t.result;
       if(p.item.phase)(p.item.phase==='commentary'?this.commentary.add(t):this.commentary.delete(t));
       const q=this.s.planner;
+      if(t.browserProbe&&p.item.phase==='commentary'&&t.result.trim()==='[浏览器预检通过]'){
+        t.browserReady=true;this.tick();
+      }
       if(t!==q)this.mailroom.progress(t,t.result,t.turn,null,!!q?.streaming);
     }
     else if(method==='item/started'){
@@ -640,7 +680,21 @@ export class Swarm {
         if(t.status==='done')delete t.localRepair;
         else t.result=t.localRepair.previous;
       }
+      const hasAnswer=!!t.result.trim()&&!this.commentary.has(t);
       if(t!==this.s.planner)t.result=this.mailroom.receipts(t,t.thread,t.turn,t.result,this.commentary.has(t));
+      if(t!==this.s.planner&&t.status==='done'&&!t.reviewOf&&!t.checkKind&&!t.phase){
+        const reason=!hasAnswer?'缺少最终交付':incomplete(t.result);
+        if(reason){
+          t.status='failed';t.error=reason+' · '+t.result.trim().slice(0,180);
+          if(t.browserProbe&&!t.browserReady&&reason==='环境受阻'){
+            t.probeBlocked=true;
+            for(const peer of this.s.tasks){
+              if(peer.status!=='queued'||peer.workspace!==t.workspace||!browserTask(peer))continue;
+              skipBrowserPeer(this,peer,t);
+            }
+          }
+        }else if(t.browserProbe)t.browserReady=true;
+      }
       if(t!==this.s.planner)this.log(t,t.status==='done'?(t.result.trim()||'已完成'):(t.error||'已停止'),t.status);
       this.mailroom.endTurn(t,t.turn,p.turn.status);
       // A worktree reviewer may send feedback even when the gate remains closed.

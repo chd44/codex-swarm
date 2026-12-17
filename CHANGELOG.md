@@ -1,5 +1,11 @@
 # Changelog / 更新记录
 
+## v1.9.4 · Local preview / 本地预览
+
+- 普通工蜂标明受阻后不再放行下游，同组浏览器任务先验证环境。
+- 蜂后给失败成员的指令明确退回。补测与原判分列，优先核对同轮最终回执，同会话减少重复摘要。
+- Preserve prior review decisions, reject undeliverable coordinator mail and gate shared browser tests on a pilot.
+
 ## v1.9.3 · Local preview / 本地预览
 
 - Build 5 requires two heavy units for automatic speedups and grades snapshot findings before repair.

@@ -364,3 +364,97 @@ test('user follow-up injected into an active worker returns only its own explici
   const m=f.mail.mail.find(m=>m.id===receipt.id);
   assert.equal(m.reply,'已补充来源');assert.equal(m.status,'handled');
 });
+
+for(const [answer,label] of [['**手机竖屏盲测受阻，尚未完成首轮。**','环境受阻'],['[部分完成] 第二项还需验证','部分完成'],['[等待协助] 请提供输入','等待协助']]){
+  test('incomplete worker blocks dependent delivery '+label,async()=>{
+    const f=fixture([['a','running'],['b','queued',['a']]]);
+    f.a.thread='worker';f.finish('worker',answer);await nextTick();
+    assert.equal(f.a.status,'failed');assert.ok(f.a.error.includes(label));
+    assert.equal(f.b.status,'queued');assert.equal(f.a.result,answer);
+  });
+}
+
+test('failed reviewer returns coordinator letter without spending a turn',()=>{
+  const f=fixture([['@plan','done'],['b','failed']]);
+  f.mail.route(f['@plan'],'@b 改看截图');f.swarm.tick();
+  assert.equal(f.mail.mail[0].status,'failed');assert.match(f.mail.mail[0].error,/重跑/);
+  assert.equal(f.calls.length,0);
+});
+
+test('one browser probe protects peers on sandbox failure',async()=>{
+  const f=fixture([['a','queued'],['b','queued'],['c','queued']]);
+  f.a.instruction=f.b.instruction='使用 Playwright 启动 Chromium 实操盲测';
+  f.swarm.tick();await nextTick();
+  assert.equal(f.c.status,'running');
+  const [probe,peer]=[f.a,f.b].sort((a,b)=>b.status.localeCompare(a.status));
+  assert.equal(peer.status,'queued');
+  f.finish(probe.thread,'[环境受阻] mkdtemp EPERM');await nextTick();
+  assert.equal(peer.status,'failed');assert.match(peer.error,/预检/);
+});
+
+test('planner sees followup and missing receipts without repeating unchanged deliveries',async()=>{
+  const f=fixture([['@plan','done'],['b','done']]);
+  const q=f['@plan'];f.b.result='原始报告';f.b.verdict={kind:'return'};
+  const send=async()=>{
+    await f.swarm.action({op:'followup',id:'@plan',text:'检查结果'});await nextTick();
+    const prompt=f.calls.filter(c=>c.method==='turn/start').at(-1).params.input[0].text;
+    f.finish(q.mailThread||f.mail.mail.at(-1).thread,'已查');await nextTick();return prompt;
+  };
+  assert.match(await send(),/原始报告/);
+  f.mail.mail.push({id:'r',to:'b',from:'@plan',body:'复查'},{id:'u',to:'b',from:'@plan',body:'查 b.md'});f.mail.recordAnswer(f.mail.mail.at(-2),f.b,'[补测] 已通过，报告 b.md');
+  f.mail.recordAnswer(f.mail.mail.at(-1),f.b,'');
+  const next=await send();
+  assert.match(next,/报告 b.md/);assert.match(next,/未回执/);assert.doesNotMatch(next,/原始报告/);
+  assert.equal(f.b.verdict.kind,'return');
+});
+
+test('recover missing final event from matching completed mail turn only',async()=>{
+  const f=fixture([['a','done'],['b','done']]);
+  f.mail.route(f.a,'@b 请交报告');f.swarm.tick();await nextTick();
+  const m=f.mail.mail[0];
+  const job=f.mail.jobs.get('b');
+  f.api.emit('notice','turn/completed',{threadId:m.thread,turn:{id:job.turn,status:'completed',
+    items:[{type:'agentMessage',phase:'final_answer',text:'报告完成'}]}});
+  assert.equal(m.reply,'报告完成');
+});
+
+test('panel distinguishes later recheck from original review and warns before repeat',()=>{
+  const workers=[{id:'a',status:'failed',error:'原验收失败'}];
+  const messages=[{to:'a',status:'handled',reply:'补测完成'},{to:'a',status:'delivered'}];
+  const ctx=hive({workers,messages});
+  const text=vm.runInContext('nextSteps({workers,messages}).map(x=>x.text).join(" ")',ctx);
+  assert.match(text,/原验收失败/);assert.match(text,/补测完成/);assert.match(text,/核对成果/);
+});
+
+test('successful browser preflight releases peers while pilot still runs',async()=>{
+  const f=fixture([['a','queued'],['b','queued']]);
+  f.a.instruction=f.b.instruction='Playwright 实操';
+  f.swarm.tick();await nextTick();
+  const pilot=f.state.tasks.find(t=>t.status==='running');
+  f.api.emit('notice','item/completed',{threadId:pilot.thread,item:{type:'agentMessage',phase:'commentary',text:'[浏览器预检通过]'}});
+  await nextTick();assert.ok(f.state.tasks.every(t=>t.status==='running'));
+});
+
+test('a commentary-only blocked turn cannot deliver',()=>{
+  const f=fixture([['a','running']]);f.a.thread='worker';
+  f.api.emit('notice','item/completed',{threadId:'worker',item:{type:'agentMessage',phase:'commentary',text:'正在测试'}});
+  f.api.emit('notice','turn/completed',{threadId:'worker',turn:{status:'completed'}});
+  assert.equal(f.a.status,'failed');
+});
+
+test('fresh planner thread receives current evidence again after live delta suppression',async()=>{
+  const f=fixture([['@plan','done'],['b','done']]);
+  const q=f['@plan'];f.b.result='结果'.repeat(700);
+  f.mail.mail.push({id:'m',to:'b',from:'@plan',body:'复查',status:'handled',reply:'复测证据'.repeat(100)});
+  async function ask(){
+    f.mail.followup(q,'进度');await nextTick();
+    const prompt=f.calls.filter(c=>c.method==='turn/start').at(-1).params.input[0].text;
+    f.finish(f.mail.mail.at(-1).thread,'收到');await nextTick();return prompt;
+  }
+  const full=await ask(),delta=await ask();
+  assert.ok(full.length-delta.length>=1800);
+  assert.doesNotMatch(delta,/复测证据/);
+  f.mail.threads.clear();
+  const restored=await ask();
+  assert.ok(restored.includes(f.b.result)&&restored.includes('复测证据'));
+});

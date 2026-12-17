@@ -1,8 +1,8 @@
 {
   "name": "codex-swarm",
-  "version": "1.9.3",
+  "version": "1.9.4",
   "panelProtocol": 1,
-  "engineBuild": 5,
+  "engineBuild": 6,
   "license": "MIT",
   "engines": {
     "node": ">=18"

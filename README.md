@@ -1,4 +1,8 @@
-# codex-swarm · v1.9.3
+# codex-swarm · v1.9.4
+
+## Local 1.9.4 preview · Blocked work and follow-ups
+
+Ordinary workers flag incomplete work on the first line with `[环境受阻]`, `[部分完成]`, `[等待协助]` or `[执行失败]`. Resolve the issue before retrying. A pilot checks shared browser prerequisites before matching workers start. Review verdicts remain separate from later replies. Resend rejected coordinator mail after recovery. Check evidence before repeating an unacknowledged request. Live coordinator follow-ups omit unchanged summaries and reload them on session restore.
 
 [简体中文](README.zh-CN.md) · [Install](#quick-start) · [Download the skill ZIP](https://github.com/chd44/codex-swarm/releases/download/v1.8.0/codex-swarm-v1.8.0.zip) · [Release notes](https://github.com/chd44/codex-swarm/releases/tag/v1.8.0) · [Changelog](CHANGELOG.md) · [Roadmap](#roadmap)
 

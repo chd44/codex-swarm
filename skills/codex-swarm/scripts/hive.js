@@ -327,8 +327,10 @@ function nextSteps({workers,planner,messages=[],paused,manage}){
       add(t,'review',files===null?'工作树状态待核对':files+' 个文件待审阅合回',manage&&'review',manage&&'查看改动');
   }
   for(const t of [planner,...workers].filter(Boolean)){
+    const followup=messages.filter(m=>m.to===t.id&&m.status==='handled'&&m.reply&&!m.inline).at(-1);
+    if(followup)add(t,'info','后续回信（保留原验收）：'+followup.reply.slice(0,120),'open','查看详情');
     const unconfirmed=messages.filter(m=>m.to===t.id&&m.status==='delivered');
-    if(unconfirmed.length)add(t,'warn',unconfirmed.length+' 封已送达，未回执','open','查看来信');
+    if(unconfirmed.length)add(t,'warn',unconfirmed.length+' 封已送达，未回执，重跑前请核对成果','open','查看来信');
     const failed=messages.filter(m=>m.to===t.id&&m.status==='failed');
     if(failed.length)add(t,'bad',failed.length+' 封通信失败或送达结果未知','open','查看详情');
   }

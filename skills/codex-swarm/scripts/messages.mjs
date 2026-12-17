@@ -13,6 +13,7 @@ export class Mailroom {
     this.host=swarm;this.jobs=new Map();this.injections=new Map();this.threads=new Set();
     // Turns already finished in this process. A reused thread can still deliver their late notices.
     this.endedTurns=new Set();
+    this.summaryCache=new Map();
     this.mail=swarm.s.messages??=[];
     this.pending=swarm.s.pendingProgress??=[];
     this.unsent=swarm.s.unsent??=[];
@@ -309,6 +310,10 @@ export class Mailroom {
     this.expireDiscarded();
     for(const m of this.mail){
       const recipient=this.member(m.to);
+      if(m.status==='queued'&&m.from==='@plan'&&recipient?.status==='failed'){
+        m.status='failed';m.ended=Date.now();m.error='收件成员失败，请重跑后重新发送，或改派其他成员';
+        this.undelivered(m,m.error);this.host.changed();this.host.checkpoint();continue;
+      }
       const allowInline=this.canJoin(m,recipient);
       const active=allowInline && m.status==='queued' && recipient && this.activeTurn(recipient);
       if(active && !this.injections.has(m.to)){this.inject(m,recipient,active);continue;}
@@ -397,7 +402,34 @@ export class Mailroom {
       const context=restore?'从保存的任务记录恢复。总目标：'+this.host.s.goal+'\n原分工：'+t.instruction+
         '\n此前交付：'+(t===this.host.s.planner?this.planContext():t.result)+'\n相关通信：'+this.history([t.id],included)+'\n':'';
       const replyInstruction=m.from==='@user'?'这是当前聊天的追问。直接给用户答复；需要协作时可点名具体成员。':'请在原授权范围内处理。如果对方问了问题，请另起一行用对方的 @名字 回复具体答案。仅知会、无需回信时直接结束。';
-      const deliveries=summaries.map(n=>address(n)+'：'+n.result.slice(0,2000)).join('\n');
+      // Only a successful turn on this live planner thread can seed a delta.
+      const lines=[];
+      if(t===this.host.s.planner&&m.from==='@user'){
+        const previous=restore?null:this.summaryCache.get(thread);
+        job.summary=new Map();
+        const appendChange=(key,value,line)=>{
+          job.summary.set(key,value);
+          if(previous?.get(key)!==value)lines.push(line);
+        };
+        for(const n of summaries){
+          const value=n.result.slice(0,2000);
+          appendChange(n.id,n.status+' '+value,'['+n.status+'] '+address(n)+'：'+value);
+        }
+        for(const n of this.host.s.tasks){
+          if(this.discarded(n))continue;
+          const letters=this.mail.filter(x=>x.to===n.id&&x!==m&&x.from==='@plan');
+          const last=letters.findLast(x=>x.status==='handled'&&x.reply);
+          const missing=letters.findLast(x=>x.status==='delivered'&&!x.reply);
+          if(last){
+            const value=last.reply.slice(0,800);
+            const note=restore&&context.includes(value)?'见相关通信':value;
+            appendChange(n.id+':latest',last.id+value,address(n)+' 后续回信（不替代正式验收）：'+note);
+          }
+          if(missing)lines.push(address(n)+' 未回执，先核对成果，勿自动重跑：'+missing.body.slice(-240));
+          if(letters.at(-1)?.status==='failed')lines.push(address(n)+' 投递失败：'+letters.at(-1).error);
+        }
+      }
+      const deliveries=lines.join('\n');
       const review=t===this.host.s.planner&&!m.sourceTurn&&/^@coordinator\s+请求增援\s+\S/.test(m.body)
         ?'成员请求增援。判断原目标范围内是否确需独立只读复核。批准时只输出一行“增援 具体复核任务”，不要带引号或点名。否则说明无需增援的原因。没有执行代码或写入文件的权限。\n':'';
       const msg=review+context+(deliveries?'成员当前交付摘要：\n'+deliveries+'\n':'')+this.roster(t)+'\n收到来自 '+address({id:m.from})+' 的工作留言：\n'+m.body+
@@ -512,6 +544,13 @@ export class Mailroom {
     else if(method==='turn/completed')this.completeTurn(job,p);
   }
   completeTurn(job,p){
+    // Recover only an explicit final answer from this exact turn. Never
+    // treat a tool result, file name, or inline steering as a receipt.
+    if(job.turn&&job.turn===p.turn.id&&p.turn.status==='completed'&&
+       (job.commentary||!job.result.trim())&&Array.isArray(p.turn.items)){
+      const finals=p.turn.items.filter(x=>x.type==='agentMessage'&&x.phase==='final_answer'&&typeof x.text==='string');
+      if(finals.length===1){job.result=finals[0].text;job.commentary=false;}
+    }
     if(p.turn.error)this.host.dispatch.throttle(p.turn.error);
     if(p.turn.status==='completed')this.finish(job,'handled');
     else this.finish(job,'failed',p.turn.error?.message||p.turn.status);
@@ -529,6 +568,7 @@ export class Mailroom {
     const present=this.member(t.id)===t;
     if(status==='handled'){
       this.acceptThread(job);
+      if(job.summary){this.summaryCache.clear();this.summaryCache.set(job.thread,job.summary);}
       this.recordAnswer(m,t,job.commentary?'':job.result.trim());
       this.host.dispatch.success();
       if(m.reply&&present&&t===this.host.s.planner)this.host.addReview(m,m.reply);
