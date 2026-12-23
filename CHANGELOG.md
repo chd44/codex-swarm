@@ -1,30 +1,42 @@
 # Changelog / 更新记录
 
-## v2.2.0 · build112 · 未发布 / Unreleased
+## [v2.2.0 · build112](https://github.com/chd44/codex-swarm/releases/tag/v2.2.0) · 2026-12-23
+
+- Eligible read-only work can resume after an interrupted start. A request with uncertain delivery stays on hold.
+- With project controls enabled, a failed check can return to the original writer for a bounded repair. Unaffected work stays in place. Strict single-pass review disables repairs.
+- Reviewers can check exact text, command outcomes and numeric values against the original files. New runs can use `--workspace-only` to restrict file access.
+
+- 确认未发出的只读任务可在预算内恢复，送达状态不明时停止自动重发。
+- 启用相应项目控制后，可以把失败的检查退回原作者，只重新验证受影响的交付。严格首测不允许返工。
+- 支持逐字核对、命令结果回查和表格数字索引。新任务可用 `--workspace-only` 限定工具的文件访问范围。
+
+[Upgrade guide](README.md#quick-start) · [升级说明](README.zh-CN.md#快速安装) · [项目审查](docs/PROJECT-REVIEW.md)
+
+### build112
 
 为终审附加由冻结表格生成的可回查数值索引。按十进制精确排序、合计并注明文件与实际行号。仅提供完整且可复算的索引，未增加额外投票、执行权限或重试轮次。
 
-## v2.2.0 · build111 · 未发布 / Unreleased
+### build111
 
 为原样复制增加可选的冻结来源与目标行约束，交接和终审从原件重新计算，拒绝遗漏标点、来源冲突、错行和越权。新增文件返工由旧轮次与实际工作树共同核实。
 
-## v2.2.0 · build110 · 未发布 / Unreleased
+### build110
 
 在受控开发岗提供逐字核对完整行的只读工具，绑定本人交付、原件、实际位置和版本。无需正则或临时脚本。保留原始计算、真实执行结果、独立复核与严格首测要求。
 
-## v2.2.0 · build109 · 未发布 / Unreleased
+### build109
 
 允许直接负责且已有完整读取权限的独立复验岗核对原作者返工前的交付、执行回执与命令输出。受限交接校验缺失、替换和重复。普通成员不获得额外权限。
 
-## v2.2.0 · build108 · 未发布 / Unreleased
+### build108
 
 返工前单独绑定原件、命令、编辑顺序、报告和代码版本。独立终审能查原失败及新交付，首次命令输出和完整旧差异只保存在当前进程。缺失原始记录时停止，不能凭摘要补签。
 
-## v2.2.0 · build107 · 未发布 / Unreleased
+### build107
 
 常规开发岗按结构化答复区分已完成、原岗可返工和需要协助。仅当同轮真实失败、权限和预算均核实才交回原工作树。缺少回执、未授权或状态不明时停止。严格模式不启用。
 
-## v2.2.0 · build106 · 未发布 / Unreleased
+### build106
 
 限定未提交的会话恢复。常规项目支持按真实失败回执退给原工作树，保留无关提交和复核，争议由独立新会话核验。首次和纠错后完成分开记录，严格模式不增加返工。
 

@@ -6,9 +6,15 @@
 
 Follow the team in a local pixel-art dashboard. Each bee represents an agent. Select one to see its assignment, messages and code changes. You choose which reviewed patches to apply to your working copy.
 
-**Development version · v2.2.0 (build112, unreleased)** · [Changes and compatibility](CHANGELOG.md)
+**[v2.2.0 · build112](https://github.com/chd44/codex-swarm/releases/tag/v2.2.0)** · [Download the skill ZIP](https://github.com/chd44/codex-swarm/releases/download/v2.2.0/codex-swarm-v2.2.0.zip) · [Install](#quick-start) · [SHA-256 checksums](https://github.com/chd44/codex-swarm/releases/download/v2.2.0/SHA256SUMS.txt)
 
-**Published version · v1.9.4** · [Download skill ZIP](https://github.com/chd44/codex-swarm/releases/download/v1.9.4/codex-swarm-v1.9.4.zip) · [Install](#quick-start) · [Offline walkthrough](https://github.com/chd44/codex-swarm/releases/download/v1.9.4/codex-swarm-1.9.4.html)
+## What changed in v2.2?
+
+Suppose two agents work on import and export. The import test fails. With [project review](docs/PROJECT-REVIEW.md) configured for repairs, Swarm can send the failure back to the responsible writer, keep the export work and repeat only the affected checks. The run records whether it passed on the first attempt or after a repair.
+
+- **Recovery after a disconnect.** Swarm can requeue eligible read-only work within budget when it can confirm the request was never sent. Uncertain delivery stops automatic resubmission.
+- **Source checks.** Mark text that must be copied exactly. Final reviewers can trace numeric rankings and totals back to rows in the original CSV or TSV files.
+- **Workspace access.** Start a new run with [`--workspace-only`](#limit-a-new-run-to-its-workspace) to restrict which files its tools can access.
 
 ## Who works on your request?
 
@@ -24,7 +30,7 @@ Try a read-only run to see how one agent checks another's findings. Live runs us
 $codex-swarm Find one edge case this project is likely to miss. Have another agent verify it independently. Include file locations and reproduction steps. Keep the project read-only.
 ```
 
-## v1.9.4 in action · Why is there a second page?
+## Recorded demo from v1.9.4 · Why is there a second page?
 
 With ten results per page, a search that returns exactly ten results should show one page. The original code showed two.
 
@@ -46,22 +52,36 @@ The dashboard uses Chinese labels. See the [English guide to panel controls and 
 
 You need macOS, Linux or WSL, Node.js 18+, Python 3.10+ and a signed-in Codex CLI on your PATH with `codex app-server` support. Snapshot review needs Git and at least one commit. No npm or pip dependencies are required.
 
-**Choose one of three ways to install v1.9.4.** If Codex already lists this skill, [check the existing installation](#ways-to-run) before upgrading.
+**Use the release ZIP for everyday work.** Before upgrading, [check the current installation](#ways-to-run), back up the previous skill outside the discovery directory and keep the project’s `work/codex-swarm/` history. Finish active runs with their original version. Choose one installation method to avoid duplicate entries.
 
-**Before upgrading**, back up your previous skill outside the discovery directory and keep the project’s `work/codex-swarm/` history. If you still run v1.5.0, let tasks, message delivery and reviews finish, then close completed runs from their old panels. That service needs to exit before the new one can take over.
-
-1. **From Codex** with the skill installer available, send the following message.
-   > Use $skill-installer to install https://github.com/chd44/codex-swarm/tree/v1.9.4/skills/codex-swarm
-2. **From the [v1.9.4 standalone ZIP](https://github.com/chd44/codex-swarm/releases/download/v1.9.4/codex-swarm-v1.9.4.zip)**, extract the single `codex-swarm` folder into `~/.agents/skills/`. The file `~/.agents/skills/codex-swarm/SKILL.md` should exist. The runtime and art are included. [SHA-256 checksums](https://github.com/chd44/codex-swarm/releases/download/v1.9.4/SHA256SUMS.txt)
-3. **From source**, use the commands below. Keep the checkout in place because the installer links to it.
+1. Download the [v2.2.0 skill ZIP](https://github.com/chd44/codex-swarm/releases/download/v2.2.0/codex-swarm-v2.2.0.zip) and [SHA256SUMS.txt](https://github.com/chd44/codex-swarm/releases/download/v2.2.0/SHA256SUMS.txt). In the download directory, compare the output of the command below with the ZIP entry in the checksum file.
+2. Extract the single `codex-swarm` folder into `~/.agents/skills/`. Check that `~/.agents/skills/codex-swarm/SKILL.md` exists.
+3. Check the version below, then open a new Codex chat and type `$codex-swarm`.
 
 ```sh
-git clone --depth 1 --branch v1.9.4 https://github.com/chd44/codex-swarm.git
+shasum -a 256 codex-swarm-v2.2.0.zip
+```
+
+The [full distribution](https://github.com/chd44/codex-swarm/releases/download/v2.2.0/codex-swarm-v2.2.0.tar.gz) also uses the release channel. For the full source and tests, extract it, enter `codex-swarm-v2.2.0`, run `python3 install.py codex` and keep that directory in place.
+
+<details>
+<summary>Install v2.2.0 from the Git tag (development channel)</summary>
+
+The skill installer and a Git clone both use the repository source. The development and release channels keep separate histories and chat bindings. See [runtime isolation](docs/RUNTIME.md).
+
+> Use $skill-installer to install https://github.com/chd44/codex-swarm/tree/v2.2.0/skills/codex-swarm
+
+Alternatively, run the commands below. Keep the checkout in place because the installer links to it.
+
+```sh
+git clone --depth 1 --branch v2.2.0 https://github.com/chd44/codex-swarm.git
 cd codex-swarm
 python3 install.py codex
 ```
 
-**Check your installation.** Run the command that matches your install method. It should print `codex-swarm 1.9.4` without starting any workers. This checks the launcher version. An open panel may still be running an older compatible version.
+</details>
+
+**Check your installation.** Run the command that matches your install method. It should print `codex-swarm 2.2.0` without starting any workers. This checks the launcher version. An open panel may still be running an older compatible version.
 
 ```sh
 # Skill installer, using its default destination
@@ -239,7 +259,7 @@ Open **Storage** at the top of the management panel. A watch link cannot list or
 3. **Preview.** Select one or more hives. **Remove large files only** removes verified worktrees and review copies while preserving tasks, letters, replies, timeline and usage. Future edits require a new worktree. **Delete entire hive** also removes history and requires a separate acknowledgement. Each preview expires in two minutes. Cancel to keep the files. Back up important data first. Confirmed removal is irreversible.
 4. **Review the result.** The panel skips registered, paused, incomplete, undelivered, unreviewed, unapplied, pinned and uncertain records. A chat binding also prevents deleting the entire hive. Confirmation rechecks each selection, including changes in the delivered files, worker copies and snapshots. Refresh after an interruption to check the result.
 
-Each workspace stores runs in `work/codex-swarm/<run-id>/`. Completion is recorded in `state.json`. Retention and pins live in `work/codex-swarm/.storage-v1.json`. Keep management links private because they can affect other hives in the same workspace. Cleanup leaves project sources, other projects, Codex chat history and shared Git objects alone.
+Release packages store runs in `work/codex-swarm/.release/<run-id>/`. Git installs use `.development/`. Each run records completion in `state.json`. Retention and pins live in the channel’s `.storage-v1.json`. Keep management links private because they can affect other hives in the same workspace. Cleanup leaves project sources, other projects, Codex chat history and shared Git objects alone.
 
 ### Run diagnostics and mail timing (v1.7.0)
 
@@ -275,7 +295,7 @@ Matching panel versions share one listener per `CODEX_HOME` (default `~/.codex`)
 
 Visible manager and watch pages renew their own panel. Hidden tabs and the open diagnostics dialog suspend renewal for that tab. Running or queued work, pending delivery and outstanding checks prevent idle exit. Changes awaiting manual application keep the panel available while the backend can sleep. Reopening a run with pending work respects pause, dependency and budget settings. Follow-ups consume normal turns. Reading completed history never replays the original goal.
 
-**Upgrading and recovery.** Launchers in the same `CODEX_HOME` reuse a matching version and protocol. Different versions with a common protocol isolate new work under an engine-* registration. View old sessions in history and finish and close them before resuming with another version. When the protocol changes, the new launcher waits for work, mail and reviews to settle. The old listener then closes and the new one starts. Chat bindings, history and worktrees awaiting application stay on disk. Reopen with the same run ID to refresh expired links. Older listeners without automatic handoff must finish and close using their original panel controls. If loopback access fails, retry the same run with the required local permissions.
+**Upgrading and recovery.** New runs select a service by channel and engine identity. Existing runs keep their working directories and permissions. Find a run with `--history` and inspect it with `--open-history ID`. Use the original version and channel to continue work. Dispatch stops if the launcher cannot verify the original engine. Keep the old installation, runtime snapshots and unapplied worktrees.
 
 ## Local data and permissions
 
@@ -287,7 +307,7 @@ The built-in apply action checks a SHA-256 review revision, file conflicts and `
 
 ## Development
 
-In a Git checkout, run `python3 scripts/package_release.py dist` to build the source tarball and standalone skill ZIP. The build reads tracked paths from the working directory and explicitly includes required release files. Both archives use the same skill bytes and ZIP-compatible dates. Review the checkout before sharing.
+In a clean Git checkout, run `python3 scripts/package_release.py dist --release-channel` to build the full distribution and standalone ZIP for the release channel. Omit `--release-channel` to keep the source configuration. The build reads tracked paths from the working directory and explicitly includes required release files. Both archives use the same skill bytes and ZIP-compatible dates. Review the checkout before sharing.
 
 ```sh
 node --test

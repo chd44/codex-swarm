@@ -4,9 +4,15 @@
 
 **在一个 Codex 聊天里完成分工、验收和代码审阅。** 给出目标，Codex 会先解释这次工作适合怎么做。组队后，你可以在本机像素蜂巢里点开每只工蜂，查看它收到了什么、改了哪些文件、谁验证过结果。隔离开发的改动由你决定是否合回。
 
-**开发版 v2.2.0（build112，未发布）** · [更新与兼容性说明](CHANGELOG.md)
+**[v2.2.0 正式版 · build112](https://github.com/chd44/codex-swarm/releases/tag/v2.2.0)** · [下载技能 ZIP](https://github.com/chd44/codex-swarm/releases/download/v2.2.0/codex-swarm-v2.2.0.zip) · [安装说明](#快速安装) · [SHA-256 校验值](https://github.com/chd44/codex-swarm/releases/download/v2.2.0/SHA256SUMS.txt)
 
-**已发布版 v1.9.4** · [下载技能 ZIP](https://github.com/chd44/codex-swarm/releases/download/v1.9.4/codex-swarm-v1.9.4.zip) · [安装说明](#快速安装) · [离线看演示](https://github.com/chd44/codex-swarm/releases/download/v1.9.4/codex-swarm-1.9.4.html)
+## v2.2 有哪些变化？
+
+假设两位成员分别修改导入和导出功能，导入测试失败了。启用[项目审查](docs/PROJECT-REVIEW.md)并允许返工后，如果能确定责任人，蜂巢可以把问题退给原作者，保留导出成果，只重跑受影响的检查。记录会区分首次通过和修正后通过。
+
+- **断线恢复**。程序能确认只读任务尚未发出时，可以在预算内重新排队。送达状态不明时停止自动重发。
+- **原件核对**。可指定必须原样保留的文字。终审还能按文件和行号回查 CSV、TSV 数字的排序与合计。
+- **工作区范围**。新任务可用 [`--workspace-only`](#限定新任务的文件范围) 限制工具的文件访问范围。
 
 ## 给一个目标，看看谁来做
 
@@ -22,7 +28,7 @@
 $codex-swarm 找出这个项目最容易漏测的一个边界条件。让另一位成员独立核对，给出文件位置和复现步骤。全程只读。
 ```
 
-## v1.9.4 实测 · 为什么刚好 10 条记录会出现第 2 页？
+## 历史演示 · v1.9.4 实测 · 为什么刚好 10 条记录会出现第 2 页？
 
 每页 10 条，旧代码总是多加一页。开发岗在独立工作目录里修复公式，盲审岗用精确整数运算核对了 14,900 组输入，回归岗再跑原有测试。**同一版代码通过两次验收，固定用例从 5/8 提升到 8/8。** 示例主目录保留原样。
 
@@ -40,22 +46,36 @@ $codex-swarm 找出这个项目最容易漏测的一个边界条件。让另一�
 
 准备 macOS、Linux 或 WSL、Node.js 18+、Python 3.10+，并确保终端能找到已登录且支持 `codex app-server` 的 Codex CLI。使用快照验收还需要 Git，项目要有至少一次提交。无需安装 npm 或 pip 依赖。
 
-**以下三种方式任选一种，均安装 v1.9.4。** 已经装过的用户请先[确认安装位置](#三种入口)，避免同时加载多份。
+**日常使用推荐正式版 ZIP。** 升级前先[确认当前入口](#三种入口)，把旧技能备份到扫描目录外，保留项目的 `work/codex-swarm/`。正在运行的任务继续使用原版本。只选一种安装方式，避免重复加载。
 
-**升级前**，先把原技能备份到技能扫描目录之外，保留项目中的 `work/codex-swarm/` 运行记录。若仍在使用 v1.5.0，先等任务、消息投递和复核全部完成，再从旧看板关闭已完成的运行，让旧后台退出。
-
-1. **让 Codex 帮你装。** 在支持技能安装器的聊天里直接发这句话。
-   > 请用 $skill-installer 安装 https://github.com/chd44/codex-swarm/tree/v1.9.4/skills/codex-swarm
-2. **下载即用。** 下载[v1.9.4 独立技能 ZIP](https://github.com/chd44/codex-swarm/releases/download/v1.9.4/codex-swarm-v1.9.4.zip)，把里面的 `codex-swarm` 文件夹解压到 `~/.agents/skills/`。确认文件位置为 `~/.agents/skills/codex-swarm/SKILL.md`，中间不要多套一层目录。包里已含运行脚本和美术素材。[SHA-256 校验值](https://github.com/chd44/codex-swarm/releases/download/v1.9.4/SHA256SUMS.txt)
-3. **从源码安装。** 在终端执行下列命令。安装器会链接到这份源码，请保留克隆目录。
+1. 下载 [v2.2.0 技能 ZIP](https://github.com/chd44/codex-swarm/releases/download/v2.2.0/codex-swarm-v2.2.0.zip) 和 [SHA256SUMS.txt](https://github.com/chd44/codex-swarm/releases/download/v2.2.0/SHA256SUMS.txt)。在下载目录里运行下方命令，核对 ZIP 对应行的校验值。
+2. 把 ZIP 内的 `codex-swarm` 文件夹解压到 `~/.agents/skills/`。确认 `~/.agents/skills/codex-swarm/SKILL.md` 存在。
+3. 核对版本后新开一个 Codex 聊天，输入 `$codex-swarm`。
 
 ```sh
-git clone --depth 1 --branch v1.9.4 https://github.com/chd44/codex-swarm.git
+shasum -a 256 codex-swarm-v2.2.0.zip
+```
+
+[完整发行包](https://github.com/chd44/codex-swarm/releases/download/v2.2.0/codex-swarm-v2.2.0.tar.gz) 也使用正式通道。需要完整源码和测试时，解压后进入 `codex-swarm-v2.2.0`，运行 `python3 install.py codex` 并保留该目录。
+
+<details>
+<summary>从 Git 标签安装 v2.2.0（开发通道）</summary>
+
+使用技能安装器或克隆标签会读取仓库源码。开发通道与正式通道的运行记录和聊天绑定分开保存，详见[版本隔离说明](docs/RUNTIME.md)。
+
+> 请用 $skill-installer 安装 https://github.com/chd44/codex-swarm/tree/v2.2.0/skills/codex-swarm
+
+也可以在终端执行以下命令。安装器会链接到这份源码，请保留克隆目录。
+
+```sh
+git clone --depth 1 --branch v2.2.0 https://github.com/chd44/codex-swarm.git
 cd codex-swarm
 python3 install.py codex
 ```
 
-**核对实际安装的版本。** 按安装方式选择下面一条命令，应输出 `codex-swarm 1.9.4`。查看版本不会启动工蜂。这里显示的是启动器版本，仍在运行的兼容看板可能显示旧版。
+</details>
+
+**核对实际安装的版本。** 按安装方式选择下面一条命令，应输出 `codex-swarm 2.2.0`。查看版本不会启动工蜂。这里显示的是启动器版本，仍在运行的兼容看板可能显示旧版。
 
 ```sh
 # 技能安装器默认路径
@@ -253,7 +273,7 @@ python3 scripts/swarm.py --workspace . --resume-chat --continue-file followup.tx
 3. **手动清理。** 先选一组或多组，点「预览清理」。默认「仅清大文件」会移除可核实的工作树和复核快照，保留历史。再编辑需要重建工作树。「删除整个蜂巢」还会移除该组的历史，须另行勾选确认。预览两分钟内有效，取消不改文件。删除无法撤销，重要资料请先备份。
 4. **看跳过原因。** 当前或仍有看板登记、已暂停、未完成、待投递、待复核、未合回、永久保留及无法安全核实的记录会跳过。整组删除还会保护聊天绑定。确认时逐组重查，主项目中的交付文件、工蜂副本或快照有变化就保留。结果逐项显示，异常时刷新核对。
 
-每个项目独立使用 `work/codex-swarm/<蜂巢编号>/`。完成时间保存在 `state.json`，保留天数和保留标记保存在同项目的 `work/codex-swarm/.storage-v1.json`。管理链接可以处理本项目的其他蜂巢，请只给项目管理者使用。清理不涉及项目源码、其他项目、Codex 自身的对话记录或 Git 共享对象库。
+正式包将运行记录保存在 `work/codex-swarm/.release/<蜂巢编号>/`，源码安装使用 `.development/`。完成时间保存在各次运行的 `state.json`，保留设置位于相应通道下的 `.storage-v1.json`。管理链接可以处理本项目的其他蜂巢，请只给项目管理者使用。清理不涉及项目源码、其他项目、Codex 自身的对话记录或 Git 共享对象库。
 
 ### 运行诊断与通信计时（v1.7.0）
 
@@ -289,7 +309,7 @@ python3 scripts/swarm.py --workspace . --resume-chat --continue-file followup.tx
 
 可见的管理页和观看页会为各自的看板续期。隐藏标签页或打开「运行诊断」后，当前页停止续期。正在执行或排队的任务、未投递完的消息、待复验的任务会阻止闲置退出。待合回的改动会保留看板，执行后端可以先休眠。重开有待办的运行时，调度仍遵循原暂停、依赖和预算限制。追问会消耗正常的执行轮次，打开历史不会重跑原目标。
 
-**升级与恢复。** 同一 `CODEX_HOME` 下，版本和接口相同时复用后台。同接口不同版本的新任务使用独立服务，登记在同级 engine-* 目录。旧面板可查看，原任务结束并关闭旧面板后再用新版接续。接口不兼容时，启动器等待旧任务、待投递消息和复核处理完毕。原后台确认空闲后退出，新版才启动。聊天绑定、历史和待合回的工作树保留。旧链接会失效，可用原编号重开。早期后台若不支持自动交接，需等任务结束后从原看板关闭。连接或权限有问题时，在允许本机回环访问的环境中重试同一次运行。
+**升级与恢复。** 新任务按通道和引擎版本选择服务。已有任务保留原来的工作目录和权限。先用 `--history` 查编号，再用 `--open-history 编号` 只读查看。需要继续执行时使用原版本和通道。无法核实原引擎时，启动器会阻止派工。请保留旧安装、服务快照和未合回的工作目录。
 
 ## 本机数据与权限
 
@@ -301,7 +321,7 @@ python3 scripts/swarm.py --workspace . --resume-chat --continue-file followup.tx
 
 ## 开发与测试
 
-在 Git 仓库中运行 `python3 scripts/package_release.py dist` 可生成源码包和独立技能 ZIP。脚本读取工作目录中受 Git 跟踪的文件和明确列出的必需文件。两个包使用同一份技能内容和兼容 ZIP 的文件日期。分享前请核对当前源码。
+在干净的 Git 工作区运行 `python3 scripts/package_release.py dist --release-channel` 可生成正式通道的完整发行包和独立技能 ZIP。省略 `--release-channel` 时沿用源码配置。脚本读取工作目录中受 Git 跟踪的文件和明确列出的必需文件。两个包使用同一份技能内容和兼容 ZIP 的文件日期。分享前请核对当前源码。
 
 ```sh
 node --test
