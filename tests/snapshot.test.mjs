@@ -1,3 +1,4 @@
+import {archivedTurn} from './fixtures/archived-turn.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -32,7 +33,8 @@ async function setup(ctx,{nested=false,repo=true,count=1,extra=[],review,custom,
     models:[{id:'one',default:true}],...config};
   if(config.routing?.parallelBase==='fixture')s.routing.parallelBase=git('rev-parse','HEAD').trim();
   const h=new Swarm(api,s,()=>{});
-  await h.begin('Build and verify independently.');
+  if(config.reviewProtocol===2)await h.begin('Build and verify independently.');
+  else await archivedTurn(h,'Build and verify independently.');
   function emit(t,method,p){api.emit('notice',method,{threadId:t.thread,turnId:t.turn,...p});}
   async function finish(t,text='done',phase='final_answer',status='completed'){
     emit(t,'item/completed',{item:{type:'agentMessage',id:'message',phase,text}});
@@ -1363,4 +1365,226 @@ test('graded joint advice needs a successful check and protects both patches',as
   const f=await joined(ctx,{gradedReviews:true});
   await gradedVote(f,f.v,'通过','[建议] 界面文案可优化');
   assert.equal(f.v.verdict.severity,'advisory');assert.equal(f.h.reviews.jointReady(f.v),true);
+});
+
+test('environment preflight failure blocks review before dispatch without spending a turn',async ctx=>{
+  const f=await setup(ctx);
+  f.api.prepareReview=(cwd,needs)=>{
+    assert.notEqual(cwd,f.cwd);
+    assert.deepEqual(needs,['loopback']);
+    throw Error('无法监听 127.0.0.1');
+  };
+  f.v.instruction='启动本地服务';
+  f.write();
+  const before=f.s.turnsUsed;
+  await f.finish(f.b);
+  assert.equal(f.s.turnsUsed,before);
+  assert.equal(f.v.verdict.category,'环境');
+  assert.equal(f.v.verdict.execution,'notStarted');
+  assert.match(f.v.error,/127\.0\.0\.1/);
+  assert.equal(f.b.acceptance.stage,'blocked');
+  assert.equal(f.dirs().length,2);
+});
+
+for(const end of ['complete','disconnect','mismatch','startup'])test('private review scratch lifetime: '+end,async ctx=>{
+  const f=await setup(ctx);
+  let closed=0,checked=0;
+  f.api.prepareReview=()=>({config:{default_permissions:'fixture'},close(){closed++;},
+    check(){checked++;if(end==='mismatch')throw Error('[环境] 不匹配');}});
+  if(end==='startup')f.api.call=async()=>{throw Error('startup failed');};
+  f.write();
+  await f.finish(f.b);
+  if(end==='startup'||end==='mismatch'){
+    assert.equal(f.v.status,'failed');
+    assert.equal(f.calls.filter(c=>c.method==='turn/start').length,2);
+  }else{
+    const start=f.calls.filter(c=>c.method==='thread/start').at(-1).p;
+    assert.equal(start.config.default_permissions,'fixture');
+    assert.equal(start.approvalPolicy,'never');
+    assert.equal(start.sandbox,undefined);
+    assert.equal(closed,0);
+    assert.equal(checked,1);
+    if(end==='disconnect')f.api.emit('disconnect','closed');
+    else await f.finish(f.v);
+  }
+  f.h.closeReviews();
+  assert.equal(closed,1);
+  assert.equal(f.h.environments.size,0);
+});
+
+async function blockedCheck(ctx){
+  const f=await setup(ctx);
+  let attempts=0;
+  f.api.prepareReview=()=>{
+    if(++attempts===1)throw Object.assign(Error('临时目录无法写入'),{retryableProbe:true});
+    return {config:{},check(){},close(){}};
+  };
+  f.write();
+  const before=f.s.turnsUsed;
+  await f.finish(f.b);
+  assert.equal(f.v.status,'queued');
+  assert.equal(f.v.environmentWait.attempts,1);
+  assert.equal(f.s.turnsUsed,before);
+  f.v.environmentWait.next=0;
+  return {...f,before,attempts:()=>attempts};
+}
+test('resume only after preflight recovery, pause and budget checks, without repeating the writer',async ctx=>{
+  const f=await blockedCheck(ctx);
+  f.s.paused=true;f.h.tick();
+  f.s.paused=false;f.s.turnBudget=f.before;f.h.tick();
+  assert.equal(f.attempts(),1);
+  f.s.turnBudget=f.before+1;
+  f.h.checkStalls(Date.now()+20000);f.h.tick();await settle();
+  assert.equal(f.attempts(),2,JSON.stringify([f.v.error,f.v.status,f.v.verdict,f.b.acceptance]));
+  assert.equal(f.v.status,'running');
+  assert.equal(f.v.environmentWait,undefined);
+  assert.equal(f.s.turnsUsed,f.before+1);
+  assert.equal(f.dirs().length,3);
+  assert.equal(f.b.status,'done');
+  await f.finish(f.v,'failed check','final_answer','failed');
+  f.h.checkStalls(Date.now()+900000);
+  assert.equal(f.attempts(),2,JSON.stringify([f.v.error,f.v.status,f.v.verdict,f.b.acceptance]));
+});
+for(const mutation of ['source','snapshot','permissions','goal','restart','unknownTurn','stop'])
+test('no automatic verification after '+mutation,async ctx=>{
+  const f=await blockedCheck(ctx);
+  if(mutation==='source')f.write('changed after failure');
+  if(mutation==='snapshot')f.put(taskCwd(f.s,f.v),'tracked','edited');
+  if(mutation==='permissions')f.s.mode='read-only';
+  if(mutation==='goal')f.s.goal='changed';
+  if(mutation==='restart')f.h.resumeChecks.entries.clear();
+  if(mutation==='unknownTurn')f.v.turn='unknown';
+  if(mutation==='stop')await f.h.action({op:'stop',id:f.v.id});
+  f.h.tick();await settle();
+  assert.equal(f.s.turnsUsed,f.before);
+  assert.equal(f.attempts(),1);
+  assert.ok(['failed','stopped'].includes(f.v.status));
+});
+test('repeated transient probe failures stop without new snapshots or model charges',async ctx=>{
+  const f=await blockedCheck(ctx),key=f.v.snapshot.key;
+  f.api.prepareReview=()=>{throw Object.assign(Error('无法监听'),{retryableProbe:true});};
+  for(let i=0;i<3;i++){
+    f.v.environmentWait.next=0;
+    f.h.tick();
+    assert.equal(f.v.snapshot.key,key);
+  }
+  assert.equal(f.v.verdict.category,'环境');
+  assert.equal(f.v.status,'failed');
+  assert.equal(f.b.acceptance.stage,'blocked');
+  assert.equal(f.s.turnsUsed,f.before);
+});
+
+test('resume rechecks the source between creating a thread and starting the model',async ctx=>{
+  const f=await blockedCheck(ctx);
+  const call=f.api.call;
+  f.api.call=async(method,p)=>{
+    if(method==='thread/start')f.write('changed during connection');
+    return call(method,p);
+  };
+  f.h.tick();await settle();
+  assert.equal(f.v.status,'failed');
+  assert.equal(f.v.turn,null);
+  assert.equal(f.calls.filter(c=>c.method==='turn/start').length,2);
+  assert.match(f.v.error,/验收依据/);
+});
+
+test('missing temporary root recovers once without recreating it or rerunning the writer',async ctx=>{
+  const f=await setup(ctx),base=path.join(f.root,'missing-tmp');
+  const {prepareEnvironment}=await import('../skills/codex-swarm/scripts/review-environment.mjs');
+  let probes=0;
+  f.api.prepareReview=(cwd,needs)=>{
+    const mock=ctx.mock.method(os,'tmpdir',()=>base);
+    try{
+      const env=prepareEnvironment(cwd,needs,()=>{probes++;return {status:0,stdout:'ready'};});
+      return {...env,check(){}};
+    }finally{mock.mock.restore();}
+  };
+  f.write();
+  const before=f.s.turnsUsed;
+  await f.finish(f.b);
+  assert.equal(f.v.status,'queued');
+  assert.equal(f.v.environmentWait.attempts,1);
+  assert.equal(f.s.turnsUsed,before);
+  assert.equal(fs.existsSync(base),false);
+  assert.equal(probes,0);
+  fs.mkdirSync(base);
+  f.v.environmentWait.next=0;
+  f.h.checkStalls(Date.now()+20000);f.h.tick();await settle();
+  assert.equal(probes,1);
+  assert.equal(f.v.status,'running');
+  assert.equal(f.s.turnsUsed,before+1);
+  assert.equal(f.b.status,'done');
+  await f.finish(f.v);
+  assert.deepEqual(fs.readdirSync(base),[]);
+});
+
+for(const stale of [false,true])test('structured verdict bound to complete snapshot revision, stale='+stale,async ctx=>{
+  const f=await submitted(ctx,{reviewProtocol:2,gradedReviews:true});
+  const {v}=f,revision=v.snapshot.revision;
+  checkCommand(f,v);
+  await f.finish(v,JSON.stringify({revision:stale?revision.slice(0,-1)+'x':revision,
+    report:'全部依据在报告中。',decision:{kind:'pass',reason:'已运行指定检查',advice:null}}));
+  assert.equal(v.verdict.kind,stale?'blocked':'pass');
+  assert.equal(v.verdict.revision,revision);
+  const schema=f.calls.findLast(c=>c.method==='turn/start').p.outputSchema;
+  assert.deepEqual(schema?.properties.revision.enum,[revision]);
+});
+test('structured snapshot returns carry the defect evidence into feedback',async ctx=>{
+  const f=await submitted(ctx,{reviewProtocol:2,gradedReviews:true,maxReworks:0});
+  checkCommand(f,f.v,1);
+  await f.finish(f.v,JSON.stringify({revision:f.v.snapshot.revision,report:'检查订单',decision:{
+    kind:'return',basis:'订单契约',expected:'两行',actual:'一行'}}));
+  assert.equal(f.v.verdict.kind,'return');
+  assert.equal(f.v.verdict.severity,'defect');
+  assert.match(f.v.verdict.reason,/订单契约.*两行.*一行/);
+});
+
+test('a snapshot and its actual checks share a versioned evidence record without command data',async ctx=>{
+  for(const exitCode of [0,127]){
+    const f=await submitted(ctx),{v}=f;
+    const secret='do_not_persist';
+    f.emit(v,'item/completed',{item:{type:'commandExecution',id:'c',command:'node '+secret,
+      status:exitCode?'failed':'completed',exitCode,aggregatedOutput:secret}});
+    await f.finish(v,'验收 '+v.snapshot.revision.slice(0,12)+' 通过 checked');
+    assert.equal(v.verdict.kind,exitCode?'blocked':'pass');
+    const log=v.verdict.evidence;
+    assert.ok(log.every(r=>r.version===v.snapshot.revision&&r.turn===v.turn));
+    assert.ok(log.some(r=>r.source==='snapshot'&&r.requirement===f.b.id));
+    const check=log.find(r=>r.source==='commands');
+    assert.equal(check.commands[0].exitCode,exitCode);
+    if(exitCode)assert.equal(check.category,'环境');
+    assert.doesNotMatch(JSON.stringify(log),/do_not_persist/);
+  }
+});
+
+import {comparisonPage} from '../skills/codex-swarm/scripts/worktrees.mjs';
+for(const nested of [false,true])test('joint review provides pinned base diff without sibling files or live metadata, nested='+nested,async ctx=>{
+  const f=await combined(ctx,{nested}),[a,b,v]=f.s.tasks;
+  f.put(f.dirs()[1],'tracked','revised\n');f.put(f.dirs()[2],'other','new addition\n');
+  await f.finish(a);await f.finish(b);
+  assert.equal(v.status,'running',v.error);
+  const page=comparisonPage(f.s,v);
+  assert.match(page.diff,/-base/);
+  assert.match(page.diff,/\+revised/);
+  assert.match(page.diff,/\+new addition/);
+  assert.doesNotMatch(page.diff,/sibling|not a project file/);
+  assert.equal(page.base,a.worktree.base);
+  assert.equal(page.base,b.worktree.base);
+  assert.ok(f.calls.at(-1).p.input[0].text.includes(page.sha256));
+  assert.throws(()=>comparisonPage(f.s,v,page.pages));
+  v.snapshot.comparison.sha256='wrong';
+  assert.throws(()=>comparisonPage(f.s,v),/不一致/);
+});
+
+test('project evidence reconstructs the original review after partial application and rejects subsequent drift',async ctx=>{
+  const {applyWorktree,projectDiff,appliedSources}=await import('../skills/codex-swarm/scripts/worktrees.mjs');
+  const {s,b,put,dirs,cwd}=await setup(ctx);
+  s.projectReview={files:['tracked']};
+  put(dirs()[1],'tracked','checked');
+  const before=projectDiff(s,b);
+  applyWorktree(s,b,before.revision);
+  assert.deepEqual(projectDiff(s,b),before);
+  assert.equal(appliedSources(s).get('tracked').toString(),'base');
+  put(cwd,'tracked','changed');
+  assert.throws(()=>projectDiff(s,b));
 });

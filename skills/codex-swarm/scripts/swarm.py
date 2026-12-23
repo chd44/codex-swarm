@@ -12,6 +12,7 @@ from contextlib import closing, contextmanager
 import subprocess
 import sys
 import time
+import tempfile
 from pathlib import Path
 from uuid import uuid4
 
@@ -21,8 +22,31 @@ ENGINE_VERSION = PACKAGE['version']
 ENGINE_BUILD = PACKAGE.get('engineBuild', 1)
 
 
+SCRIPTS = Path(__file__).resolve().parent
+CHANNEL = 'test' if os.environ.get('CODEX_SWARM_TEST') == '1' else PACKAGE.get('runtimeChannel', 'development')
+if CHANNEL not in ('development', 'release', 'test'):
+    raise SystemExit('未知运行环境')
+
+
+def run_root(workspace):
+    return workspace / 'work' / 'codex-swarm' / ('.' + CHANNEL)
+
+
+def source_id(root=SCRIPTS):
+    h = hashlib.sha256()
+    for name in ['../package.json'] + sorted(f.name for f in root.iterdir() if f.suffix in ('.mjs', '.js', '.cjs', '.py')):
+        h.update(name.encode() + b'\0' + (root / name).read_bytes() + b'\0')
+    return h.hexdigest()
+
+
+SOURCE = source_id()
+PROTOCOL = PACKAGE.get('panelProtocol', 1)
+IDENTITY = dict(channel=CHANNEL, version=ENGINE_VERSION, engineBuild=ENGINE_BUILD,
+                protocol=PROTOCOL, coreId=SOURCE)
+
+
 def matching_engine(info):
-    return info.get('version') == ENGINE_VERSION and info.get('engineBuild', 1) == ENGINE_BUILD
+    return all(info.get(k) == v for k, v in IDENTITY.items())
 
 
 def read(path):
@@ -75,16 +99,17 @@ def existing_session(run, browse=False, protocol=1):
         session = live_registration(file)
         if session is None:
             return None, False
-        if session.get('shared') and session.get('protocol', 1) != protocol:
-            return None, False  # The shared listener must finish its upgrade first.
+        if not browse and session.get('shared') and session.get('protocol', 1) != protocol:
+            sys.exit('现有蜂巢由其他版本管理，不接管连接。')
         state = request(session, '/state')
         if read(file) != session:
             raise ValueError('面板登记已变化')
         if 'runDir' in state and Path(state['runDir']).resolve() != run.resolve():
             raise ValueError('面板属于另一运行目录')
-        if (not browse and (session.get('shared') or state.get('panelVersion') or state.get('swarmVersion'))
-                and not matching_engine(dict(version=state.get('panelVersion'), engineBuild=state.get('engineBuild', 1)))):
-            sys.exit('现有蜂巢由其他版本管理。请先用 --open-history 查看，待原任务完成并关闭原面板后再接续，未发送新请求。')
+        if not browse and (not matching_engine(state.get('panelIdentity') or {}) or
+                           state.get('executionIdentity') is not None and
+                           not matching_engine(state['executionIdentity'])):
+            sys.exit('现有蜂巢由其他版本引擎管理。请先用 --open-history 查看，待原任务完成并关闭原面板后再接续，未发送新请求。')
         connection = state['connection']
         if not isinstance(connection, str) or not connection or not isinstance(state.get('messages', []), list):
             raise ValueError('无效的连接状态')
@@ -129,6 +154,30 @@ def wait_for_service_exit(run, name='service'):
     sys.exit('该运行仍有服务持锁，未启动新服务。请检查原面板，勿删除锁文件。')
 
 
+def snapshot(home):
+    # Publish atomically under the per-identity launch lock. Never overwrite a
+    # directory that may still be mapped by a live listener.
+    dest = home / 'runtime'
+    if not dest.exists():
+        with tempfile.TemporaryDirectory(dir=home) as tmp:
+            stage = Path(tmp) / 'runtime'
+            stage.mkdir()
+            shutil.copyfile(SCRIPTS.parent / 'package.json', stage / 'package.json')
+            shutil.copytree(SCRIPTS, stage / 'scripts', symlinks=True,
+                            ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
+            if any(p.is_symlink() for p in stage.rglob('*')):
+                raise ValueError('运行快照不接受符号链接')
+            if source_id(stage / 'scripts') != SOURCE:
+                raise ValueError('生成快照期间源码已变化')
+            for f in stage.rglob('*'):
+                if f.is_file():
+                    f.chmod(0o400)
+            stage.rename(dest)
+    if dest.resolve() != dest or any(f.is_symlink() for f in dest.rglob('*')) or source_id(dest / 'scripts') != SOURCE:
+        raise ValueError('运行快照不一致，未启动服务')
+    return dest / 'scripts' / 'server.mjs'
+
+
 def start_hub(home, node):
     file = home / 'hub.json'
     wait_for_service_exit(home, 'hub')
@@ -138,9 +187,11 @@ def start_hub(home, node):
     system = ('HOME','USER','LOGNAME','SHELL','LANG','LC_ALL','LC_CTYPE','TZ',
               'TMPDIR','TMP','TEMP','XDG_CONFIG_HOME','XDG_DATA_HOME','XDG_CACHE_HOME')
     env = {k: os.environ[k] for k in system if k in os.environ}
-    env.update(CODEX_SWARM_PYTHON=sys.executable, CODEX_HOME=str(home.parent.parent), PATH=os.defpath)
+    env.update(CODEX_SWARM_PYTHON=sys.executable, CODEX_HOME=str(home.parent.parent), PATH=os.defpath,
+               CODEX_SWARM_TEST='1' if CHANNEL == 'test' else '0',
+               CODEX_SWARM_EXPECTED_CORE=SOURCE)
     with (home / 'server.log').open('ab') as log:
-        proc = subprocess.Popen([node, str(Path(__file__).resolve().with_name('server.mjs')), '--shared', str(home)],
+        proc = subprocess.Popen([node, str(snapshot(home)), '--shared', str(home)],
                                 cwd=home, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
                                 start_new_session=True, env=env)
     for _ in range(120):
@@ -165,48 +216,13 @@ def launch_lock(home, name='launch.lock'):
         yield
 
 
-def hub_is_stopping(home):
-    import fcntl
-    try:
-        with (home / 'hub.lock').open('r') as lock_file:
-            fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except FileNotFoundError:
-        return False
-    except BlockingIOError:
-        return True
-    return False
-
-
-def find_hub(root, current):
-    # Retain discovery for installations that used a directory per version.
-    transition = False
-    listeners = []
-    for home in [current, *sorted(root.glob('panel-v*'))]:
-        with launch_lock(home):
-            hub = live_registration(home / 'hub.json')
-            if hub:
-                listeners.append((home, hub))
-            elif hub_is_stopping(home):
-                transition = True
-    if len(listeners) > 1:
-        sys.exit('发现多个现有共享看板。请从旧看板关闭已完成的运行，再重试。')
-    if transition:
-        return None, True
-    return (listeners[0] if listeners else None), False
-
-
-# Releases before the shared directory did not advertise a protocol.
-# Only these releases implement the same requests as protocol 1.
-LEGACY_PROTOCOL_1 = {'panel-v1.6.0', 'panel-v1.6.0-preview.3'}
-
-
 def attach_to_hub(home, hub, run, browse, protocol):
     if not matching_engine(hub):
         raise ValueError('引擎版本不一致，未派工')
     wait_for_service_exit(run)
     request(hub, '/attach', {'run': str(run), 'thread': os.getenv('CODEX_THREAD_ID'),
                              'path': os.environ.get('PATH', os.defpath),
-                             'browse': browse, 'protocol': protocol, 'version': ENGINE_VERSION, 'engineBuild': ENGINE_BUILD})
+                             'browse': browse, **IDENTITY})
     session = read(run / 'session.json')
     if (session['pid'] != hub['pid'] or session['url'] != hub['url'] or not session.get('shared')
             or session.get('protocol', 1) != protocol
@@ -215,63 +231,41 @@ def attach_to_hub(home, hub, run, browse, protocol):
     return session
 
 
-def attach_isolated(root, run, node, protocol, browse):
-    # A compatible transport can still run an older planner. Never evict it.
-    key = hashlib.sha256(f'{protocol}:{ENGINE_VERSION}:{ENGINE_BUILD}'.encode()).hexdigest()[:20]
-    home = root / ('engine-' + key)
-    home.mkdir(mode=0o700, exist_ok=True)
-    with launch_lock(home):
-        hub = live_registration(home / 'hub.json') or start_hub(home, node)
-        return attach_to_hub(home, hub, run, browse, protocol)
+def compatible_snapshot(saved):
+    runtime = saved.get('runtime')
+    if not isinstance(runtime, dict) or runtime.get('channel') != CHANNEL:
+        return None
+    core = runtime.get('coreId')
+    if not isinstance(core, str) or not re.fullmatch('[a-f0-9]{64}', core) or core == SOURCE:
+        return None
+    base = Path(os.getenv('CODEX_HOME') or Path.home() / '.codex').expanduser().resolve()
+    home = base / 'codex-swarm' / (CHANNEL + '-' + core)
+    scripts = home / 'runtime' / 'scripts'
+    try:
+        if home.resolve() != home or home.stat().st_uid != os.getuid() or home.stat().st_mode & 0o077:
+            return None
+        if any(f.is_symlink() for f in [scripts.parent, *scripts.parent.rglob('*')]):
+            return None
+        package = read(scripts.parent / 'package.json')
+        expected = dict(channel=CHANNEL, version=package['version'], engineBuild=package['engineBuild'],
+                        protocol=package['panelProtocol'], coreId=source_id(scripts))
+        if expected != runtime or (CHANNEL != 'test' and package.get('runtimeChannel') != CHANNEL):
+            return None
+        return scripts / 'swarm.py'
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
 
 
 def attach(run, node, protocol, browse=False):
     base = Path(os.getenv('CODEX_HOME') or Path.home() / '.codex').expanduser().resolve()
-    root = base / 'codex-swarm'
-    current = root / 'panel-shared'
+    home = base / 'codex-swarm' / (CHANNEL + '-' + SOURCE)
     try:
-        current.mkdir(mode=0o700, parents=True, exist_ok=True)
-        # This lock belongs to the Codex home, across all versions. Release
-        # it between polls so other requests can still use the old panel.
-        announced = False
-        while True:
-            with launch_lock(current, 'upgrade.lock'):
-                listener, transition = find_hub(root, current)
-                if not listener and not transition:
-                    with launch_lock(current):
-                        hub = start_hub(current, node)
-                        return attach_to_hub(current, hub, run, browse, protocol)
-                if listener:
-                    home, hub = listener
-                    with launch_lock(home):
-                        if live_registration(home / 'hub.json') != hub:
-                            continue
-                        reported = hub.get('protocol')
-                        if reported is not None and (type(reported) is not int or reported < 1):
-                            raise ValueError('看板接口版本无效')
-                        if reported == protocol or (reported is None and protocol == 1 and home.name in LEGACY_PROTOCOL_1):
-                            if not matching_engine(hub):
-                                print('共享引擎版本不同，使用独立的 '+ENGINE_VERSION+' 服务，原面板保持运行。', file=sys.stderr)
-                                return attach_isolated(root, run, node, protocol, browse)
-                            return attach_to_hub(home, hub, run, browse, protocol)
-                        if reported is not None:
-                            if reported > protocol:
-                                sys.exit('共享看板已使用更新的接口，请使用新版启动器。')
-                            try:
-                                outcome = request(hub, '/handoff', {'protocol': protocol})
-                            except (OSError, http.client.HTTPException):
-                                # An automatic idle exit can race this request.
-                                if live_registration(home / 'hub.json') == hub:
-                                    raise
-                            else:
-                                if outcome.get('status') not in ('busy', 'closing'):
-                                    raise ValueError('看板交接响应无效')
-                        elif not announced:
-                            print('旧后台不支持自动交接。请让旧任务完成，关闭旧看板后继续。', file=sys.stderr, flush=True)
-            if not announced:
-                print('等待旧看板退出后再升级。已保留本次运行目录 ' + str(run), file=sys.stderr, flush=True)
-                announced = True
-            time.sleep(1)
+        home.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with launch_lock(home):
+            if source_id() != SOURCE or protocol != PROTOCOL or read(SCRIPTS.parent / 'package.json') != PACKAGE:
+                raise ValueError('启动期间版本变化')
+            hub = live_registration(home / 'hub.json') or start_hub(home, node)
+            return attach_to_hub(home, hub, run, browse, protocol)
     except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError) as exc:
         sys.exit('无法确认共享看板，未替换原服务。请检查本机目录和回环网络权限后重试同一运行'
                  '（' + type(exc).__name__ + '）。')
@@ -281,7 +275,7 @@ def chat_link(workspace):
     chat = os.getenv('CODEX_THREAD_ID')
     if chat:
         key = hashlib.sha256(chat.encode()).hexdigest()
-        return workspace / 'work' / 'codex-swarm' / ('.chat-' + key)
+        return run_root(workspace) / ('.chat-' + key)
 
 
 def linked_run(link):
@@ -320,7 +314,9 @@ def history_record(workspace, name):
     """Accept only launcher-created paths directly under this workspace."""
     if not RUN_ID.fullmatch(name):
         raise ValueError('请使用完整的蜂巢编号，可用 --history 查看')
-    run = workspace / 'work' / 'codex-swarm' / name
+    run = run_root(workspace) / name
+    if not run.exists():
+        run = run_root(workspace).parent / name
     file = run / 'state.json'
     if file.resolve(strict=True) != file or not file.is_file():
         raise ValueError('运行路径无效')
@@ -335,15 +331,14 @@ def history_record(workspace, name):
 
 def history(workspace, link):
     """Local, explicit discovery only. Never inspect sessions or choose by recency."""
-    root = workspace / 'work' / 'codex-swarm'
-    if not root.is_dir() or root.resolve() != root:
-        return []
+    root = run_root(workspace)
+    roots = [p for p in (root, root.parent) if p.is_dir() and p.resolve() == p]
     try:
         current = linked_run(link)
     except (SystemExit, OSError, ValueError):
         current = None
     rows = []
-    for name in sorted(os.listdir(root), reverse=True):
+    for name in sorted({name for p in roots for name in os.listdir(p)}, reverse=True):
         if not RUN_ID.fullmatch(name):
             continue
         try:
@@ -380,90 +375,41 @@ def chat_profile():
     return {}
 
 
-def execution_status(t):
-    v = t.get('verdict') or {}
-    if t.get('status') == 'failed' and v.get('kind') == 'return':
-        return v.get('execution', 'done')
-    if t.get('status') == 'failed' and v.get('kind') == 'blocked':
-        return v.get('execution', 'unknown')
-    return v.get('execution', t.get('status'))
-
-
-def checked_command(actual, expected):
-    if not isinstance(actual, str) or not isinstance(expected, str) or not expected:
-        return False
-    if actual == expected:
-        return True
-    shell = re.fullmatch(r"(?:/(?:usr/)?bin/)?(?:ba|z)?sh -l?c (.+)", actual)
-    if not shell:
-        return False
-    # Mirror review-state.js, without shell evaluation or argument splitting.
-    word, quote, value = iter(shell[1]), '', []
-    for c in word:
-        if not quote:
-            if c in ("'", '"'):
-                quote = c
-            elif c == '\\' and next(word, None) == "'":
-                value.append("'")
-            else:
-                return False
-        elif c == quote:
-            quote = ''
-        elif quote == '"' and c == '\\':
-            escaped = next(word, None)
-            if not escaped or escaped not in '\\$"`':
-                return False
-            value.append(escaped)
-        elif quote == '"' and c in '!$`':
-            return False
-        else:
-            value.append(c)
-    return not quote and ''.join(value) == expected
-
-
-def check_stage(t):
-    # Offline equivalent of review-state.js. Never infer a pass from a reply.
-    v, status = t.get('verdict') or {}, t.get('status')
-    if status in ('queued', 'starting', 'running', 'stopping'):
-        return 'checking'
-    if status == 'stopped' or v.get('execution') == 'stopped':
-        return 'stopped'
-    if execution_status(t) == 'failed':
-        return 'failed'
-    snapshot = t.get('snapshot')
-    record = snapshot if snapshot is not None else t.get('checkEvidence') or {}
-    if v.get('turn') != t.get('turn') or ((snapshot is not None or 'revision' in record) and v.get('revision', ...) != record.get('revision', ...)):
-        return 'blocked'
-    if v.get('kind') == 'return':
-        return 'returned'
-    if v.get('kind') == 'pass' and (v.get('turn') or 'commands' in record or record.get('invalidCheck') or record.get('pendingChecks')):
-        commands = record.get('commands')
-        if (not isinstance(commands, list) or record.get('invalidCheck') or record.get('pendingChecks')
-                or (not commands and t.get('checkKind') != 'independent')
-                or any(not isinstance(c, dict) or isinstance(c.get('exitCode'), bool) or c.get('exitCode') != 0 or c.get('status') != 'completed' for c in commands)):
-            return 'blocked'
-        if t.get('phase') or record.get('scriptRetry'):
-            required = record.get('required')
-            if not isinstance(required, list) or not required or any(
-                    not any(checked_command(c.get('command'), cmd) for c in commands) for cmd in required):
-                return 'blocked'
-    return 'passed' if status == 'done' and v.get('kind') == 'pass' and v.get('execution', 'done') == 'done' else 'blocked'
+def review_states(members):
+    if not members:
+        return {}
+    evaluator = Path(__file__).resolve().with_name('review-state.js')
+    # One local invocation. Do not expose prompts, transcripts or tokens in argv.
+    fields = ('status', 'turn', 'phase', 'checkKind', 'reviewOf', 'snapshot', 'checkEvidence',
+              'verdict', 'verdictKind', 'reviewExecution')
+    rows = [{k: t[k] for k in fields if k in t} for t in members]
+    outcome = subprocess.run(['node', str(evaluator)], input=json.dumps(rows), capture_output=True, encoding='utf-8')
+    if outcome.returncode:
+        raise ValueError('无法读取复核记录')
+    return dict(zip((t['id'] for t in members), json.loads(outcome.stdout)))
 
 
 def review_status(state):
     # A just-finished verdict can be saved before the repair or approval decision.
     # In that interval all model turns may say "done" while the review is pending.
     reviews = {t['id']: t['acceptance'] for t in state.get('tasks', []) if t.get('acceptance')}
-    for task in state.get('tasks', []):
-        if task.get('checkKind') or task.get('reviewOf'):
-            reviews[task['id']] = dict(stage=check_stage(task), scope=task.get('checkKind', 'worktree'),
-                                      sources=task.get('dependencies', []))
-            if task.get('verdict'):
-                reviews[task['id']]['execution'] = execution_status(task)
-                if task['verdict'].get('severity'):
-                    reviews[task['id']]['severity'] = task['verdict']['severity']
-                if task['verdict'].get('recheck'):
-                    reviews[task['id']]['recheck'] = True
+    checks = [t for t in state.get('tasks', []) if t.get('checkKind') or t.get('reviewOf')]
+    states = review_states(checks)
+    for task in checks:
+        reviews[task['id']] = dict(stage=states[task['id']]['stage'], scope=task.get('checkKind', 'worktree'),
+                                  sources=task.get('dependencies', []))
+        if task.get('verdict'):
+            reviews[task['id']]['execution'] = states[task['id']]['execution']
+            if task['verdict'].get('severity'):
+                reviews[task['id']]['severity'] = task['verdict']['severity']
+            if task['verdict'].get('recheck'):
+                reviews[task['id']]['recheck'] = True
+    if state.get('projectReview'):
+        audit = state.get('projectAudit') or {}
+        status = audit.get('state', 'discover')
+        reviews['@project'] = dict(stage=status if status in ('blocked','passed') else 'checking',
+                                   status=status, issues=(audit.get('alignment') or {}).get('issues', []),
+                                   reason=audit.get('error'), final=audit.get('final'))
     pending = [key for key, review in reviews.items() if review.get('stage') in ('checking', 'reworking')]
     reserved = [t['id'] for t in state.get('tasks', []) if t.get('status') == 'queued' and t.get('recheckReserved')]
     return dict(reviews=reviews, pendingReviews=pending, reservedRechecks=reserved,
@@ -491,8 +437,9 @@ def diagnose(run, state):
         reason = '无法确认看板连接，以下为保存记录'
     # Do not present a saved connection or a remembered version as live.
     members = [t for t in [state.get('planner'), *state['tasks']] if t]
-    checks = {t['id']: check_stage(t) for t in members if t.get('checkKind') or t.get('reviewOf')}
-    tasks = [dict(id=t['id'], status=execution_status(t), stalled=bool(t.get('stalled')),
+    states = review_states(members)
+    checks = {t['id']: states[t['id']]['stage'] for t in members if t.get('checkKind') or t.get('reviewOf')}
+    tasks = [dict(id=t['id'], status=states[t['id']]['execution'], stalled=bool(t.get('stalled')),
                   waiting=(t.get('waiting') or {}).get('kind'),
                   targets=(t.get('waiting') or {}).get('targets', []))
              for t in members if t.get('status') != 'done' or
@@ -532,7 +479,7 @@ def has_git_baseline(workspace):
 
 
 def parallel_base(workspace):
-    env = os.environ.copy()
+    env = dict(os.environ, GIT_OPTIONAL_LOCKS='0')
     for key in ('GIT_DIR', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE', 'GIT_WORK_TREE'):
         env.pop(key, None)
     def git(*args):
@@ -605,6 +552,151 @@ def select_route(args, workspace):
                 blocker=blocker, parallelUnits=units, sharedCore=args.shared_core, needsReview=review)
 
 
+def material_manifest(specs, text, workspace):
+    """Pin only explicit workspace originals. Never persist the material contents."""
+    if not isinstance(specs, dict) or not specs:
+        raise ValueError('材料清单需要成员和原件')
+    result = {}
+    for author, rule in specs.items():
+        options = [r['sourceAny'] for r in text if r['member'] == author and 'sourceAny' in r]
+        if not options or not isinstance(rule, dict) or set(rule) != {'primary', 'files'}:
+            raise ValueError('材料清单应对应成员的 sourceAny，并声明 primary 与 files')
+        primary, files = rule['primary'], rule['files']
+        allowed = set().union(*options)
+        if (not isinstance(primary, list) or not primary or not isinstance(files, dict)
+                or any(not isinstance(k, str) or k in allowed for k in primary)
+                or len(set(primary)) != len(primary) or set(files) != allowed.union(primary)):
+            raise ValueError('材料须覆盖主问题和其他编号，且不能重叠')
+        pinned = {}
+        for key, name in files.items():
+            if (not re.fullmatch('[a-zA-Z0-9_-]+', key) or not isinstance(name, str)
+                    or Path(name).is_absolute() or Path(name).stem != key
+                    or any(part.startswith('.') for part in name.split('/'))
+                    or Path(name).suffix not in ('.txt', '.png', '.jpg', '.jpeg', '.webp')):
+                raise ValueError('请指定与编号同名的工作区文本或图片')
+            path = workspace / name
+            if path.resolve(strict=True) != path or not path.is_file():
+                raise ValueError('必须提供工作区内原件')
+            limit = 65536 if name.endswith('.txt') else 5242880
+            with path.open('rb') as stream:
+                data = stream.read(limit + 1)
+            if not 0 < len(data) <= limit or (name.endswith('.txt') and not data.decode('utf-8').strip()):
+                raise ValueError('材料为空或超过限制')
+            pinned[key] = dict(path=name, sha256=hashlib.sha256(data).hexdigest())
+        result[author] = dict(primary=primary, files=pinned)
+    return result
+
+
+def read_contract_json(path):
+    def distinct(pairs):
+        if len(dict(pairs)) != len(pairs):
+            raise ValueError('契约字段或成员编号重复')
+        return dict(pairs)
+
+    return json.loads(path.read_text(encoding='utf-8'), object_pairs_hook=distinct)
+
+
+def admission(state, path):
+    data = dict(state=state)
+    if path:
+        data['input'] = read_contract_json(path)
+    checker = Path(__file__).resolve().with_name('task-contract.mjs')
+    result = subprocess.run(['node', str(checker)], encoding='utf-8', capture_output=True,
+                            input=json.dumps(data, allow_nan=False))
+    if result.returncode:
+        raise ValueError(result.stderr.strip())
+    return json.loads(result.stdout)
+
+
+def read_mail_contract(path, workspace):
+    def member(key):
+        return isinstance(key, str) and key not in ('all', 'coordinator') and re.fullmatch('[a-zA-Z0-9_-]+', key)
+
+    rules = read_contract_json(path)
+    if not isinstance(rules, dict) or not rules:
+        raise ValueError('需要非空的发件人表')
+    # A reserved key keeps literal checks separate from delivery counts.
+    if '$materials' in rules and not rules['$materials']:
+        raise ValueError('材料清单不能为空')
+    materials = rules.pop('$materials', None)
+    order = rules.pop('$order', [])
+    forwards = rules.pop('$forward', {})
+    review_send = rules.pop('$reviewSend', {})
+    if not isinstance(review_send, dict):
+        raise ValueError('复核发信授权需要收件人名单')
+    for sender, peers in review_send.items():
+        if (not member(sender) or sender in rules or not isinstance(peers, list) or not peers
+                or any(not member(peer) or peer == sender for peer in peers) or len(set(peers)) != len(peers)):
+            raise ValueError('复核授权需指定不同成员且不得与同一发件人的封数规则重复')
+    text = rules.pop('$text', [])
+    if not isinstance(text, list) or not (text or rules or review_send):
+        raise ValueError('需要非空的核对规则')
+    for rule in text:
+        if not isinstance(rule, dict) or not member(rule.get('member')):
+            raise ValueError('文字核对需要成员编号')
+        peers = rule.keys() & {'replyTo', 'sendTo'}
+        if len(peers) > 1 or any(not member(rule[k]) or rule[k] == rule['member'] for k in peers):
+            raise ValueError('每条规则只能指定一个不同的通信对象')
+        checks = rule.keys() - {'member', 'replyTo', 'sendTo'}
+        if not checks or checks - {'prefix', 'suffix', 'exact', 'lastLine', 'singleLine', 'sourceAny'}:
+            raise ValueError('文字核对项缺失或不支持')
+        for key in checks:
+            value = rule[key]
+            if key == 'sourceAny':
+                if (peers or len(checks) != 1 or not isinstance(value, list) or not value
+                        or any(not isinstance(item, str) or not re.fullmatch('[a-zA-Z0-9_-]+', item) for item in value)
+                        or len(set(value)) != len(value)):
+                    raise ValueError('sourceAny 需单列为主任务规则，提供不重复的材料编号')
+            elif key == 'singleLine':
+                if value is not True:
+                    raise ValueError('singleLine 只接受 true')
+            elif not isinstance(value, str) or not value.strip() or (key == 'lastLine' and value.splitlines() != [value]):
+                raise ValueError('核对原文不能为空，末行须为一行')
+    for sender, targets in rules.items():
+        if not member(sender) or not isinstance(targets, dict):
+            raise ValueError('每名发件人须指定收件人表')
+        for target, count in targets.items():
+            if not member(target) or target == sender or type(count) is not int or not 0 <= count < 2**53:
+                raise ValueError('通信关系需要不同的成员编号和非负整数封数')
+    # A forward narrows two existing grants. It never creates a destination.
+    if not isinstance(forwards, dict):
+        raise ValueError('转交约定需要按转交人列出收件人与来源')
+    for via, destinations in forwards.items():
+        if not isinstance(destinations, dict) or not destinations:
+            raise ValueError('转交约定需要收件人和来源')
+        for target, origin in destinations.items():
+            if (not member(origin) or origin == target or not rules.get(origin, {}).get(via)
+                    or not rules.get(via, {}).get(target)):
+                raise ValueError('转交须为三个不同的成员，且两段都须有对应的投递授权')
+    if not isinstance(order, list):
+        raise ValueError('时序规则须为数组')
+    assigned = set()
+    for row in order:
+        if not isinstance(row, dict) or row.keys() != {'member', 'images', 'sends'}:
+            raise ValueError('时序规则需要 member、images 和 sends')
+        actor, images, sends = row['member'], row['images'], row['sends']
+        if (not member(actor) or actor not in rules or actor in assigned
+                or not isinstance(images, list) or not images
+                or any(not isinstance(x, str) or not re.fullmatch(r'[a-zA-Z0-9_-]{1,80}\.(png|jpe?g|webp|gif|bmp|avif)', x, re.I) for x in images)
+                or len(set(images)) != len(images) or not isinstance(sends, list)):
+            raise ValueError('时序规则要求唯一发件人、不同的图片文件名和操作数组')
+        assigned.add(actor)
+        used = set()
+        for send in sends:
+            if (not isinstance(send, dict) or send.keys() != {'after', 'to', 'delivery'}
+                    or send['after'] not in images or send['delivery'] not in ('now', 'after_task')):
+                raise ValueError('指定看图后的发信方式')
+            targets = send['to']
+            if (not isinstance(targets, list) or not targets
+                    or any(not member(x) or rules[actor].get(x) != 1 or x in used
+                           or x in forwards.get(actor, {}) for x in targets)
+                    or len(set(targets)) != len(targets)):
+                raise ValueError('时序收件人须有唯一主任务投递授权')
+            used.update(targets)
+    manifest = material_manifest(materials, text, workspace) if materials is not None else None
+    return rules, text, review_send, forwards, order, manifest
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     version, protocol = ENGINE_VERSION, PACKAGE['panelProtocol']
@@ -624,10 +716,16 @@ def main():
     parser.add_argument('--continue-file', type=Path, help='Send a follow-up silently (use --panel for links)')
     parser.add_argument('--to', help='Existing member for the follow-up (default: coordinator)')
     parser.add_argument('--begin-file', type=Path, help='Assign a goal to a resumed empty hive silently (use --panel for links)')
+    parser.add_argument('--workspace-only', action='store_true', help='Restrict tools to the selected workspace, isolated worktrees and review snapshots for this new run')
     parser.add_argument('--write', action='store_true', help='Allow workers to edit the selected workspace')
     parser.add_argument('--default-model', help='Preferred available model for a new run (env: CODEX_SWARM_DEFAULT_MODEL)')
     parser.add_argument('--max-parallel', type=int, help='Optional ceiling for simultaneous tasks and replies, default automatic')
     parser.add_argument('--max-reworks', type=int, help='Automatic fixes per isolated writer or eligible read-only answer, default 2, 0 disables')
+    parser.add_argument('--project-review', type=Path, help='Independent goal, assignment and integrated review of an explicit local text file list (JSON)')
+    parser.add_argument('--operation-grants', type=Path, help='Bind explicit one-shot read-only command grants and scoped text inputs')
+    parser.add_argument('--fixed-plan', type=Path, help='Complete read-only roster with independent checks and assignments')
+    parser.add_argument('--task-contract', type=Path, help='Lock explicit read-only requirements before planning (JSON)')
+    parser.add_argument('--mail-contract', type=Path, help='JSON file of delivery counts, $materials originals, $order timing, $forward origins, $reviewSend permissions and $text rules for read-only swarm review')
     parser.add_argument('--turn-budget', type=int, help='Total worker and reply attempts, excluding initial planning')
     parser.add_argument('--stall-seconds', type=int, help='Inactivity threshold in seconds (default 180)')
     parser.add_argument('--idle-seconds', type=int,
@@ -638,6 +736,7 @@ def main():
     presentation.add_argument('--no-open', action='store_true')
     presentation.add_argument('--panel', action='store_true', help='Print one-time URL for the Codex side panel')
     parser.add_argument('--independent', action='store_true', help='One Git writer, blind check, then fixed regression in isolated read-only snapshots')
+    parser.add_argument('--review-requires', action='append', choices=['loopback','browser'], help='Preflight a fixed regression dependency before spending a reviewer turn (repeatable)')
     parser.add_argument('--regression', action='append', help='Exact authorized check command, repeatable with --independent')
     parser.add_argument('--review-model', help='Available model ID for both read-only checks')
     parser.add_argument('--plan-repairs', type=int, choices=[0,1,2], help='Extra planner attempts on correctable errors (default 2)')
@@ -650,6 +749,24 @@ def main():
     parser.add_argument('--needs-review', action='store_true', help='Require an independent check')
     parser.add_argument('--explain-route', action='store_true', help='Preview the decision without creating a run')
     args = parser.parse_args()
+    if args.project_review and (not args.needs_review or args.resume or not (args.goal or args.goal_file) or args.strategy not in ('auto','swarm')):
+        parser.error('--project-review requires a new goal, --needs-review and --strategy auto or swarm')
+    if args.operation_grants and (not args.task_contract or args.resume or args.write or not (args.goal or args.goal_file)):
+        parser.error('--operation-grants requires a new read-only goal with --task-contract')
+    if args.fixed_plan and not args.task_contract:
+        parser.error('--fixed-plan requires --task-contract')
+    if args.task_contract:
+        if args.strategy not in (None, 'auto', 'swarm') or args.write or args.independent:
+            parser.error('--task-contract 仅用于新建只读多蜂任务，需使用结构化通信')
+        args.needs_review = True
+    if args.mail_contract:
+        if args.strategy != 'swarm' or args.write:
+            parser.error('--mail-contract 仅用于新建只读 --strategy swarm 任务')
+        try:
+            mail_contract, text_contract, review_send, forwards, order, materials = read_mail_contract(args.mail_contract, args.workspace.resolve())
+        except (OSError, ValueError) as exc:
+            parser.error(f'--mail-contract 无效，{exc}')
+        args.needs_review = True
     routed = (args.strategy or args.explain_route or args.independent or
               args.parallel_units is not None or args.shared_core or args.needs_review or args.lightweight or args.heavy_units is not None)
     workspace = args.workspace.resolve(strict=True)
@@ -679,6 +796,8 @@ def main():
             parser.error(routing['blocker'])
     if args.plan_repairs is not None and not (args.explain_route or args.goal_file or (args.goal or '').strip()):
         parser.error('规划纠错设置需要新任务 --goal 或 --goal-file')
+    if args.review_requires and not args.independent:
+        parser.error('--review-requires 仅用于新建独立验收的固定回归')
     if not args.independent and (args.regression or args.review_model is not None):
         parser.error('固定回归和验收模型只适用于独立验收，请核对 --strategy independent')
     if args.review_model is not None and not args.review_model.strip():
@@ -738,6 +857,8 @@ def main():
             parser.error(flag + ' requires a positive integer on a new run')
     if args.max_reworks is not None and (not 0 <= args.max_reworks <= 2**53-1 or existing):
         parser.error('--max-reworks requires a nonnegative integer on a new run')
+    if args.workspace_only and (existing or args.history or args.open_history):
+        parser.error('--workspace-only 仅用于新建蜂群，恢复时沿用原权限')
     if args.write and existing:
         parser.error('--write 仅用于新建蜂群；已有运行沿用原权限')
     if args.to and not args.continue_file:
@@ -792,7 +913,9 @@ def main():
         parser.error('Launching Swarm requires macOS, Linux or WSL (POSIX file locking)')
     if args.resume:
         run = args.resume.resolve(strict=True)
-        workspace = Path(read(run / 'state.json')['cwd'])
+        workspace = Path(read(run / 'state.json')['cwd']).resolve()
+        if run.parent.name in ('.development', '.test', '.release') and run.parent != run_root(workspace):
+            parser.error('运行目录与当前工作区或环境不一致')
         if not workspace.is_dir() or (run.parent.name == 'codex-swarm' and run.parent.parent.name == 'work'
                                      and run.parent != workspace.resolve() / 'work' / 'codex-swarm'):
             parser.error('工作区或运行目录已移动，请核对原路径')
@@ -800,26 +923,73 @@ def main():
         goal = args.goal_file.read_text() if args.goal_file else args.goal
         if (routing or args.independent or args.plan_repairs is not None) and not (goal or '').strip():
             parser.error('目标不能为空')
-        run = workspace / 'work' / 'codex-swarm' / (time.strftime('%Y%m%d-%H%M%S') + '-' + uuid4().hex[:6])
-        run.mkdir(mode=0o700, parents=True)
-        state = dict(cwd=str(workspace), gradedReviews=True, mode='workspace-write' if args.write else 'read-only',
+        state = dict(cwd=str(workspace), runtime=IDENTITY, swarmVersion=ENGINE_VERSION, gradedReviews=True, mode='workspace-write' if args.write else 'read-only',
                      maxReworks=2 if args.max_reworks is None else args.max_reworks,
                      parallelLimit=args.max_parallel, turnBudget=args.turn_budget, chatProfile=chat_profile(),
                      defaultModel=(args.default_model or os.getenv('CODEX_SWARM_DEFAULT_MODEL', '')).strip(),
                      stallSeconds=args.stall_seconds or 180,
                      idleSeconds=3600 if args.idle_seconds is None else args.idle_seconds,
                      backendIdleSeconds=args.backend_idle_seconds or 30,
-                     initialGoal=goal, goal='', tasks=[], planner=None, paused=False, version=1)
+                     reviewProtocol=2, mailProtocol=2, initialGoal=goal, goal='', tasks=[], planner=None, paused=False, version=1)
+        if args.workspace_only:
+            state['workspaceOnly'] = True
+        if args.project_review:
+            try:
+                state['projectReview'] = read_contract_json(args.project_review)
+            except (OSError, ValueError) as exc:
+                parser.error(f'--project-review 无效，{exc}')
+        if args.operation_grants:
+            state['operationGrants'] = read_contract_json(args.operation_grants)
+        if args.fixed_plan:
+            state['fixedPlan'] = read_contract_json(args.fixed_plan)
+            if not isinstance(state['fixedPlan'], dict) or not state['fixedPlan']:
+                parser.error('固定计划须为非空对象')
+        if args.mail_contract:
+            if mail_contract:
+                state['mailContract'] = mail_contract
+            if materials:
+                state['materialContract'] = materials
+            if order:
+                state['orderContract'] = order
+            if order or any('sourceAny' in r for r in text_contract):
+                state['factProtocol'] = 1
+            if forwards:
+                state['forwardContract'] = forwards
+            if review_send:
+                state['reviewSend'] = review_send
+            if text_contract:
+                state['textContract'] = text_contract
         if routing:
             state['routing'] = routing
             print(json.dumps(routing, ensure_ascii=False), flush=True)
         if args.independent:
             state['independent'] = dict(commands=list(dict.fromkeys(c.strip() for c in args.regression)), model=args.review_model)
+            if args.review_requires:
+                state['independent']['requires'] = sorted(set(args.review_requires))
         else:
             state['planRepairLimit'] = 2 if args.plan_repairs is None else args.plan_repairs
+        if (goal or '').strip():
+            try:
+                state.update(admission(state, args.task_contract))
+            except (OSError, ValueError) as exc:
+                parser.error(f'任务契约无效，{exc}')
+        run = run_root(workspace) / (time.strftime('%Y%m%d-%H%M%S') + '-' + uuid4().hex[:6])
+        if run.resolve() != run:
+            parser.error('运行目录不能经过链接')
+        run.mkdir(mode=0o700, parents=True)
         file = run / 'state.json'
         file.touch(mode=0o600)
         file.write_text(json.dumps(state))
+    saved = read(run / 'state.json')
+    if (args.bind_chat or args.begin_file or args.continue_file) and run.parent != run_root(workspace):
+        parser.error('历史记录仅可查看，不迁移原绑定')
+    if (args.begin_file or args.continue_file) and saved.get('runtime') != IDENTITY:
+        pinned = compatible_snapshot(saved)
+        if pinned:
+            # Never interpret a saved command or path. Re-enter the exact
+            # locally installed snapshot with this explicit request only.
+            os.execv(sys.executable, [sys.executable, '-I', '-B', str(pinned), *sys.argv[1:]])
+        parser.error('历史记录属于其他版本或缺少引擎身份，仅可查看，未发送新请求')
     with (run / 'launch.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         session, upgrade_unpaused = existing_session(run, browse, protocol)
@@ -862,7 +1032,7 @@ def main():
             sys.exit('观看地址无效，请检查原面板')
         if args.bind_chat:
             bind_run(link, run)
-        print(json.dumps(links if args.panel else {'watch': watch, 'reopen': reopen_command(run)}, ensure_ascii=False))
+        print(json.dumps(links if args.panel and saved.get('runtime') == IDENTITY else {'watch': watch, 'reopen': reopen_command(run)}, ensure_ascii=False))
     elif args.panel:
         links=request(session, '/ticket')
         print(json.dumps(links))

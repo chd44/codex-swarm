@@ -1,12 +1,16 @@
+import {stale} from './d10-recovery.mjs';
 import fs from 'node:fs';
+import {checkLedger} from './runtime-ledger.mjs';
+import {coreId,identity,verifyRuntime,matchesRuntime} from './core-identity.mjs';
+import {verifyRun} from './acceptance.mjs';
 import path from 'node:path';
 import {createRequire} from 'node:module';
 import {createHash} from 'node:crypto';
 import {Worker} from 'node:worker_threads';
-import {atomic,checkLegacy,checkOwner,key,lock,needsExecution,needsPanel,owns,read,registration} from './run-state.mjs';
+import {atomic,checkLegacy,checkOwner,key,lock,hasPendingWork,needsExecution,needsPanel,owns,read,registration} from './run-state.mjs';
 
 const {version,panelProtocol:protocol,engineBuild=1}=createRequire(import.meta.url)('../package.json');
-const offline=new Set(['pause','limits','worktree_diff','worktree_apply','worktree_discard','remove']);
+const offline=new Set(['retry_preview','pause','limits','worktree_diff','worktree_apply','worktree_discard','remove']);
 export class Panel {
   constructor(dir,url,shared,context){
     this.dir=dir;
@@ -24,10 +28,12 @@ export class Panel {
       this.idleSeconds=s.idleSeconds??3600;
       this.cwd=s.cwd;
       if(JSON.stringify(registration(dir))!==JSON.stringify(previous))throw Error('面板登记在启动时已变化');
-      const start=!shared||needsExecution(s);
+      this.historyOnly=!matchesRuntime(s.runtime);
+      const start=!shared||(!context.browse&&needsExecution(s));
       // Decide under the service lock. A stale chat link must never start queued work.
-      if(context.browse && start)throw Error('此蜂巢尚有待执行工作，未自动恢复。请检查状态并明确要求继续。');
+      if(context.browse && (!shared||!this.historyOnly&&hasPendingWork(s)))throw Error('此蜂巢尚有待执行工作，未自动恢复。请检查状态并明确要求继续。');
       if(start){
+        verifyRuntime(s,identity);verifyRun(s);checkLedger(s);
         s.runDir=dir;s.swarmVersion=version;s.connection='正在连接';
         s.idleSeconds=this.idleSeconds;
         atomic(dir,'state.json',s);
@@ -45,25 +51,28 @@ export class Panel {
     // State is atomically replaced. Polling an unchanged history needs only
     // a stat, without retaining the full record for every open panel.
     const {ino,size,mtimeNs}=fs.statSync(path.join(this.dir,'state.json'),{bigint:true});
-    const id=[this.token,viewOnly,ino,size,mtimeNs,this.error,!!this.runner,this.runner?.ready].join('/');
+    const id=[this.token,viewOnly,viewOnly?'':this.runner?.approvals?.map(c=>c.key).join(','),ino,size,mtimeNs,this.error,!!this.runner,this.runner?.ready].join('/');
     return '"'+createHash('sha256').update(id).digest('hex')+'"';
   }
   state(){
     const s=read(this.dir);
-    return {...s,runDir:this.dir,models:s.models||[],messages:s.messages||[],idleSeconds:this.idleSeconds,
-      backendIdleSeconds:s.backendIdleSeconds??30,panelVersion:version,engineBuild,
+    return {...s,retryConfirmation:true,runDir:this.dir,models:s.models||[],messages:s.messages||[],idleSeconds:this.idleSeconds,
+      backendIdleSeconds:s.backendIdleSeconds??30,panelVersion:version,engineBuild,panelCore:coreId,panelIdentity:identity,executionIdentity:this.runner?.identity,experimentalApi:this.runner?.experimentalApi,
       connection:this.error || (!this.runner||this.runner.local?'idle':this.runner.ready?s.connection:'正在连接')};
   }
-  wake(cold,local=false){
+  wake(cold,local=false,operation){
     if(this.closed||!this.owns())throw Error('面板已关闭或被替换');
+    const saved=read(this.dir);
+    verifyRuntime(saved,identity);
+    if(cold)verifyRun(saved);
     const env={...process.env,PATH:this.context.path,PWD:this.cwd};
     delete env.CODEX_THREAD_ID;
     if(this.context.thread)env.CODEX_THREAD_ID=this.context.thread;
     const worker=new Worker(new URL('./execution.mjs',import.meta.url),{
-      workerData:{dir:this.dir,token:this.token,cold,shared:this.shared,local},env
+      workerData:{expected:identity,dir:this.dir,token:this.token,cold,shared:this.shared,local,operation},env
     });
     const runner=this.runner={worker,pending:new Map(),sequence:0,local};
-    this.error=null;
+    if(operation!=='retry_preview')this.error=null;
     runner.exit=new Promise(resolve=>worker.once('exit',code=>{
       if(code && !runner.error)runner.error='执行后端异常退出，请检查本次运行';
       if(!cold||runner.ready)this.error=runner.error;
@@ -75,6 +84,9 @@ export class Panel {
     if(local)runner.gate=runner.exit;
     worker.on('error',()=>{runner.error='本次运行的执行后端异常，请检查运行记录';});
     worker.on('message',m=>{
+      if(m.type==='negotiated')runner.experimentalApi=m.experimentalApi;
+      if(m.type==='identity')runner.identity=m.identity;
+      if(m.type==='approvals')runner.approvals=m.cards;
       if(m.type==='ready')runner.ready=true;
       if(m.type==='failed')runner.error=m.error;
       if(m.type==='response'){
@@ -97,7 +109,21 @@ export class Panel {
   async action(action){
     while(this.runner?.gate)await this.runner.gate;
     if(this.closed||!this.owns())throw Error('面板已关闭或被替换');
-    const runner=this.runner||this.wake(true,offline.has(action.op));
+    if(this.historyOnly)throw Error('历史任务的引擎版本不符，仅可查看');
+    verifyRuntime(read(this.dir),identity);
+    if(!this.runner&&['retry','retry_preview'].includes(action.op))verifyRun(read(this.dir));
+    if(action.op==='retry'&&!/^[a-f0-9]{64}$/.test(action.confirmation||''))
+      throw Error('请先查看最新预览并重新确认');
+    // Reject stale cold commands offline. The live engine checks again after connection.
+    if(!this.runner&&action.op==='retry'){
+      let current;
+      try{current=await this.action({...action,op:'retry_preview',confirmation:undefined,version:read(this.dir).version});}
+      catch(e){throw Error(stale+'。'+e.message);}
+      if(current.confirmation!==action.confirmation)throw Error(stale);
+      while(this.runner?.gate)await this.runner.gate;
+      if(this.closed||!this.owns())throw Error('面板已关闭或被替换');
+    }
+    const runner=this.runner||this.wake(true,offline.has(action.op),action.op);
     const id=++runner.sequence;
     return new Promise((resolve,reject)=>{
       runner.pending.set(id,{resolve,reject});

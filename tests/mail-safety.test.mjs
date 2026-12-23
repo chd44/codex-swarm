@@ -1,3 +1,4 @@
+import {archivedTurn} from './fixtures/archived-turn.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
@@ -26,7 +27,7 @@ async function hive({delay=false,stream=false,holdSteer=false}={}){
     throw Error('unexpected '+method);
   };
   const h=new Swarm(api,state,()=>{},()=>saves.push(JSON.parse(JSON.stringify(state))));
-  await h.begin('检查');
+  await archivedTurn(h,'检查');
   const q=state.planner;
   function emit(t,event,p,turnId=t.turn||'t-'+t.thread){
     api.emit('notice',event,{threadId:t.thread,turnId,...p});
@@ -149,7 +150,7 @@ test('one addressed receipt cannot acknowledge a second letter, fan out mentions
 });
 test('an unrelated final answer, quoted, fenced, ambiguous and wrong-ID receipts never claim a reply',async()=>{
   for(const format of [()=> '独立报告',id=>'> 回执 '+id+' 否',id=>'~~~\n回执 '+id+' 否\n~~~',
-    id=>'回执 '+id+'x 错误编号',id=>'回执 '+id+' 答案1\n回执 '+id+' 答案2',id=>'回执 '+id]){
+    id=>'引文“\n回执 '+id+' 旧答复\n”',id=>'回执 '+id+'x 错误编号',id=>'回执 '+id+' 答案1\n回执 '+id+' 答案2',id=>'回执 '+id]){
     const f=await hive();
     f.item(f.a,'发送 @b 核查');await settle();
     const [m]=f.s.messages;f.finish(f.b,format(m.id));await settle();
@@ -404,7 +405,7 @@ test('15-role ring keeps ten progress sends, five ordinary sends and one verifie
     item(t,text);
     api.emit('notice','turn/completed',{threadId:t.thread,turn:{id:t.turn,status:'completed'}});
   }
-  await hive.begin('ring '+ids.join(' '));
+  await archivedTurn(hive,'ring '+ids.join(' '));
   finish(s.planner,JSON.stringify({title:'15 roles',common:null,handoffs:[],batches:[{...template,ids}],tasks:[]}));
   await settle();
   assert.deepEqual(s.tasks.map(t=>t.id),ids);

@@ -1,0 +1,62 @@
+{
+  "statistics": {
+    "to": "fractions",
+    "type": "进度"
+  },
+  "fractions": {
+    "to": "decimal",
+    "type": "进度"
+  },
+  "decimal": {
+    "to": "heapq",
+    "type": "普通"
+  },
+  "heapq": {
+    "to": "bisect",
+    "type": "进度"
+  },
+  "bisect": {
+    "to": "graphlib",
+    "type": "进度"
+  },
+  "graphlib": {
+    "to": "collections",
+    "type": "普通"
+  },
+  "collections": {
+    "to": "functools",
+    "type": "进度"
+  },
+  "functools": {
+    "to": "typing",
+    "type": "进度"
+  },
+  "typing": {
+    "to": "copy",
+    "type": "普通"
+  },
+  "copy": {
+    "to": "dataclasses",
+    "type": "进度"
+  },
+  "dataclasses": {
+    "to": "enum",
+    "type": "进度"
+  },
+  "enum": {
+    "to": "difflib",
+    "type": "普通"
+  },
+  "difflib": {
+    "to": "textwrap",
+    "type": "进度"
+  },
+  "textwrap": {
+    "to": "pprint",
+    "type": "进度"
+  },
+  "pprint": {
+    "to": "statistics",
+    "type": "普通"
+  }
+}

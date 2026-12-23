@@ -17,17 +17,36 @@ async function api(path,body){
 }
 function problem(msg){$('error').textContent=msg;$('error').hidden=!msg;}
 function toast(msg){$('toast').textContent=msg;$('toast').hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('toast').hidden=true,2200);}
-let validator,refreshId=0;
+let validator,refreshId=0,lastSyncAt=0;
+function syncLost(){return !!$('connection').dataset.offline||!['ready','idle'].includes(state.connection);}
+function syncMessage(){
+  const when=lastSyncAt?'最后同步 '+timeLabel(lastSyncAt)+'，下方是上次记录。':'尚未同步。';
+  return when+'当前状态待确认，正在等待同步。';
+}
 async function refresh(){
   const id=++refreshId,headers={Authorization:'Bearer '+token};
   if(validator)headers['If-None-Match']=validator;
-  const response=await fetch('/state',{headers,cache:'no-store'});
-  if(response.status===304||closed||id!==refreshId)return;
-  const next=await response.json();
+  let response,cached,next;
+  try{
+    response=await fetch('/state',{headers,cache:'no-store'});
+    if(closed||id!==refreshId)return;
+    // A 304 confirms our cached state, including on the first poll after an outage.
+    cached=response.status===304;
+    next=cached?state:await response.json();
+  }catch(error){
+    if(closed||id!==refreshId)return;
+    throw error;
+  }
   if(closed||id!==refreshId)return;
-  if(!response.ok)throw Error(next.error||response.statusText);
-  if(!state||next.version!==state.version||next.connection!==state.connection){state=next;render();}
-  validator=response.headers?.get('ETag');
+  if(!cached&&!response.ok)throw Error(next.error||response.statusText);
+  if(!next)return;
+  const changed=!state||next.version!==state.version||next.connection!==state.connection||approvalKeys(next)!==approvalKeys(state);
+  const recovered=!!$('connection').dataset.offline;
+  if(changed)state=next;
+  delete $('connection').dataset.offline;
+  if(!syncLost())lastSyncAt=Date.now();
+  if(changed||recovered)render();
+  if(!cached)validator=response.headers?.get('ETag');
 }
 async function action(body){
   await api('/action',body);problem('');await refresh();
@@ -74,15 +93,80 @@ $('openStorage').onclick=()=>{
   });
 };
 function stopMailButton(t,m){
-  const b=button(m.stopRequested?'等待回信停止':'停止当前回信',()=>action({op:'stop_mail',id:t.id}));
+  const mailId=m.id;
+  const b=button(m.stopRequested?'等待回信停止':'停止当前回信',()=>dialog('停止 '+handle(t.id)+' 的当前回信？',()=>{
+    $('fields').append(element('p','','这会中断正在处理的回信。只想查看进度，请取消并打开成员详情。'));
+    $('submit').textContent='确认停止';
+  },()=>{
+    const current=state.messages?.find(x=>x.to===t.id&&x.status==='delivering'&&!x.inline);
+    if(syncLost())throw Error('回信状态待确认，请恢复连接后重试。');
+    if(!current||current.id!==mailId||current.stopRequested)throw Error('回信状态已变化，请关闭后重新查看。');
+    return action({op:'stop_mail',id:t.id});
+  }));
   b.disabled=!!m.stopRequested;return b;
+}
+function approvalKeys(s){return (s.approvals||[]).map(c=>c.key).join(',');}
+function showReviewQueue(manage){
+  const box=$('reviewQueue');
+  if(!box)return;
+  const cards=manage?state.approvals||[]:[];
+  const waits=cursor===null?state.tasks.filter(t=>t.environmentWait&&t.status==='queued'):[];
+  const key=JSON.stringify([state.paused,cards,waits.map(t=>[t.id,t.environmentWait])]);
+  if(box.dataset.key===key)return;
+  box.dataset.key=key;box.replaceChildren();box.hidden=!cards.length&&!waits.length;
+  if(cards.length)box.append(element('strong','','命令待审批 · '+cards.length));
+  const visible=value=>String(value).replace(/[\u0000-\u0009\u000b-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/gu,c=>'\\u'+c.charCodeAt(0).toString(16).padStart(4,'0'));
+  for(const c of cards){
+    const row=element('div','approvalRow');
+    row.append(element('span','','@'+c.member+' · '+visible(c.title)),
+      button('核对命令',()=>dialog('单次审批 · @'+c.member,()=>{
+        $('fields').append(element('p','err','命令可能在沙箱外运行，可影响本机文件或网络。请核对完整命令，只批准可信操作。'),
+          element('p','info','工作目录 '+visible(c.cwd)),element('pre','result',visible(c.command)),
+          element('p','result approvalReason','工蜂说明 · '+visible(c.reason||'未提供')),
+          element('p','info','仅限当前命令，'+new Date(c.expires).toLocaleTimeString()+' 到期'));
+        $('submit').textContent='仅批准这一次';
+      },async()=>{
+        if(state.viewOnly||cursor!==null||state.paused||Date.now()>=c.expires||
+          !state.approvals?.some(x=>x.key===c.key))throw Error('任务暂停或申请失效，请核对最新状态');
+        await action({op:'command_decision',key:c.key,decision:'accept'});
+      })),button('拒绝',()=>action({op:'command_decision',key:c.key,decision:'decline'}),'danger'));
+    box.append(row);
+  }
+  for(const t of waits){
+    const w=t.environmentWait;
+    box.append(element('p','info','@'+t.id+' · '+w.reason+'。尚未执行 · '+
+      (state.paused?'调度已暂停':'环境复查 '+w.attempts+'/3，最早 '+new Date(w.next).toLocaleTimeString())));
+  }
 }
 function render(){
   $('folder').textContent=state.cwd.split('/').pop()||state.cwd;$('folder').title=state.cwd;
   $('permission').textContent=state.viewOnly?'观看链接 · 只能查看':state.mode==='read-only'?'只读工作区':'可编辑工作区';
   $('connection').textContent=state.connection==='ready'?'Codex 在线':state.connection==='idle'?'后端休眠 · 追问时唤醒':state.connection;
   $('connection').title=state.connection==='idle'?'查看记录不会启动 Codex，继续执行时自动连接。':'';
-  $('light').classList.toggle('on',state.connection==='ready');
+  if($('connection').dataset.offline)$('connection').textContent='连接中断 · 显示上次记录';
+  const notice=$('syncNotice');
+  notice.hidden=cursor!==null||!syncLost();
+  const message=notice.hidden?'':syncMessage();
+  if(notice.textContent!==message)notice.textContent=message;
+  $('light').classList.toggle('on',state.connection==='ready'&&!$('connection').dataset.offline);
+  if(state.projectReview){
+    const box=$('projectGate');box.hidden=cursor!==null;
+    const a=state.projectAudit||{},issues=a.alignment?.issues||[];
+    const stages={discover:'独立拆题',relocate:'重新核对引文',replan:'修正分工',align:'核对分工',working:'分项执行',clarify:'部分岗位暂停',final:'全局验收',passed:'全部通过',blocked:'未通过'};
+    box.replaceChildren(element('strong','','项目审查 · '+(stages[a.state]||'等待分工')));
+    for(const message of [a.error,a.reading?.impact,a.alignment?.interfaces,a.final?.summary,...issues.map(x=>x.question+' · '+x.reason)])
+      if(message)box.append(element('p','',message));
+    const pending=issues.filter(x=>x.status==='ask');
+    if(!state.viewOnly&&cursor===null&&a.state==='clarify'&&pending.length)box.append(button('回答项目问题',async()=>{
+      const answers={},version=state.version;
+      for(const x of pending){
+        const text=window.prompt(x.question);
+        if(!text?.trim())return;
+        answers[x.id]=text;
+      }
+      await action({op:'project_answer',version,answers});
+    }));
+  }
   const empty=!state.goal;
   const manage=!state.viewOnly && cursor===null;
   const retry=$('retryPreview');
@@ -90,6 +174,7 @@ function render(){
     if(!manage||empty)$('dialog').close();
     else renderRetry(retry);
   }
+  showReviewQueue(manage);
   $('openStorage').hidden=!manage||!state.storage;
   $('tabs').hidden=empty;
   const queen=state.queenSettings;
@@ -129,6 +214,7 @@ function render(){
   $('add').hidden=!manage||!!state.independent||state.planner?.status!=='done';
   $('batch').hidden=$('add').hidden;
   if(empty){
+    stopFlight();$('jumpSteps').hidden=true;
     $('heading').textContent=state.initialGoal?'正在准备蜂群任务':'等待聊天派发任务';
     $('flag').textContent=(state.panelVersion||state.swarmVersion)?'Swarm v'+(state.panelVersion||state.swarmVersion):'Swarm';
     for(const id of ['overview','browse','graph','detail','usage'])$(id).hidden=true;
@@ -214,9 +300,10 @@ $('memberChat').onsubmit=async event=>{
   }
   finally{sending.delete(id);detailKey='';detail();}
 };
-function infoChips(t,{status}){
+function infoChips(t,{status},station){
   const row=element('div','chips');
-  row.append(pill(status.get(t.id)));
+  const {tone,label}=displayStatus(station,status.get(t.id));
+  row.append(pill(tone,label));
   for(const text of [t.effectiveModel||t.model,(t.effort||cursor===null)&&'推理 '+(t.effort||'默认')])if(text)row.append(element('span','chip',text));
   return row;
 }
@@ -238,7 +325,9 @@ function detail(){
   const live=cursor===null;
   const mail=live?(state.messages||[]).filter(m=>m.from===t.id||m.to===t.id):[];
   // Skip identical rebuilds: each poll used to reset focus, open logs and the result's scroll.
-  const key=JSON.stringify([t,live&&memberUsage(t.id),live&&state.planner?.streaming,live?null:frame(),mail,state.viewOnly,state.paused,live&&state.maxReworks,live&&bees.map(x=>[x.id,x.status,x.title,x.dependencies,x.verdict,x.snapshot?.commands?.length,x.acceptance])]);
+  const station=currentStations(bees).find(b=>b.id===t.id);
+  const stale=live&&syncLost();
+  const key=JSON.stringify([stale,station.label,t,live&&memberUsage(t.id),live&&state.planner?.streaming,live?null:frame(),mail,state.viewOnly,state.paused,live&&state.maxReworks,live&&bees.map(x=>[x.id,x.status,x.title,x.dependencies,x.verdict,x.snapshot?.commands?.length,x.acceptance])]);
   if(key===detailKey)return;detailKey=key;
   const who=$('detailWho');who.replaceChildren(avatar(t),element('b','',handle(t.id)),element('span','role',roleLabel(t)));
   $('detailTitle').textContent=t.title;
@@ -247,8 +336,9 @@ function detail(){
   const scroll=b.querySelector('.result')?.scrollTop||0;
   const log=(name,summary)=>{const d=element('details');d.dataset.key=name;d.open=openLogs.has(name);d.append(keyed(element('summary','',summary),'summary:'+name));return d;};
   const roster=memberView(bees,live);
-  b.replaceChildren(infoChips(t,roster));
+  b.replaceChildren(infoChips(t,roster,station));
   if(live){
+    if(stale)b.append(element('p','historyNote',syncMessage()));
     const usage=memberUsage(t.id);
     if(usage)b.append(element('p','usageLine',usageLabel(usage)),usageMetrics(usage));
   }else b.append(element('p','historyNote','历史画面：只显示截至 '+timeLabel(entries()[frame()]?.at)+' 的记录。'));
@@ -258,7 +348,7 @@ function detail(){
     b.append(element('span','sectionLabel','当时最近的动态'),...past.slice(-5).reverse().map(e=>element('p','event',timeLabel(e.at)+'　'+(eventLabel(e)||e.kind)+'　'+postText(e))));
     return;
   }
-  const w=waitInfo(t,roster,state.paused);if(w)b.append(waitLine(w));
+  const w=waitInfo(t,roster,state.paused);
   if(t===state.planner&&t.review)b.append(element('p','info',(t.review.needed?'需要独立复核 · ':'复核判断 · ')+t.review.reason));
   const joint=tasks().filter(x=>x.checkKind==='combined'&&x.dependencies.includes(t.id));
   for(const x of joint)b.append(element('p','info','联合复核 · @'+x.id+' · '+
@@ -270,19 +360,26 @@ function detail(){
     b.append(element('p','info',title+' · '+(verdict||'尚未通过')+(grade?' · '+grade:'')+
       ' · 检查命令 '+(t.snapshot?.commands||t.checkEvidence?.commands||[]).length+' 条'+(t.verdict?.category?' · '+t.verdict.category:'')+(t.verdict?.reason?' · '+t.verdict.reason:'')));
   }
+  const partialIds=t.waiting?.partial||t.checkEvidence?.triage?.ids;
+  if(partialIds?.length)b.append(element('p','info','部分成果复核 · 仍待补测 '+partialIds.map(handle).join('、')+'，补齐前不能通过'));
+  if(t.evidenceCorrection?.turn&&t.evidenceCorrection.turn===t.turn)
+    b.append(element('p','info','补测证据见原答复第 '+t.evidenceCorrection.line+' 行 · 已自动定位，正文未改动'));
+  if(t.partialReport)b.append(element('p','info',(state.viewOnly?'待补测 · ':'选择重跑可补测缺项 · ')+t.partialReport.gap));
   const wtask=t.reviewOf?tasks().find(x=>x.id===t.reviewOf):t;
   const checks=wtask?tasks().filter(x=>x.reviewOf===wtask.id):[];
   if(checks.length)b.append(reviewCard(wtask,checks,true));
   if(t.snapshot)b.append(element('p','info','只读快照 '+t.snapshot.revision.slice(0,12)+' · 改动文件 '+t.snapshot.files.join('、')));
-  if(t.error&&(!t.verdict||reviewStage(t)==='failed'))b.append(element('p','err',t.error));
+  if(t.status!=='failed'&&t.error&&(!t.verdict||reviewStage(t)==='failed'))b.append(element('p','err',t.error));
   const delivery=mail.find(m=>m.to===t.id&&m.status==='delivering'&&!m.inline);
-  if(t.stalled || delivery?.stalled){
+  const advice=recoveryAdvice(t,w,delivery);
+  if(advice)b.append(element('p',t.status==='failed'?'err':'info',advice));
+  if(!stale&&(activeTask(t)&&t.stalled||delivery?.stalled)){
     const at=delivery?.stalled?delivery.lastActivityAt:t.lastActivityAt;
     b.append(element('p','err','可能停滞'+(at?'，最近活动 '+timeLabel(at):'')));
   }
   if(t.result && (t!==state.planner || t.status==='failed')){
     const box=element('div','result',t.result);
-    b.append(element('span','sectionLabel',t.verdict||t.status==='done'?'执行结果':'实时输出'),box);
+    b.append(element('span','sectionLabel',t.partialReport?'部分报告':t.verdict||t.status==='done'?'执行结果':stale?'上次输出':'实时输出'),box);
     requestAnimationFrame(()=>{box.scrollTop=scroll;});
   }
   b.append(element('span','sectionLabel','任务要求'),element('p','instruction',t.instruction||t.title));
@@ -306,7 +403,7 @@ function detail(){
   const add=(label,fn,key)=>a.append(keyed(button(label,fn),'act:'+key));
   const provisional=state.planner?.streaming&&t!==state.planner;
   if(!state.viewOnly){
-    if(delivery)a.append(keyed(stopMailButton(t,delivery),'act:stopmail'));
+    if(delivery&&!stale)a.append(keyed(stopMailButton(t,delivery),'act:stopmail'));
     if(t.worktree)add('查看改动 / Diff',()=>openReview(t),'diff');
     const recover=t.reworkCount>0&&t.acceptance?.stage==='blocked'&&['failed','stopped'].includes(t.status);
     if(t===wtask&&t.worktree&&!delivery&&(t.status==='done'||recover)&&checks.length&&checks.every(x=>['done','failed','stopped'].includes(x.status))&&
@@ -314,8 +411,11 @@ function detail(){
       add(recover?'保留改动并重新验收':'重新验收当前版本',()=>openRecheck(t,checks.length,recover),'recheck');
     if(!(state.independent&&t===state.planner)&&!provisional&&['done','stopped','failed'].includes(t.status) && !(t===state.planner&&state.tasks.length&&!t.streaming))
       add('选择模型并重跑',()=>openRetry(t),'retry');
-    if(!state.independent&&!provisional&&t.status==='queued')add('修改分工',()=>openTask(t),'edit');
-    if(['running','queued'].includes(t.status))add('停止此项',()=>action({op:'stop',id:t.id}),'stop');
+    if(state.retryConfirmation&&!provisional&&t!==state.planner&&!t.reviewOf&&!t.phase&&!t.checkKind&&
+       t.assignment!=='verifier'&&t.role!=='verifier'&&['failed','stopped'].includes(t.status))
+      add('保留进度继续',()=>openRetry(t,true),'continue');
+    if(!state.independent&&!provisional&&t.status==='queued'&&!t.continuation)add('修改分工',()=>openTask(t),'edit');
+    if(!stale&&['running','queued'].includes(t.status))add('停止此项',()=>action({op:'stop',id:t.id}),'stop');
     if(!state.independent&&!provisional&&t.status==='done')add('回信模型',()=>dialog('修改后续回信模型',()=>modelSelect(t.mailModel||t.effectiveModel||t.model),
       data=>action({op:'mail_model',id:t.id,model:data.model})),'mailmodel');
   }
@@ -354,12 +454,12 @@ function modelSelect(chosen,chosenEffort){
 }
 function dialog(title,build,submit){
   const retry=$('retryPreview');
-  retry.hidden=true;retry.replaceChildren();delete retry.previewKey;
+  retry.hidden=true;retry.replaceChildren();delete retry.previewKey;delete retry.proof;
   $('submit').textContent='确定';$('dialogTitle').textContent=title;$('fields').replaceChildren();$('dialogError').textContent='';modalAction=submit;build();$('dialog').showModal();
 }
 // Only the projection refreshes on polling. Keep the two live form controls,
 // their focus and the original retry action independent of the forecast.
-function retryRow(t,relation,retire=false){
+function retryRow(t,relation,retire=false,keep=false){
   const row=element('div','retryRow');
   const name=element('div','retryName');
   name.append(element('b','',t.title),element('span','',handle(t.id)));
@@ -367,6 +467,7 @@ function retryRow(t,relation,retire=false){
   const changes=[];
   if(retire)changes.push('移入历史');
   else{
+    if(t.status!=='queued')changes.push(keep?'保留进度继续':'重复执行');
     if(t.clearsResult)changes.push('清空结果');
     if(t.clearsReview)changes.push('清空复核');
   }
@@ -376,11 +477,21 @@ function retryRow(t,relation,retire=false){
 function renderRetry(box){
   const offline=!!$('connection').dataset.offline;
   const p=retryPreview(state,box.dataset.target);
-  const key=JSON.stringify([offline,p]);
+  const proof=box.proof;
+  const key=JSON.stringify([offline,p,state.version,proof?.confirmation,proof?.error]);
+  if(proof&&(offline||proof.version!==state.version))proof.error='状态已变化，请关闭后重新打开预览并重新确认。';
   if(box.previewKey===key)return;
   const content=document.createDocumentFragment();
   if(offline)content.append(element('p','retryAlert','连接已中断。以下是上次收到的状态，请等重新连接后再确认。'));
   else if(box.previewKey)content.append(element('p','retryUpdate','任务状态有变化，已更新预览。'));
+  if(proof){
+    if(proof.error)content.append(element('p','retryAlert',proof.error));
+    else if(!proof.confirmation)content.append(element('p','info','正在核实记录和文件，请稍候…'));
+    else if(proof.keep){
+      content.append(element('p','info','将在新会话中核对旧记录并继续，保留已有文件。下游按新结果重新验证。'));
+      content.append(element('pre','result',proof.diff||'没有待显示的文件差异，仅参考保存的记录。'));
+    }
+  }
   if(p.blockers.length){
     const warning=element('div','retryAlert');
     warning.append(element('b','',p.kind==='unknown'?'暂时无法核对范围':'暂时无法重跑'));
@@ -399,7 +510,11 @@ function renderRetry(box){
     metric('清空旧结果',group.filter(([t])=>t.clearsResult).length+' 项');
     metric('预计新增',offline||p.extraTurns===null?'暂无法估算':p.extraTurns+' 轮');
     content.append(summary);
-    for(const [t,label] of group)if(t.status!=='queued')content.append(retryRow(t,label));
+    const repeat=group.filter(([t])=>t.status!=='queued'&&!(proof?.keep&&t===p.target));
+    content.append(element('p','info','若全部启动，按每项一轮新增 '+(group.length-p.queued)+' 轮。'+
+      (repeat.length?repeat.length+' 项将重新执行，可能重复写入或外部操作。':'')+
+      '请先核实已完成的操作和投递状态，未知投递不会自动重发。'));
+    for(const [t,label] of group)if(t.status!=='queued')content.append(retryRow(t,label,false,proof?.keep&&t===p.target));
     if(p.queued){
       content.append(element('div','retryQueue',p.queued+' 项已在排队，不重复计入新增轮次'));
       for(const [t,label] of group)if(t.status==='queued')content.append(retryRow(t,label));
@@ -421,17 +536,32 @@ function renderRetry(box){
   // A new warning must be visible even after reading the bottom of a long list.
   box.scrollTop=0;box.previewKey=key;
 }
-function openRetry(t){
+function openRetry(t,keep=false){
   if(state.viewOnly||cursor!==null)return;
-  dialog('重新运行任务',()=>{
+  const proof=state.retryConfirmation?{version:state.version,keep}:null;
+  dialog(keep?'保留进度继续':'重新运行任务',()=>{
     const box=$('retryPreview');
-    box.dataset.target=t.id;box.hidden=false;
+    box.dataset.target=t.id;box.hidden=false;box.proof=proof;
+    if(proof)api('/action',{op:'retry_preview',id:t.id,version:proof.version,keep})
+      .then(data=>Object.assign(proof,data),e=>{proof.error=e.message;})
+      .then(()=>{if(box.proof===proof&&$('dialog').open)renderRetry(box);});
     renderRetry(box);
     modelSelect(t.model,t.effort);
-    $('submit').textContent=t.id==='@plan'?'确认重新分工':'确认重跑';
+    $('submit').textContent=keep?'确认保留进度继续':t.id==='@plan'?'确认重新分工':'确认重跑';
   },data=>{
     if(state.viewOnly||cursor!==null||!$('dialog').open)throw Error('请回到管理看板。');
-    return action({op:'retry',id:t.id,model:data.model,effort:data.effort});
+    if(proof){
+      if(proof.error||proof.version!==state.version||$('connection').dataset.offline)
+        throw Error(proof.error||'状态已变化，请重新打开预览并重新确认');
+      if(!proof.confirmation)throw Error('请等待核实完成');
+      if(retryPreview(state,t.id).blockers.length)throw Error('请先处理预览中的问题');
+      if(proof.sent)throw Error('已提交，请刷新核实结果后再操作');
+      proof.sent=true;
+    }
+    return action({op:'retry',id:t.id,model:data.model,effort:data.effort,
+      ...(proof?{keep,confirmation:proof.confirmation}:{})}).catch(e=>{
+      throw Error(e.message+'。请核对最新状态，重新打开预览并重新确认。');
+    });
   });
 }
 function openTask(t,batch=false){
@@ -504,7 +634,17 @@ $('who').onchange=()=>{
 };
 $('latest').onclick=()=>$('records').lastElementChild?.scrollIntoView({block:'nearest'});
 $('first').onclick=()=>jumpStep(0);
-for(const [id,v] of [['hiveMode','hive'],['flowMode','flow'],['mentionMode','mention']])$(id).onclick=()=>{stopReplay();graphMode=v;lastScene='';render();};
+for(const [id,v] of [['hiveMode','hive'],['flowMode','flow'],['mentionMode','mention']])$(id).onclick=()=>{stopReplay();graphMode=v;routeDemo=false;routePage=0;routeMember='';lastScene='';render();};
+function showRoutes(page){
+  stopReplay();routePage=page;lastScene='';render();
+}
+$('ringMode').onclick=()=>{routeLayout='ring';showRoutes(0);};
+$('rowsMode').onclick=()=>{routeLayout='rows';showRoutes(0);};
+$('routeDemo').onclick=()=>{routeDemo=!routeDemo;showRoutes(routePage);};
+$('workingRoutes').onclick=()=>{workingRoutes=!workingRoutes;showRoutes(0);};
+$('routeMember').onchange=()=>{routeMember=$('routeMember').value;showRoutes(0);};
+$('routePrev').onclick=()=>showRoutes(routePage-1);
+$('routeNext').onclick=()=>showRoutes(routePage+1);
 $('export').onclick=()=>exportReplay().catch(e=>problem(e.message));
 $('close').onclick=()=>dialog('关闭本次看板',()=>$('fields').append(element('p','','本次运行中的任务会停止。其他看板照常运行，已保存的结果可以从 Codex 聊天重新打开。')),async()=>{await api('/action',{op:'close'});closed=true;$('connection').textContent='本次看板已关闭';$('light').classList.remove('on');document.querySelector('main').inert=true;toast('本次运行已保存');});
 $('prev').onclick=()=>jumpStep(stepPosition(replaySteps())-1);$('next').onclick=()=>jumpStep(stepPosition(replaySteps())+1);
@@ -516,7 +656,21 @@ $('view').onkeydown=e=>{
   const keys={ArrowLeft:()=>$('prev').click(),ArrowRight:()=>$('next').click(),Home:()=>$('first').click(),End:()=>$('live').click(),' ':()=>$('play').click()};
   if(keys[e.key]){e.preventDefault();keys[e.key]();}
 };
-window.addEventListener('resize',()=>requestAnimationFrame(placeBees));
+document.addEventListener('visibilitychange',resumeScene);
+window.matchMedia?.('(prefers-reduced-motion: reduce)').addEventListener?.('change',resumeScene);
+if(typeof IntersectionObserver==='function'){
+  new IntersectionObserver(([entry])=>{
+    stageVisible=entry.isIntersecting;
+    resumeScene();
+  }).observe($('view'));
+}
+// Opening the detail column also changes the available width without a window resize.
+if(typeof ResizeObserver==='function'){
+  new ResizeObserver(()=>{
+    const width=$('stage').clientWidth;
+    if(width&&width!==$('lines').clientWidth)placeBees();
+  }).observe($('view'));
+}else window.addEventListener('resize',()=>requestAnimationFrame(placeBees));
 async function poll(){
   if(closed)return;
   if(document.hidden){
@@ -529,9 +683,13 @@ async function poll(){
     if(!closed)setTimeout(poll,2000);
     return;
   }
-  try{await refresh();if($('connection').dataset.offline){delete $('connection').dataset.offline;render();}}
+  try{await refresh();}
   catch(e){
-    $('connection').textContent=e.message;$('connection').dataset.offline='1';$('light').classList.remove('on');
+    const first=!$('connection').dataset.offline;
+    $('connection').dataset.offline='1';$('light').classList.remove('on');
+    if(first&&state)render();
+    $('connection').textContent='连接中断 · '+(state?'显示上次记录':'等待同步');
+    $('connection').title=e.message;
     const retry=$('retryPreview');
     if(!retry.hidden&&$('dialog').open)renderRetry(retry);
   }

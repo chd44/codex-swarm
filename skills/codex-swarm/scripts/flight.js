@@ -2,14 +2,18 @@
 // A route needs two known endpoints. A reply uses the original letter's sender.
 // Never infer a delivery from a dependency, @mention or queued worker alone.
 function flightPaths(events,first,last,focus=''){
-  const senders=new Map(),paths=[];
+  const senders=new Map(),received=new Set(),paths=[];
   for(let i=0;i<=last&&i<events.length;i++){
     const {kind,agent,mailId,from}=events[i];
     if(mailId&&from&&(kind==='mailQueued'||kind==='mailRead'))senders.set(mailId,from);
+    if(kind==='mailRead'&&mailId){
+      if(received.has(mailId))continue;
+      received.add(mailId);
+    }
     if(i<first)continue;
     let a=from,b=agent.id;
     if(kind==='mailReply'){a=agent.id;b=senders.get(mailId);}
-    else if(!['assign','handoff','mailQueued','snapshotSent','reviewPassed','reviewReturned','reviewBlocked'].includes(kind))continue;
+    else if(!['assign','handoff','mailRead','snapshotSent','reviewPassed','reviewReturned','reviewBlocked'].includes(kind))continue;
     if(!a||!b||a===b||a==='@user'||b==='@user'||focus&&a!==focus&&b!==focus)continue;
     paths.push({from:a,to:b,index:i,kind});
   }
@@ -17,11 +21,14 @@ function flightPaths(events,first,last,focus=''){
 }
 function flightSteps(events,focus=''){
   const routes=new Set(focus?flightPaths(events,0,events.length-1,focus).map(p=>p.index):[]);
-  const steps=[],all=[];
+  const steps=[],all=[],waiting=new Set();
   for(const [i,e] of events.entries()){
     if(focus&&e.agent.id!==focus&&!routes.has(i)&&e.from!==focus)continue;
     all.push(i);
-    if(!['activity','snapshot','mailRead'].includes(e.kind))steps.push(i);
+    const approval=!!e.agent.awaitingApproval;
+    const changed=waiting.has(e.agent.id)!==approval;
+    if(approval)waiting.add(e.agent.id);else waiting.delete(e.agent.id);
+    if(changed||!['activity','snapshot'].includes(e.kind))steps.push(i);
   }
   return steps.length?steps:all;
 }
@@ -29,12 +36,18 @@ function flightCaption(events,index,focus){
   if(!focus)return events[index];
   return events[flightSteps(events.slice(0,index+1),focus).at(-1)];
 }
-// Keep simultaneous transfers together in wide view. Tracking preserves each letter.
+// Keep bursts legible in both the live animation and the replay, without losing events.
+const flightGroup=4;
+function queueFlight(paths,route,now,duration){
+  const prev=paths.at(-1),slot=paths.at(-flightGroup);
+  const start=Math.max(now,prev?prev.start+65:now,slot?slot.start+slot.duration:now);
+  paths.push({...route,start,duration});
+}
 function flightBeats(events,focus){
   const beats=[];
   for(const i of flightSteps(events,focus)){
     const prev=beats.at(-1),e=events[i];
-    if(!focus&&prev&&['assign','handoff','snapshotSent','start','mailQueued','mailReply'].includes(e.kind)
+    if(!focus&&prev&&i-prev.first<flightGroup&&['assign','handoff','snapshotSent','start','mailQueued','mailRead','mailReply'].includes(e.kind)
       &&e.kind===events[prev.first].kind&&e.at-events[prev.first].at<=300)prev.last=i;
     else beats.push({first:i,last:i});
   }
@@ -61,29 +74,50 @@ function replyIds(events,last){
   const letters=new Map();
   for(let i=0;i<=last;i++){
     const e=events[i];
-    if(e.kind==='mailRead')letters.set(e.mailId,e.agent.id);
+    if(e.kind==='mailRead'&&!e.inline)letters.set(e.mailId,e.agent.id);
     if(['mailReply','mailFailed','mailUnconfirmed'].includes(e.kind))letters.delete(e.mailId);
   }
   return new Set(letters.values());
 }
-function stations(bees,ids,replying,paused){
+// A message injected into a running turn isn't another worker or a separate reply.
+function liveStations(bees,ids,run,offline=false){
+  const replies=new Set(),holds=new Map();
+  for(const m of run.messages||[]){
+    if(m.status!=='delivering'||m.inline)continue;
+    replies.add(m.to);
+    if(m.stalled||m.stopRequested)holds.set(m.to,m.stopRequested?'stopping':'stalled');
+  }
+  for(const a of run.approvals||[])holds.set(a.member,'approval');
+  return stations(bees,ids,replies,run.paused,holds,offline||run.connection!=='ready');
+}
+function currentStations(bees){
+  const ids=currentRoster();
+  return cursor===null?liveStations(bees,ids,state,!!$('connection').dataset.offline)
+    :stations(bees,ids,replyIds(entries(),frame()),false);
+}
+const holdLabels={unknown:'状态待确认',stalled:'疑似停滞',approval:'等审批',stopping:'正在停止',starting:'启动中'};
+function stations(bees,ids,replying,paused,holds=new Map(),unconfirmed=false){
   const roster=memberView(bees);
   const reasons={busy:'等通信',review:'等验收',paused:'已暂停',task:'等上游',blocked:'受阻',limit:'等并发',budget:'等预算',mail:'等回信',rate:'限流',workspace:'等写入'};
   return bees.map(t=>{
     const role=roleOf(t),status=roster.status.get(t.id),n=ids.indexOf(t.id);
-    const active=['running','starting'].includes(status)||replying.has(t.id);
+    const reply=replying.has(t.id);
+    const approval=t.awaitingApproval||t.waiting?.kind==='approval';
+    const hold=unconfirmed&&(reply||t.stalled||holds.has(t.id)||['running','starting','stopping'].includes(status))?'unknown':
+      holds.get(t.id)||(approval?'approval':t.stalled?'stalled':['starting','stopping'].includes(status)?status:null);
+    const active=!hold&&(status==='running'||reply);
     const wait=waitInfo(t,roster,paused);
     const stage=t.acceptance?.stage||t.reviewStage,verdict=t.verdict?.kind||t.verdictKind;
     const working=t.reviewOf?((t.snapshot?.round||t.reviewRound)?'复验中':'验收中'):
       stage==='reworking'?'返工 · '+t.reworkCount:role==='queen'?'分工中':ROLES[role][1];
     const outcome=({checking:'等验收',passed:'待合回',applied:'已合回',blocked:'需处理',reworking:'等复验'})[stage];
-    const label=t.stalled?'疑似停滞':replying.has(t.id)?'回信中':active?working:
+    const label=hold?(hold==='starting'&&stage==='reworking'?'返工启动中':holdLabels[hold]):reply?'回信中':active?working:
       status==='done'&&outcome||reasons[wait?.kind]|| (status==='queued'?'待启动':statuses[status]||status);
     const held=stage==='blocked'||status==='reviewBlocked'||status==='returned';
     // A writer's turn can end while its repair still awaits group review.
     const awaiting=status==='done'&&['checking','reworking'].includes(stage);
-    const kind=active?'busy':held?'blocked':awaiting?'queued':TONE[status]==='done'?'done':status;
-    return {id:t.id,n,role,title:t.title,active,label,kind,reason:wait?.text,stage,verdict,reviewOf:t.reviewOf};
+    const kind=hold||(active?'busy':held?'blocked':awaiting?'queued':TONE[status]==='done'?'done':status);
+    return {id:t.id,n,role,title:t.title,active,label,kind,hold,stalled:hold==='stalled',reason:wait?.text,stage,verdict,reviewOf:t.reviewOf};
   });
 }
 function shortText(ctx,str,max){
@@ -97,8 +131,16 @@ function shortText(ctx,str,max){
   return out+'…';
 }
 
+// Pose is cosmetic. Never change task state or infer new traffic from it.
+function beePose(bee){
+  if(bee.stalled||['failed','blocked','returned','reviewBlocked'].includes(bee.kind))return 'alert';
+  if(bee.active)return 'work';
+  if(['done','stopped'].includes(bee.kind))return 'sleep';
+  return 'wait';
+}
+
 // Shared pixel-art renderer. Each moving envelope owns its own progress [0,1].
-function paintFlight(ctx,art,layout,bees,paths,clock,focus,still=false){
+function paintFlight(ctx,art,layout,bees,paths,clock,focus,still=false,captions){
   const {w,height:h,unit}=layout,scale=unit*.695,tau=Math.PI*2;
   const mix=(a,b,p)=>a+(b-a)*p,wave=p=>Math.sin(tau*p),peak=p=>Math.sin(Math.PI*Math.max(0,Math.min(1,p)));
   const gold='#ffdc80',cream='#fff2cf',tones=[gold,'#97e4ff','#ffcc7c','#b9ef99'];
@@ -182,9 +224,9 @@ function paintFlight(ctx,art,layout,bees,paths,clock,focus,still=false){
     if(flutter>0){
       ctx.save();ctx.beginPath();ctx.rect(0,0,70,64);trace();ctx.clip('evenodd');
       ctx.drawImage(sprite,0,0);ctx.restore();
-      const beat=Math.floor(clock*(slow?3:18)+idx)%4;
-      const angle=[-.49,-.07,.42,.18][beat]*flutter;
-      const extent=[.56,.88,1.10,1][beat];
+      const beat=wave(clock*(slow?1.65:4.5)+idx*.23);
+      const angle=.40*beat*flutter;
+      const extent=.87+beat*.21;
       ctx.save();ctx.translate(x,y);ctx.rotate(angle);ctx.scale(1+flutter*.18,mix(1,extent,flutter));ctx.translate(-x,-y);
       ctx.beginPath();trace();ctx.clip();ctx.drawImage(sprite,0,0);ctx.restore();
     }else ctx.drawImage(sprite,0,0);
@@ -224,8 +266,49 @@ function paintFlight(ctx,art,layout,bees,paths,clock,focus,still=false){
     }
     ctx.restore();
   }
+  function mood(pose,phase,role,face){
+    if(pose==='sleep'){
+      // A little night mask sits on the face in sprite coordinates.
+      const y=role==='queen'?32:role==='builder'?30:26;
+      at(43,y,1);
+      rect(-12,-4,23,9,'#342138');rect(-10,-5,19,11,'#342138');
+      rect(-10,-4,19,8,'#665489');rect(-11,-3,21,6,'#554378');
+      for(const x of [-8,1]){
+        rect(x,0,6,2,'#ffefce');rect(x-1,-1,2,2,'#ffefce');rect(x+5,-1,2,2,'#ffefce');
+      }
+      ctx.restore();
+      for(let j=0;j<2;j++){
+        const q=(phase*.43+j*.5)%1;
+        at(60+wave(q)*3,14-q*21,.7+q*.65);
+        if(face<0){ctx.translate(8,0);ctx.scale(-1,1);}
+        ctx.globalAlpha*=peak(q)**.5;
+        rect(-1,-1,10,3,'#102539');rect(-1,6,10,3,'#102539');
+        rect(0,0,8,2,cream);rect(0,6,8,2,cream);
+        for(let k=0;k<4;k++)rect(5-k*1.4,1+k*1.5,2.5,2,'#cbe9ff');
+        ctx.restore();
+      }
+    }else if(pose==='wait'){
+      const q=(phase*.42)%1,sand=Math.min(1,q/.8);
+      at(60,12,1,Math.PI*Math.max(0,(q-.8)*5));
+      for(let j=0;j<6;j++){
+        const r=6-j;
+        for(const side of [-1,1]){
+          rect(-r,side*(6-j),2*r,1,'#b2f3ff');
+          if(side<0?j>sand*6:j<sand*6)rect(1-r,side*(6-j),2*r-2,1,'#e99428');
+        }
+      }
+      for(const dy of [-9,7]){rect(-8,dy,16,3,'#452e28');rect(-7,dy,14,1,gold)}
+      rect(-1,-1,2,2+Math.floor(phase*12)%4,gold);
+      ctx.restore();
+    }else if(pose==='alert'){
+      at(60,10+wave(phase*.7)*2);
+      rect(-6,-8,12,16,'#492331');rect(-8,-6,16,12,'#492331');
+      rect(-5,-7,10,14,'#ff8956');rect(-7,-5,14,10,'#ff8956');
+      rect(-1,-5,3,6,'#492331');rect(-1,3,3,2,'#492331');ctx.restore();
+    }
+  }
   function bench(i,x,y,bee,flip){
-    const done=bee.kind==='done', busy=bee.active;
+    const done=bee.kind==='done', busy=beePose(bee)==='work';
     at(x,y,unit);ctx.scale(flip,1);
     ellipse(0,10,40,5,'#041a23af');
     grass(-28,11,-1,tones[i]);grass(28,12,1,bee.n%2?'#ef9ba1':'#ffd366');
@@ -256,6 +339,11 @@ function paintFlight(ctx,art,layout,bees,paths,clock,focus,still=false){
       rect(-24,-12,9,9,'#402435');rect(-23,-11,7,7,'#bc773c');
       for(let j=0;j<3;j++)rect(-23+j*3,-16-j,2,7+j,['#fa8955','#f6c568','#7adcd4'][j]);
       scroll(20,-3,busy?1+j%3:3);
+      if(busy){
+        at(16+4*wave(clock*1.8+bee.n),-16+(j%3)*4,1,.62);
+        rect(-2,-14,4,14,'#512e22');rect(-1,-13,2,11,'#ffc144');rect(-1,-2,2,2,cream);
+        ctx.restore();
+      }
     }else{
       book(-25,-7,'#61884b');book(-26,-11,'#33817f');
       scroll(19,-3,3,done?3:busy?j:0);
@@ -276,8 +364,9 @@ function paintFlight(ctx,art,layout,bees,paths,clock,focus,still=false){
   rect(0,0,w,h,focus?'#01131c75':'#001a2630');
   for(let j=0;j<32;j++){
     const x=(j*131.3)%w,y=(j*81.7)%h;
-    rect(x,y+wave(clock*.29+j)*4,2,2,'#ffd47480');
-    if(wave(clock*.32+j*.41)>.83)sparkle(x,y,3,gold);
+    const py=y+wave(clock*.29+j)*4;
+    rect(x,py,2,2,'#ffd47480');
+    if(wave(clock*.32+j*.41)>.83)sparkle(x,py,3,gold);
   }
   const touches=new Map(),parcels=[],plates=[];
   function touch(id,pose){
@@ -296,7 +385,7 @@ function paintFlight(ctx,art,layout,bees,paths,clock,focus,still=false){
       return [mix(a.x+dx,b.x+(vertical?dx:-dx),q)+(vertical?side*13*arc:0),mix(a.y,b.y,q)-(vertical?0:rise*arc)];
     };
     const color=({snapshotSent:'#80ddff',reviewPassed:'#95ffc0',reviewReturned:'#ff927e',
-      reviewBlocked:'#ffd566',mailReply:'#aff8ad',mailQueued:'#88efff'})[kind]||gold;
+      reviewBlocked:'#ffd566',mailReply:'#aff8ad',mailRead:'#88efff'})[kind]||gold;
     ctx.save();ctx.strokeStyle=color;ctx.lineWidth=1.8;ctx.setLineDash([3,5]);ctx.lineDashOffset=-clock*12;
     ctx.beginPath();ctx.moveTo(...point(0));
     for(let j=1;j<=32;j++)ctx.lineTo(...point(j/32));
@@ -309,37 +398,51 @@ function paintFlight(ctx,art,layout,bees,paths,clock,focus,still=false){
   }
   for(const b of bees){
     const {x,y,width}=points.get(b.id),n=b.n,i=({queen:0,scout:1,builder:2,verifier:3})[b.role]??3;
-    const touch=touches.get(b.id),hot=focus===b.id,rest=b.kind==='done',busy=b.active;
-    const face=touch?.face||(x>w/2?-1:1),seed=n*.381,beat=wave(clock*(.66+n%4*.067)+seed);
+    const touch=touches.get(b.id),hot=focus===b.id,pose=beePose(b),rest=pose==='sleep',busy=pose==='work';
+    const face=x>w/2?-1:1,seed=n*.381,beat=wave(clock*(.66+n%4*.067)+seed);
     const sw=n?scale:.94;
     const strike=busy?peak(((clock*(i===1 ? .63:i===2 ? .93:.74)+seed)%1-.25)/.44)**2:0;
     let dx=busy?(i===1?7:3)*wave(clock*.52+seed)+face*(strike*6-3):0;
     let dy=busy?beat*3+strike*7:rest?9:6,tilt=busy ? .05*beat+strike*.17:0;
+    const phase=clock+seed*4;
+    if(rest){
+      const breath=wave(phase*.38);
+      dy=9+breath*2.6;tilt=.13+.055*breath;
+    }else if(!busy){
+      dx=wave(phase*.31)*4;dy=2+beat*4;tilt=.11*wave(phase*.48);
+    }
+    // Ease into a handoff from the current pose, then return to precisely that pose.
+    const lean=touch?peak(touch.p)**2:0;
     if(touch){
-      const lean=peak(touch.p+(touch.receive?-.14:.1));
-      dx=face*lean*15;dy=-11*lean+4*peak(touch.p*5);tilt=(touch.receive?-.18:.16)*lean;
+      dx=mix(dx,touch.face*13,lean);
+      dy=mix(dy,-10,lean);
+      tilt=mix(tilt,(touch.receive?-.18:.16)*touch.face*face,lean);
     }
     ctx.save();
     if(focus&&!hot&&!touch)ctx.globalAlpha=.37;
     if(hot||touch)glow(x,y,58,(hot?gold:touch.color)+'80');
-    if(n)bench(i,x,y+26*unit,b,x>w/2?-1:1);
-    if(!rest&&!busy&&!touch)ctx.globalAlpha*=.72;
-    at(x+dx*sw,y+dy*sw,sw*(rest&&!touch ? .88:1),tilt*face);
+    if(n)bench(i,x,y+Math.min(26*unit,29),b,face);
+
+    at(x+dx*sw,y+dy*sw,sw*(rest?mix(.88,1,lean):1),tilt*face);
     ctx.scale(face,1);ctx.translate(-35,-32);
-    wingCycle(art[b.role],['worker','scribe'].includes(b.role)?1:i,still?0:touch?1:busy ? .85:0,false);
+    wingCycle(art[b.role],['worker','scribe'].includes(b.role)?1:i,still?0:mix(busy ? .85:rest ? .09:.45,1,lean),!busy);
+    ctx.globalAlpha*=1-lean;
+    mood(pose,phase,b.role,face);
     ctx.restore();
     if(strike>.6&&!touch)sparkle(x+face*17*sw,y+13*sw,3+strike*2,'#fff098');
     ctx.restore();
     // Draw labels above crossing flight paths so large fan-outs stay readable.
     plates.push(()=>{
-      ctx.save();if(focus&&!hot&&!touch)ctx.globalAlpha=.55;
+      ctx.save();if(focus&&!hot&&!touch&&!busy)ctx.globalAlpha=.55;
       const ink=hot?'#2d2016':touch?.color||(['failed','blocked','stopped'].includes(b.kind)?'#ffad8c':rest?'#bce9af':busy?ROLES[b.role][2]:'#c2d8df');
       const cy=y+(n?width<121?54:62:48),bw=Math.min(width-5,n?142:182);
-      box(x-bw/2,cy-18,bw,36,7,hot?gold:'#0a1d28f5',hot?cream:ink+'81');
+      box(x-bw/2,cy-18,bw,36,7,hot?gold:busy?'#0a483e':'#0a1d28f5',busy?'#70ffd1':hot?cream:ink+'81');
       ctx.textAlign='center';ctx.textBaseline='middle';ctx.font='bold 12px system-ui';
-      ctx.fillStyle=ink;ctx.fillText(mark(b.id)+'  '+(touch?.label||(rest&&n?'✓ ':'')+b.label),x,cy-7,bw-6);
+      ctx.fillStyle=busy&&!hot?'#abffdc':ink;
+      const caption=busy?(n?mark(b.id)+(b.id.length<=6&&bw>=120?' @'+b.id:''):'蜂后')+' · '+b.label:mark(b.id)+'  '+(touch?.label||(b.kind==='done'&&n?'✓ ':'')+b.label);
+      ctx.fillText(caption,x,cy-7,bw-6);
       ctx.font='12px system-ui';ctx.fillStyle=hot?'#34251b':cream;
-      ctx.fillText(shortText(ctx,b.title,bw-8),x,cy+8);
+      ctx.fillText(captions?.get(b.id)??shortText(ctx,b.title,bw-8),x,cy+8);
       ctx.restore();
     });
   }
@@ -371,35 +474,46 @@ function stopFlight(){
   if(scene)cancelAnimationFrame(scene.raf);
   scene=null;
 }
+// Only the visible canvas owns a clock. A paused cursor holds the record, not the bee's breathing.
 function animateScene(s,now){
-  if(scene!==s)return;
-  const paths=s.paths.map(p=>({...p,p:s.still ? .5:(now-p.start)/p.duration}));
-  if(!document.hidden||s.still||!s.live||!s.bees.some(b=>b.active)){
-    paintFlight(s.ctx,s.art,s.layout,s.bees,paths,s.still?0:now/1000,tracking,s.still);
-  }
-  if(s.still||(!s.live||!s.bees.some(b=>b.active))&&!paths.some(p=>p.p<=1))return;
+  if(scene!==s||document.hidden||!stageVisible)return;
+  if(!s.draw(now)||s.still)return;
+  // Carry fractional intervals forward. Comparing each RAF to the last paint
+  // used to skip every third vsync on a 60 Hz display, even on an idle GPU.
+  const interval=1000/60;
+  s.due=Math.max((s.due??now)+interval,now+interval*.5);
   const next=t=>{
     if(scene!==s)return;
-    if(t-now>=1000/24)animateScene(s,t);
+    if(t+.8>=s.due)animateScene(s,t);
     else s.raf=requestAnimationFrame(next);
   };
   s.raf=requestAnimationFrame(next);
 }
-function drawHive(bees,beat){
+let stageVisible=true;
+function resumeScene(){
+  if(!scene?.draw)return;
+  cancelAnimationFrame(scene.raf);
+  scene.still=reducedMotion();scene.due=undefined;
+  animateScene(scene,performance.now());
+}
+function drawHive(bees,beat,people=currentStations(bees)){
   const box=$('stage'),w=box.clientWidth;if(!w)return;
   const data=entries(),last=frame(),live=cursor===null,ids=currentRoster();
-  const layout=flightLayout(ids.filter(id=>bees.some(b=>b.id===id)),w,ids.length-1);
-  const replies=live?new Set((state.messages||[]).filter(m=>m.status==='delivering').map(m=>m.to)):replyIds(data,last);
-  const people=stations(bees,ids,replies,live&&state.paused);
+  const inspect=view==='overview';
+  const count=ids.length-1;
+  const columns=inspect&&count>5&&count<=8?4:count;
+  const present=new Set(bees.map(b=>b.id));
+  const layout=flightLayout(ids.filter(id=>present.has(id)),w,columns);
   box.style.height=layout.height+'px';
-  const root=$('nodes'),focused=document.activeElement?.dataset?.id;root.replaceChildren();$('pollen').hidden=true;
+  const root=$('nodes'),focused=document.activeElement?.dataset?.id;root.replaceChildren();
   const select=$('follow'),options=[new Option('全部成员','')];
   for(const b of people){
     const {id}=b,{x,y,width,height}=layout.coords.get(id);
     const name=handle(id)+' · '+b.title;
-    const hit=keyed(button('',()=>followBee(tracking===id?'':id),'beeHit'),'bee:'+id);
+    const hit=keyed(button('',()=>inspect?openDetail(id):followBee(tracking===id?'':id),'beeHit'),'bee:'+id);
     hit.dataset.id=id;hit.title=name+' · '+(b.reason||b.label);
-    hit.setAttribute('aria-label','追踪 '+hit.title);hit.setAttribute('aria-pressed',String(tracking===id));
+    hit.setAttribute('aria-label',(inspect?'查看详情 ':'追踪 ')+hit.title);
+    if(!inspect)hit.setAttribute('aria-pressed',String(tracking===id));
     Object.assign(hit.style,{left:x+'px',top:y+'px',width:width-4+'px',height:height-2+'px'});
     root.append(hit);
     if(id===focused)hit.focus({preventScroll:true});
@@ -412,7 +526,12 @@ function drawHive(bees,beat){
     target?.focus({preventScroll:true});openDetail(tracking);
   };
   const workers=people.filter(b=>b.n);
-  $('hiveCount').textContent='忙碌 '+workers.filter(b=>b.active).length+'　等待 '+workers.filter(b=>['queued','blocked'].includes(b.kind)).length+'　完成 '+workers.filter(b=>b.kind==='done').length;
+  const counts=new Map(),labels={busy:'忙碌',queued:'等待',blocked:'受阻'};
+  for(const b of workers){
+    const label=b.hold?b.label:labels[b.kind]||statuses[b.kind]||b.kind;
+    counts.set(label,(counts.get(label)||0)+1);
+  }
+  $('hiveCount').textContent=['工蜂 '+workers.length,...Array.from(counts,([label,n])=>label+' '+n)].join('　');
   const trace=$('trace');trace.hidden=!tracking;trace.replaceChildren();
   const routes=flightPaths(data,0,last,tracking);
   if(tracking){
@@ -423,19 +542,33 @@ function drawHive(bees,beat){
       item.title=String(data[index].message||'');trace.append(item);
     }
   }
-  const prev=scene,now=performance.now(),same=prev&&prev.live===live&&prev.focus===tracking;
+  const online=!live||state.connection==='ready'&&!$('connection').dataset.offline;
+  const prev=scene,now=performance.now(),same=prev&&prev.online===online&&prev.live===live&&prev.focus===tracking;
   const first=live?(same?prev.last+1:0):(beat?.first??last);
-  const incoming=same&&last===prev.last?[]:routes.filter(p=>p.index>=first&&(!live||same||data[p.index].at>=Date.now()-1300));
+  const incoming=!online||prev?.online===false&&live||same&&last===prev.last?[]:routes.filter(p=>p.index>=first&&(!live||same||data[p.index].at>=Date.now()-1300));
   const duration=live?1140:stepMs*.94/playbackSpeed();
   const paths=same&&(live||last===prev.last)?prev.paths.filter(p=>p.start+p.duration>now):[];
-  for(const [n,p] of incoming.entries()){
-    paths.push({...p,start:now+(live?n*65:0),duration});
+  for(const p of incoming){
+    if(live)queueFlight(paths,p,now,incoming.length>flightGroup?640:duration);
+    else paths.push({...p,start:now,duration});
   }
   stopFlight();
-  const s=scene={live,focus:tracking,last,layout,bees:people,ctx:sizeCanvas(w,layout.height),paths,still:reducedMotion()};
+  const s=scene={live,online,focus:tracking,last,ctx:sizeCanvas(w,layout.height),paths,still:reducedMotion()};
   loadFlightArt().then(art=>{
     if(scene!==s)return;
-    s.art=art;animateScene(s,performance.now());
+    // Measure labels once per layout, not on every tick.
+    s.ctx.font='12px system-ui';
+    const captions=new Map(people.map(b=>{
+      const cell=layout.coords.get(b.id);
+      return [b.id,shortText(s.ctx,b.title,Math.min(cell.width-5,b.n?142:182)-8)];
+    }));
+    s.draw=time=>{
+      s.paths=s.paths.filter(p=>time<p.start+p.duration);
+      const moving=s.paths.filter(p=>p.start<=time).map(p=>({...p,p:s.still ? .5:(time-p.start)/p.duration}));
+      paintFlight(s.ctx,art,layout,people,moving,s.still?0:time/1000,s.focus,s.still,captions);
+      return true;
+    };
+    animateScene(s,performance.now());
   }).catch(err=>problem('蜂巢绘制失败 · '+err.message));
 }
 

@@ -1,3 +1,5 @@
+import {identity} from '../skills/codex-swarm/scripts/core-identity.mjs';
+import {Ledger} from '../skills/codex-swarm/scripts/runtime-ledger.mjs';
 import {test} from 'node:test';
 import {reviewStage} from '../skills/codex-swarm/scripts/review-state.js';
 import assert from 'node:assert/strict';
@@ -8,6 +10,16 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
+
+import {admit} from '../skills/codex-swarm/scripts/task-contract.mjs';
+function savedRun(state){
+  // Match the launcher's Path.resolve(strict=True) before binding the contract.
+  state.cwd=realpathSync(state.cwd);state.runtime=identity;
+  const goal=state.goal||state.initialGoal;
+  if(goal)Object.assign(state,admit(state,goal));
+  if(goal)Ledger.initialize(state);
+  return JSON.stringify(state);
+}
 
 const launcher=fileURLToPath(new URL('../skills/codex-swarm/scripts/swarm.py',import.meta.url));
 const server=path.join(path.dirname(launcher),'server.mjs');
@@ -66,7 +78,7 @@ async function until(check,reason,ms=5000){
 // Keep the real launcher, HTTP server, file locks and shutdown. Only replace the paid backend.
 function runFixture(ctx,overrides={}){
   const cwd=mkdtempSync(path.join(tmpdir(),'swarm lifecycle '));
-  const run=path.join(cwd,'work','codex-swarm','run');
+  const run=path.join(cwd,'work','codex-swarm','.development','run');
   mkdirSync(run,{recursive:true});
   const env={...process.env,PATH:cwd+path.delimiter+process.env.PATH,CODEX_HOME:cwd,CODEX_THREAD_ID:''};
   const session=path.join(run,'session.json'),state=path.join(run,'state.json'),calls=path.join(cwd,'calls');
@@ -78,7 +90,7 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
   if(id)console.log(JSON.stringify({id,result:replies[method]||{}}));
 });
 `,{mode:0o755});
-  writeFileSync(state,JSON.stringify({cwd,mode:'read-only',goal:'done',paused:false,tasks:[],version:1,
+  writeFileSync(state,savedRun({cwd,mode:'read-only',goal:'done',paused:false,tasks:[],version:1,
     planner:{id:'@plan',title:'q',status:'done',dependencies:[],events:[],result:'saved'},...overrides}));
   const pids=new Set();
   const read=()=>JSON.parse(readFileSync(session));
@@ -223,7 +235,7 @@ for n,(args,want) in enumerate([([],3600),(['--idle-seconds','0'],0),(['--idle-s
     sys.argv=['swarm','--workspace',str(workspace),'--no-open',*args]
     try:main()
     except SystemExit:pass
-    states=list(workspace.glob('work/codex-swarm/*/state.json'))
+    states=list(workspace.glob('work/codex-swarm/.development/*/state.json'))
     if want is None: assert not states
     else: assert len(states)==1 and json.loads(states[0].read_text()).get('idleSeconds')==want
 `;
@@ -263,8 +275,13 @@ test('paused queued tasks, pending messages and disabled expiry keep a service a
     {idleSeconds:0}
   ].map(state=>runFixture(ctx,state));
   const procs=await Promise.all(fixtures.map(f=>f.start()));
-  assert.equal(JSON.parse(readFileSync(fixtures[0].state)).planner.status,'running');
+  // A live transport is not an acknowledgement of turn/start.
+  const livePlanner=()=>JSON.parse(readFileSync(fixtures[0].state)).planner;
+  await until(()=>livePlanner()?.status==='running','planner never entered its primary turn');
+  assert.equal(livePlanner().turn,'live');
   await delay(2300);
+  assert.equal(livePlanner().status,'running');
+  assert.equal(livePlanner().turn,'live');
   for(const [i,f] of fixtures.entries())assert.ok(f.alive(procs[i].pid)&&existsSync(f.session));
 });
 test('native platform without flock gets an actionable error before creating run data',ctx=>{
@@ -282,7 +299,7 @@ test('launcher captures CLI before environment default for each new run',ctx=>{
   const script="import runpy,sys,shutil;shutil.which=lambda _:None;sys.argv=sys.argv[1:];runpy.run_path(sys.argv[0],run_name='__main__')";
   for(const [args,expected] of [[['--default-model','flag-model'],'flag-model'],[[],'env-model']]){
     const existing=new Set(readdirSync(path.join(dir),{recursive:false}));
-    const root=path.join(dir,'work','codex-swarm');
+    const root=path.join(dir,'work','codex-swarm','.development');
     const before=existing.has('work')?readdirSync(root):[];
     const r=spawnSync('python3',['-c',script,launcher,'--workspace',dir,'--no-open',...args],{encoding:'utf8',env:{...process.env,CODEX_SWARM_DEFAULT_MODEL:'env-model'}});
     assert.equal(r.status,1);assert.match(r.stderr,/Codex CLI/);
@@ -323,14 +340,14 @@ def launch(*args):
     with patch.object(sys,'argv',['swarm','--workspace',str(workspace),*args]):
         main()
 def setup(name):
-    run=workspace/'work'/'codex-swarm'/name; run.mkdir(parents=True)
-    (run/'state.json').write_text(json.dumps(dict(cwd=str(workspace),mode='read-only',goal=name,tasks=[])))
+    run=workspace/'work'/'codex-swarm'/'.development'/name; run.mkdir(parents=True)
+    (run/'state.json').write_text(json.dumps(dict(cwd=str(workspace),mode='read-only',goal=name,tasks=[],runtime=module['IDENTITY'])))
     (run/'session.json').write_text(json.dumps({'pid':1}))
     module['bind_run'](module['chat_link'](workspace),run)
     return run
 calls=[]
 def rpc(session,route,body=None):
-    if route=='/state':return dict(connection='ready',messages=[],paused=False)
+    if route=='/state':return dict(panelIdentity=module['IDENTITY'],connection='ready',messages=[],paused=False)
     calls.append(body);return dict(id='receipt',status='queued',paused=False)
 os.environ['CODEX_THREAD_ID']='alpha'
 first=setup('first')
@@ -367,9 +384,9 @@ module = runpy.run_path(sys.argv[1])
 main = module['main']
 workspace = Path(sys.argv[2])
 os.environ['CODEX_THREAD_ID'] = 'dispatch'
-run = workspace / 'work' / 'codex-swarm' / 'bound'
+run = workspace / 'work' / 'codex-swarm' / '.development' / 'bound'
 run.mkdir(parents=True)
-(run / 'state.json').write_text(json.dumps({'cwd': str(workspace)}))
+(run / 'state.json').write_text(json.dumps({'cwd': str(workspace),'runtime':module['IDENTITY']}))
 (run / 'session.json').write_text('{"pid":1}')
 module['bind_run'](module['chat_link'](workspace), run)
 message = workspace / 'message.txt'
@@ -378,7 +395,7 @@ actions = []
 tickets = []
 def rpc(session, route, body=None):
     if route == '/state':
-        return {'connection': 'ready', 'messages': []}
+        return {'connection': 'ready', 'messages': [], 'panelIdentity':module['IDENTITY']}
     if route == '/action':
         actions.append(body)
         return {'id': len(actions), 'status': 'queued', 'paused': False}
@@ -453,10 +470,10 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
 });`);
   const calls=()=>existsSync(f.calls)?readFileSync(f.calls,'utf8').trim().split('\n').filter(Boolean).map(s=>JSON.parse(s)):[];
   const fixture=(chat,workspace=f.cwd,overrides={})=>{
-    const base=path.join(workspace,'work','codex-swarm'),run=path.join(base,'run-'+chat);
+    const base=path.join(workspace,'work','codex-swarm','.development'),run=path.join(base,'run-'+chat);
     mkdirSync(run,{recursive:true});
     const state=path.join(run,'state.json'), session=path.join(run,'session.json');
-    const saved=JSON.stringify({cwd:workspace,mode:'read-only',goal:'only-'+chat,paused:false,version:3,
+    const saved=savedRun({cwd:workspace,mode:'read-only',goal:'only-'+chat,paused:false,version:3,
       tasks:[],planner:{id:'@plan',model:'mock',title:'queen',instruction:'draft',status:'done',dependencies:[],events:[],result:'saved'},
       idleSeconds:0,backendIdleSeconds:1,connection:'ready',...overrides});
     writeFileSync(state,saved);
@@ -597,6 +614,9 @@ test('a fresh binding starts cold, accepts one goal and protects a running turn 
   const state=await response.json();
   assert.equal(state.planner.status,'running');
   assert.equal(state.goal,'KEEP_RUNNING');
+  assert.equal(state.acceptanceProtocol,4);
+  assert.equal(state.taskContract.items[0].quote,state.goal);
+  assert.ok(state.contractVersion);
   assert.equal(f.calls().filter(c=>c.event==='turn').length,1);
   await assert.rejects(a.cli('--backend-idle-seconds','0','--no-open'),/positive integer/);
   await assert.rejects(a.cli('--resume-chat','--backend-idle-seconds','1','--no-open'),/new run/);
@@ -694,7 +714,7 @@ test('a visible short-lived panel respects the independently configured backend 
 test('the shared registry is private, deny mismatched origins and preserve an uncertain owner',async ctx=>{
   const f=sharedFixture(ctx),a=f.fixture('first'),b=f.fixture('second');
   await a.open();
-  const home=path.join(f.cwd,'codex-swarm','panel-shared');
+  const home=path.join(f.cwd,'codex-swarm','development-'+identity.coreId);
   const file=path.join(home,'hub.json'),hub=JSON.parse(readFileSync(file));
   const {statSync}=await import('node:fs');
   assert.equal(statSync(home).mode&0o077,0);
@@ -748,7 +768,7 @@ test('usage history reads only manager workspace summaries without waking the ba
 
 test('chat recovery lists only valid local IDs and never executes history as a goal',async ctx=>{
   const f=sharedFixture(ctx),a=f.fixture('a'),workspace=realpathSync(f.cwd);
-  const root=path.join(workspace,'work','codex-swarm');
+  const root=path.join(workspace,'work','codex-swarm','.development');
   function record(id,extra={}){
     const dir=path.join(root,id);
     mkdirSync(dir);
@@ -829,7 +849,7 @@ test('a chat can recover an expired panel by ID without switching hives or repea
 test('a failed new launch can bind exactly its saved directory on retry without selecting another project',async ctx=>{
   const f=sharedFixture(ctx),a=f.fixture('a'),other=f.fixture('other',path.join(f.cwd,'other project'));
   const root=realpathSync(f.cwd);
-  const id='20261214-113000-abcdef',run=path.join(root,'work','codex-swarm',id);
+  const id='20261214-113000-abcdef',run=path.join(root,'work','codex-swarm','.development',id);
   mkdirSync(run);
   writeFileSync(path.join(run,'state.json'),JSON.stringify({...JSON.parse(a.saved),cwd:root}));
   await assert.rejects(other.cli('--resume',run,'--bind-chat','--no-open'),/有效蜂巢/);
@@ -840,11 +860,11 @@ test('a failed new launch can bind exactly its saved directory on retry without 
   assert.deepEqual(f.calls(),[]);
 });
 
-async function upgradeLauncher(f,version,panelProtocol){
+async function upgradeLauncher(f,version,panelProtocol,engineBuild=1){
   const {cpSync}=await import('node:fs');
   const copy=path.join(f.cwd,'upgrade-'+version);
   cpSync(path.dirname(path.dirname(launcher)),copy,{recursive:true});
-  writeFileSync(path.join(copy,'package.json'),JSON.stringify({version,panelProtocol}));
+  writeFileSync(path.join(copy,'package.json'),JSON.stringify({version,panelProtocol,engineBuild}));
   return path.join(copy,'scripts','swarm.py');
 }
 
@@ -865,9 +885,11 @@ test('same protocol with different engine versions isolates new turns without in
   assert.notEqual((await b.view()).panelVersion,(await a.view()).panelVersion);
   assert.equal(f.calls().filter(e=>e.event==='turn').length,1);
   const file=path.join(b.run,'follow-up.txt');writeFileSync(file,'verify');
-  await b.useLauncher(future,'--resume-chat','--continue-file',file);
-  await until(()=>f.calls().filter(e=>e.event==='turn').length===2,'isolated turn missing');
-  assert.equal((await b.view()).swarmVersion,'2.5.0');
+  // An updated listener can display the historical run, but cannot execute
+  // it. Exercise a fresh request on this engine in a separate workspace.
+  await assert.rejects(b.useLauncher(future,'--resume-chat','--continue-file',file),/引擎|历史/);
+  assert.equal(f.calls().filter(e=>e.event==='turn').length,1);
+  assert.equal((await b.view()).messages.length,0);
   await b.close();await a.close();
 });
 
@@ -875,7 +897,7 @@ test('handoff checks saved queues and unfinished reviews even while the executio
   const f=sharedFixture(ctx),a=f.fixture('sleeping');
   await a.open();
   const original=a.read();
-  const {token}=JSON.parse(readFileSync(path.join(f.cwd,'codex-swarm','panel-shared','hub.json')));
+  const {token}=JSON.parse(readFileSync(path.join(f.cwd,'codex-swarm','development-'+identity.coreId,'hub.json')));
   const saved=JSON.parse(a.saved);
   // Simulate durable work between backend shutdown and the next launch.
   for(const pending of [
@@ -900,14 +922,14 @@ test('handoff checks saved queues and unfinished reviews even while the executio
   await a.close();
 });
 
-test('an incompatible upgrade waits for work, preserves histories and starts only one new listener',async ctx=>{
+test('a different protocol starts a separate listener without replacing old sessions or pending work',async ctx=>{
   const f=sharedFixture(ctx),a=f.fixture('active'),b=f.fixture('next'),c=f.fixture('parallel');
   const d=f.fixture('pending-diff',f.cwd,{
     tasks:[{id:'writer',status:'done',worktree:{pendingFiles:2}}],
   });
   const [{watch}]=await Promise.all([a.open(),d.open()]);
   const pid=a.read().pid,original=a.read();
-  const registry=path.join(f.cwd,'codex-swarm','panel-shared','hub.json');
+  const registry=path.join(f.cwd,'codex-swarm','development-'+identity.coreId,'hub.json');
   const admin=JSON.parse(readFileSync(registry));
   assert.equal((await a.api('/handoff',{protocol:2})).status,401);
   assert.equal((await a.api('/handoff',{protocol:1},admin.token)).status,409);
@@ -915,40 +937,22 @@ test('an incompatible upgrade waits for work, preserves histories and starts onl
   await until(()=>f.calls().some(e=>e.event==='turn'),'mock work did not begin');
   const backend=f.calls().find(e=>e.event==='start').pid;
   const next=await upgradeLauncher(f,'2.5.0',2);
-  const opens=[b,c,a].map(x=>x.useLauncher(next,'--resume-chat','--panel'));
-  const upgrading=Promise.allSettled(opens);
-  try{
-    await delay(1200);
-    assert.equal(existsSync(b.session),false);
-    assert.equal(existsSync(c.session),false);
-    assert.deepEqual(a.read(),original);
-    assert.ok(f.alive(backend));
-    assert.equal((await a.view()).messages[0].status,'delivering');
-    assert.equal(JSON.parse(readFileSync(registry)).pid,pid);
-  }finally{
-    writeFileSync(path.join(f.cwd,'finish-upgrade-test'),'done');
-  }
-  const results=await upgrading;
-  for(const result of results)assert.equal(result.status,'fulfilled',String(result.reason||''));
-  assert.equal(f.alive(backend),false);
+  await Promise.all([b,c].map(x=>x.useLauncher(next,'--resume-chat','--panel')));
+  await assert.rejects(a.useLauncher(next,'--resume-chat','--panel'),/其他版本/);
+  assert.deepEqual(a.read(),original);
+  assert.ok(f.alive(backend));
+  assert.equal((await a.view()).messages[0].status,'delivering');
+  assert.equal(JSON.parse(readFileSync(registry)).pid,pid);
   assert.notEqual(b.read().pid,pid);
   assert.equal(b.read().pid,c.read().pid);
   assert.equal((await b.view()).panelVersion,'2.5.0');
-  assert.equal(a.read().pid,b.read().pid);
-  // A new listener issues a fresh viewing link for the same saved run.
-  const reopened=results[2].value.watch;
-  assert.notEqual(reopened,watch);
-  assert.equal((await a.api('/state',null,'view-'+watch.split('/').pop())).status,401);
-  const restored=await a.view('view-'+reopened.split('/').pop());
-  assert.equal(restored.viewOnly,true);
-  assert.equal(restored.messages.find(m=>m.id===pending.message).reply,'answer active');
-  assert.equal(existsSync(d.session),false);
+  assert.equal((await fetch(watch,{redirect:'manual'})).status,302);
   assert.equal(readFileSync(d.state,'utf8'),d.saved);
-  assert.equal(JSON.parse(readFileSync(a.state)).messages.find(m=>m.id===pending.message).status,'handled');
-  assert.equal(f.calls().filter(e=>e.event==='turn').length,1);
-  await assert.rejects(d.open(),/使用新版启动器/);
+  writeFileSync(path.join(f.cwd,'finish-upgrade-test'),'done');
+  await until(()=>JSON.parse(readFileSync(a.state)).messages.find(m=>m.id===pending.message).status==='handled','old turn lost');
   assert.equal((await a.view()).messages[0].reply,'answer active');
-  await a.close();await b.close();await c.close();
+  assert.equal(f.calls().filter(e=>e.event==='turn').length,1);
+  await a.close();await b.close();await c.close();await d.close();
 });
 
 test('legacy registration without engine version is kept alive but cannot dispatch new work',async ctx=>{
@@ -1113,13 +1117,13 @@ test('offline review revisions distinguish an absent field from explicit null',c
 
 test('same release but stale build cannot run a new request',async ctx=>{
   const f=sharedFixture(ctx),a=f.fixture('old-build'),b=f.fixture('new-build');
-  const {version}=JSON.parse(readFileSync(path.join(path.dirname(launcher),'../package.json')));
-  const old=await upgradeLauncher(f,version,1);
+  const {version,engineBuild,panelProtocol}=JSON.parse(readFileSync(path.join(path.dirname(launcher),'../package.json')));
+  const old=await upgradeLauncher(f,version,panelProtocol,engineBuild-1);
   await a.useLauncher(old,'--resume-chat','--panel');
   await b.open();
   assert.notEqual(a.read().pid,b.read().pid);
   await assert.rejects(a.follow('must not start'),/其他版本/);
-  assert.equal((await b.view()).engineBuild,6);
+  assert.equal((await b.view()).engineBuild,engineBuild);
   assert.deepEqual(f.calls(),[]);
   await b.close();await a.close();
 });
@@ -1215,11 +1219,13 @@ test('actual launch uses the automatic decision, preserves binding for direct an
   git('add','known.js');git('-c','user.name=Test','-c','user.email=test@example.invalid','commit','-qm','fixture');
   const goal=path.join(f.cwd,'new-goal.txt');writeFileSync(goal,'KEEP_RUNNING');
   const launch=(...flags)=>a.cli('--strategy','auto','--goal-file',goal,'--no-open',...flags);
+  const file=path.join(f.cwd,'explicit.json');
+  writeFileSync(file,JSON.stringify({items:[{id:'R1',kind:'question',quote:'KEEP_RUNNING'}]}));
   await launch('--write');
   assert.equal(realpathSync((await a.cli('--chat-status')).run),realpathSync(a.run));assert.equal(f.calls().length,0);
   for(const [mode,flags] of [
     ['independent',['--write','--shared-core','--regression','node known.js']],
-    ['swarm',['--parallel-units','2','--needs-review']]
+    ['swarm',['--parallel-units','2','--needs-review','--task-contract',file]]
   ]){
     const before=f.calls().filter(e=>e.event==='turn').length;
     await launch(...flags);
@@ -1227,7 +1233,11 @@ test('actual launch uses the automatic decision, preserves binding for direct an
     const status=await a.cli('--chat-status');
     assert.equal(status.routing.selected,mode);
     const info=await a.cli('--status',status.run);
-    assert.equal(JSON.parse(readFileSync(path.join(status.run,'state.json'))).gradedReviews,true);
+    const saved=JSON.parse(readFileSync(path.join(status.run,'state.json')));
+    assert.equal(saved.gradedReviews,true);
+    assert.equal(saved.acceptanceProtocol,4);
+    assert.ok(saved.contractVersion);
+    assert.equal(saved.taskContract.items[0].group,mode==='swarm'?'questions':'objectives');
     assert.deepEqual(info.routing,status.routing);
     const turns=f.calls().filter(e=>e.event==='turn').slice(before);
     assert.equal(turns.length,1);
@@ -1261,9 +1271,192 @@ test('mixed quote wrappers must decode to one exact argument in both live and of
     ['/bin/sh -c "echo \\n"','echo n',false]
   ];
   const p=spawnSync('python3',['-B','-c',
-    'import json,sys,runpy;f=runpy.run_path(sys.argv[1])["checked_command"];print(json.dumps([f(a,b) for a,b,_ in json.load(sys.stdin)]))',launcher],
-    {encoding:'utf8',input:JSON.stringify(cases)});
+    'import json,sys,runpy;f=runpy.run_path(sys.argv[1])["review_status"];print(json.dumps([r["stage"]=="passed" for r in f(json.load(sys.stdin))["reviews"].values()]))',launcher],
+    {encoding:'utf8',input:JSON.stringify({tasks:cases.map(([command,required],i)=>({
+      id:'v'+i,reviewOf:'w',phase:'regression',status:'done',turn:'t',verdict:{turn:'t',kind:'pass'},
+      snapshot:{required:[required],commands:[{command,exitCode:0,status:'completed'}]}
+    }))})});
   assert.equal(p.status,0,p.stderr);
   assert.deepEqual(cases.map(([a,b])=>matchesCommand(a,b)),cases.map(x=>x[2]));
   assert.deepEqual(JSON.parse(p.stdout),cases.map(x=>x[2]));
+});
+
+test('manager-only one-shot approval crosses the live server without saving command details',async ctx=>{
+  const f=runFixture(ctx,{mode:'workspace-write',tasks:[{id:'build',title:'dev',role:'builder',
+    assignment:'worker',workspace:'inherit',status:'queued',model:'mock',dependencies:[],instruction:'build',events:[]}]});
+  writeFileSync(path.join(f.cwd,'codex'),`#!/usr/bin/env node
+const send=m=>console.log(JSON.stringify(m));
+require('node:readline').createInterface({input:process.stdin}).on('line',line=>{
+  const {id,method,result,params}=JSON.parse(line);
+  if(!method){require('node:fs').appendFileSync('calls',JSON.stringify({id,result})+'\\n');return;}
+  if(!id)return;
+  const replies={'model/list':{data:[{id:'mock',isDefault:true}]},'thread/start':{thread:{id:'th'}},'turn/start':{turn:{id:'live'}}};
+  if(method==='thread/start'&&params.approvalPolicy!=='on-request')process.exit(1);
+  send({id,result:replies[method]||{}});
+  if(method==='turn/start')setTimeout(()=>send({id:700,method:'item/commandExecution/requestApproval',
+    params:{threadId:'th',turnId:'live',itemId:'cmd',command:'private-demo-argument',cwd:process.cwd()}}),50);
+});
+`);
+  await f.start();
+  const {url,token}=f.read();
+  const api=(route,auth=token,body)=>fetch(url+route,{method:body?'POST':'GET',
+    headers:{Authorization:'Bearer '+auth},body:body&&JSON.stringify(body)});
+  let card;
+  for(let i=0;i<70&&!card;i++){
+    card=(await (await api('/state')).json()).approvals?.[0];
+    if(!card)await delay(40);
+  }
+  assert.equal(card?.command,'private-demo-argument');
+  const viewer='view-'+(await (await api('/ticket')).json()).watch.split('/').pop();
+  const view=await (await api('/state',viewer)).json();
+  assert.deepEqual(view.approvals,[]);
+  assert.ok(!JSON.stringify(view).includes(card.command));
+  const body={op:'command_decision',key:card.key,decision:'accept'};
+  assert.equal((await api('/action',viewer,body)).status,401);
+  assert.equal((await api('/action',token,body)).status,200);
+  assert.notEqual((await api('/action',token,body)).status,200);
+  await until(()=>existsSync(f.calls),'missing approval reply');
+  assert.deepEqual(JSON.parse(readFileSync(f.calls,'utf8')),{id:700,result:{decision:'accept'}});
+  assert.ok(!readFileSync(f.state,'utf8').includes(card.command));
+  assert.ok(!readFileSync(f.state,'utf8').includes(card.key));
+  await api('/action',token,{op:'close'});
+});
+
+test('new read-only swarm snapshots explicit mail counts and rejects malformed rules',ctx=>{
+  const dir=mkdtempSync(path.join(tmpdir(),'swarm-mail-'));
+  ctx.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const file=path.join(dir,'contract.json');
+  const args=['--workspace',dir,'--strategy','swarm','--goal','check','--mail-contract',file];
+  const script="import runpy,sys,shutil;shutil.which=lambda _:None;sys.argv=sys.argv[1:];runpy.run_path(sys.argv[0],run_name='__main__')";
+  const run=(body,...extra)=>{
+    writeFileSync(file,body);
+    return spawnSync('python3',['-c',script,launcher,...args,...extra],{encoding:'utf8'});
+  };
+  for(const bad of ['{','{}','{"a":{"b":true}}','{"a":{"b":-1}}','{"a":{"a":1}}','{"a":{},"a":{}}','{"x":{"all":1}}']){
+    assert.equal(run(bad).status,2);
+  }
+  assert.equal(run('{"a":{}}','--write').status,2);
+  for(const bad of [[],[{}],[{member:'a',prefix:''}],[{member:'a',unknown:'x'}],
+    [{member:'a',sendTo:'a',exact:'x'}],[{member:'a',replyTo:'b',sendTo:'b',exact:'x'}],
+    ...[[],[''],[1],['G2','G2'],'G2',['G2 H1']].map(sourceAny=>[{member:'a',sourceAny}]),
+    [{member:'a',replyTo:'b',sourceAny:['G2']}],[{member:'a',sourceAny:['G2'],exact:'x'}],
+    [{member:'a',singleLine:1}],[{member:'a',lastLine:'x\ny'}]]){
+    assert.equal(run(JSON.stringify({$text:bad})).status,2);
+  }
+  for(const bad of [[],{v:[]},{v:['v']},{v:['a','a']},{v:['all']},{a:['b']},{v:[null]}]){
+    assert.equal(run(JSON.stringify({a:{},$reviewSend:bad})).status,2);
+  }
+  const rules={a:{b:1},b:{c:1},c:{}};
+  const forward={b:{c:'a'}};
+  const order={member:'a',images:['A1.png','A2.png'],sends:[{after:'A1.png',to:['b'],delivery:'now'}]};
+  for(const bad of [true,{},[order,order],[{...order,images:['../A1.png']}],[{...order,images:['A1.png','A1.png']}],
+    ...[{after:'X.png'},{to:['c']},{to:[]},{to:['b','b']},{delivery:'later'},{extra:true}].map(x=>[{...order,sends:[{...order.sends[0],...x}]}])])
+    assert.equal(run(JSON.stringify({...rules,$order:bad})).status,2);
+  assert.equal(run(JSON.stringify({...rules,$order:[order]}),'--legacy-mail').status,2);
+  for(const bad of [[],{b:{}},{b:{c:'b'}},{b:{c:'other'}},{b:{a:'a'}},{b:{other:'a'}}])
+    assert.equal(run(JSON.stringify({...rules,$forward:bad})).status,2);
+  assert.equal(run(JSON.stringify({...rules,$forward:forward}),'--legacy-mail').status,2);
+  const text=[{member:'b',replyTo:'a',prefix:'@a ',singleLine:true},{member:'a',lastLine:'发信'},{member:'b',sourceAny:['G2','H1']}];
+  writeFileSync(path.join(dir,'G2.txt'),'原件');
+  writeFileSync(path.join(dir,'H1.txt'),'备选');
+  writeFileSync(path.join(dir,'G1.txt'),'答案');
+  const files={G1:'G1.txt',G2:'G2.txt',H1:'H1.txt'};
+  const contract={...rules,$forward:forward,$order:[order],$text:text,$reviewSend:{judge:['b']}};
+  const bound={b:{primary:['G1'],files}};
+  for(const bad of [[],{}, {unknown:bound.b},{b:{primary:['G2'],files}}, ...['../G1.txt','G2.txt','x/G1.txt'].map(G1=>({b:{primary:['G1'],files:{...files,G1}}}))])
+    assert.equal(run(JSON.stringify({...contract,$materials:bad})).status,2);
+  const typed=path.join(dir,'task.json');
+  writeFileSync(typed,JSON.stringify({items:[{id:'R1',kind:'question',quote:'check',member:'b',source:'G1'}]}));
+  assert.match(run(JSON.stringify({...contract,$materials:bound})).stderr,/--task-contract/);
+  assert.match(run(JSON.stringify({...contract,$materials:bound}),'--task-contract',typed).stderr,/Codex CLI/);
+  const root=path.join(dir,'work','codex-swarm','.development');
+  assert.equal(readdirSync(root).length,1);
+  const saved=JSON.parse(readFileSync(path.join(root,readdirSync(root)[0],'state.json')));
+  assert.equal(saved.mailProtocol,2);
+  assert.equal(saved.reviewProtocol,2);
+  assert.equal(saved.acceptanceProtocol,4);
+  assert.deepEqual(saved.mailContract,rules);
+  assert.deepEqual(saved.forwardContract,forward);
+  assert.equal(saved.materialContract.b.files.G2.path,'G2.txt');
+  assert.match(saved.materialContract.b.files.G2.sha256,/^[a-f0-9]{64}$/);
+  assert.deepEqual(saved.orderContract,[order]);
+  assert.equal(saved.factProtocol,1);
+  assert.deepEqual(saved.textContract,text);
+  assert.deepEqual(saved.reviewSend,{judge:['b']});
+  assert.equal(saved.routing.needsReview,true);
+});
+
+test('task contract is checked before run creation and survives deletion of its input',ctx=>{
+  const dir=mkdtempSync(path.join(tmpdir(),'swarm-contract-'));
+  ctx.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const file=path.join(dir,'requirements.json'),root=path.join(dir,'work','codex-swarm','.development');
+  const script="import runpy,sys,shutil;shutil.which=lambda _:None;sys.argv=sys.argv[1:];runpy.run_path(sys.argv[0],run_name='__main__')";
+  function run(input,...args){
+    writeFileSync(file,input);
+    return spawnSync('python3',['-c',script,launcher,'--workspace',dir,'--goal','核查总数？','--task-contract',file,...args],{encoding:'utf8'});
+  }
+  const items=[{id:'R1',kind:'question',quote:'总数'}],good=JSON.stringify({items});
+  for(const flag of ['--write','--legacy-mail','--independent'])assert.equal(run(good,flag).status,2);
+  assert.match(run('{"items":[],"items":[]}').stderr,/重复/);
+  assert.match(run(JSON.stringify({items,unresolved:['哪个仓库']})).stderr,/待确认/);
+  assert.equal(existsSync(root),false);
+  assert.match(run(good).stderr,/Codex CLI/);
+  rmSync(file);
+  const saved=JSON.parse(readFileSync(path.join(root,readdirSync(root)[0],'state.json')));
+  assert.equal(saved.acceptanceProtocol,4);
+  assert.equal(saved.routing.needsReview,true);
+  assert.equal(saved.taskContract.items[0].quote,'总数');
+  assert.ok(saved.taskContract.revision);
+});
+
+
+test('completed historical runs open read-only without a backend and cannot accept new work',async ctx=>{
+  const {Panel}=await import('../skills/codex-swarm/scripts/panel-session.mjs');
+  const dir=mkdtempSync(path.join(tmpdir(),'swarm-history-'));
+  ctx.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const file=path.join(dir,'state.json');
+  for(const acceptanceProtocol of [undefined,1,2,3]){
+    const original=JSON.stringify({cwd:dir,mode:'read-only',goal:'old',idleSeconds:0,
+      planner:{id:'@plan',status:'done'},tasks:[],messages:[],acceptanceProtocol});
+    writeFileSync(file,original);
+    const p=new Panel(dir,'http://localhost',true,{browse:true});
+    try{
+      assert.equal(p.state().goal,'old');
+      await assert.rejects(p.action({op:'retry',id:'@plan'}),/历史任务/);
+      assert.ok(!p.runner);
+    }finally{await p.close();}
+    assert.equal(readFileSync(file,'utf8'),original);
+  }
+});
+
+test('cold worker stays on its snapshot and refuses modified snapshot before the next dispatch',async ctx=>{
+  const f=sharedFixture(ctx),a=f.fixture('freeze');
+  await a.open();
+  const dir=path.join(f.cwd,'codex-swarm','development-'+identity.coreId,'runtime','scripts');
+  const target=path.join(dir,'execution.mjs');
+  assert.ok(existsSync(target));
+  const {chmodSync,appendFileSync}=await import('node:fs');
+  chmodSync(target,0o600);
+  appendFileSync(target,'\n// altered\n');
+  await assert.rejects(a.follow('must not dispatch'),/版本/);
+  assert.equal(readFileSync(a.state,'utf8'),a.saved);
+  assert.deepEqual(f.calls(),[]);
+  await a.close();
+});
+test('channel separation includes bindings, listeners and original history',async ctx=>{
+  const f=sharedFixture(ctx),a=f.fixture('dual');
+  await a.open();
+  const b=path.join(f.cwd,'work','codex-swarm','.test');
+  a.env.CODEX_SWARM_TEST='1';
+  assert.equal((await a.cli('--chat-status')).run,null);
+  await a.cli('--panel');
+  const run=(await a.cli('--chat-status')).run;
+  assert.equal(path.dirname(run),realpathSync(b));
+  const other=JSON.parse(readFileSync(path.join(run,'session.json')));
+  f.pids.add(other.pid);
+  assert.notEqual(other.pid,a.read().pid);
+  assert.equal(readFileSync(a.state,'utf8'),a.saved);
+  assert.deepEqual(f.calls(),[]);
+  await fetch(other.url+'/action',{method:'POST',headers:{Authorization:'Bearer '+other.token},body:'{"op":"close"}'});
+  await a.close();
 });

@@ -19,6 +19,228 @@ const bump = `fetch('/action',{method:'POST',headers:{Authorization:'Bearer demo
 const click = id => evaluate(`document.getElementById('${id}').click()`);
 const pickApi = `(document.querySelector('[data-member="api"] .memberOpen')||[...document.querySelectorAll('#records button')].find(b=>b.textContent.includes('@api')))?.click()`;
 
+if(!baselineOnly)await check('resting bees breathe in both views and history without advancing the cursor',async()=>{
+  await browser.open(base+'/#demo',1180,880);
+  await evaluate("state.tasks.forEach(t=>t.status='done');state.planner.status='done';state.messages=[];render()");
+  const snapshot=()=>evaluate("$('lines').toDataURL()");
+  for(const id of ['overviewTab','mapTab','prev']){
+    await click(id);await sleep(350);
+    const position=await evaluate('cursor'),before=await snapshot();await sleep(520);
+    ok(before!==await snapshot()&&position===await evaluate('cursor'),id+' froze or advanced');
+  }
+  const motion=value=>browser.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value}]});
+  try{
+    await motion('reduce');await sleep(240);
+    const before=await snapshot();await sleep(350);ok(before===await snapshot(),'motion was not reduced');
+  }finally{await motion('no-preference');}
+  await sleep(220);const a=await snapshot();await sleep(480);ok(a!==await snapshot(),'motion did not resume');
+  await click('boardTab');ok(await evaluate("scene===null"),'clock still owned by hidden view');
+  return 'idle, history, reduced motion and teardown';
+});
+
+if(!baselineOnly)await check('worker identities follow execution, not traffic, filters or stale connections',async()=>{
+  await browser.open(base+'/#demo',1180,880);
+  const active=()=>evaluate("Array.from(document.querySelectorAll('#workNow .working'),b=>b.dataset.id).join(',')");
+  ok(await active()==='api'&&await evaluate("$('workNow').innerText.includes('回信中')&&$('workNow').innerText.includes('疑似停滞')"),'wrong initial staff');
+  await evaluate("$('connection').dataset.offline='1';render();openDetail('api')");
+  ok(await evaluate("$('overview').innerText.includes('上次同步 · 最新回信')&&!document.body.innerText.includes('停止当前回信')&&!$('detailBody').innerText.includes('停止此项')"),'offline controls imply current work');
+  await evaluate("closeDetail();delete $('connection').dataset.offline;render()");
+  ok(await evaluate("$('overview').innerText.includes('停止当前回信')"),'reply control did not recover');
+  await evaluate("document.querySelector('#workNow .working').click()");
+  ok(await evaluate("selected==='api'&&!$('detail').hidden"),'work chip failed');
+  await click('dismiss');await click('mapTab');await click('flowMode');
+  const liveRoute=await evaluate(`(()=>{
+    const next={...entries().find(e=>e.kind==='handoff'),at:Date.now()};
+    state.timeline=[...state.timeline,next];render();
+    const s=scene;
+    s.draw(s.start+500);
+    const flight=document.querySelectorAll('.linked').length===2;
+    const done=!s.draw(s.start+2400)&&!document.querySelector('.linked');
+    return flight&&done;
+  })()`);
+  ok(liveRoute,'a new route must play exactly once');
+  const batch=await evaluate(`(()=>{
+    const base=entries().find(e=>e.kind==='handoff'),at=Date.now();
+    const send=from=>({...base,from,at});
+    state.timeline=state.timeline.concat(['scout','check','docs','ops','ops'].map(send));render();
+    const starts=scene.flights.map(f=>f.start);
+    state.timeline=state.timeline.concat(send('ui'));render();
+    const s=scene;cancelAnimationFrame(s.raf);
+    if(starts.length!==5||s.flights.length!==6||!starts.every((t,i)=>t===s.flights[i].start))return false;
+    const times=s.flights.map(f=>f.start);
+    if(new Set(s.flights.map(f=>f.link.target)).size!==1)return false;
+    const target=s.flights[0].link.target;
+    // Refresh must preserve each delivery, with distinct receiving windows.
+    for(const [i,t] of times.entries()){
+      if(i&&t-times[i-1]<630)return false;
+      s.draw(t+1800);
+      if(!target.classList.contains('receiving'))return false;
+      s.draw(t+2255);
+      if(target.classList.contains('receiving'))return false;
+    }
+    return !s.draw(times.at(-1)+2300)&&!document.querySelector('.linked');
+  })()`);
+  ok(batch,'batch flights must survive redraws and finish individually');
+  await click('workingRoutes');
+  ok(await evaluate("document.querySelectorAll('.edgeHit').length>0&&Array.from(document.querySelectorAll('.edgeHit')).every(h=>h.title.includes('@api'))&&!!document.querySelector('.netNode.working[data-id=api]')"),'route filter drift');
+  await evaluate("state.tasks.find(t=>t.id==='ui').stalled=false;state.messages=[];render()");
+  ok(await active()==='api,ui','activity did not refresh without new mail');
+  await evaluate("state.tasks.find(t=>t.id==='ui').stalled=true;$('connection').dataset.offline='1';render()");
+  ok(await evaluate("!$('syncNotice').hidden&&$('syncNotice').innerText.includes('最后同步')&&$('eventLabel').innerText.includes('上次记录')"),'offline data appears current');
+  await evaluate("openDetail('ui')");
+  ok(await evaluate("$('detailBody').innerText.includes('待确认')&&!$('detailBody').innerText.includes('可能停滞')"),'offline detail still diagnoses a stall');
+  await evaluate("closeDetail();state.tasks.find(t=>t.id==='ui').stalled=false");
+  ok(await active()===''&&await evaluate("!document.querySelector('.netNode.working')&&$('workNow').innerText.includes('待确认')"),'offline snapshot still active');
+  await click('first');
+  ok(await active()==='@plan'&&await evaluate("$('workNow').innerText.includes('当时')"),'history mixed with live');
+  await evaluate("$('live').click()");
+  await evaluate(`(async()=>{
+    const original=window.fetch;
+    try{window.fetch=async()=>new Response(null,{status:304});await refresh();}
+    finally{window.fetch=original;}
+  })()`);
+  ok(await evaluate("$('syncNotice').hidden&&!$('eventLabel').innerText.includes('上次记录')&&!scene.flights.length"),'304 must clear stale state without replay');
+  ok(await active()==='api,ui','reconnection did not restore staff');
+  await evaluate("state.connection='后端连接中断';render()");
+  ok(await active()===''&&await evaluate("!$('syncNotice').hidden&&!$('legend').innerText.includes('现在正在工作')&&$('live').innerText==='回到上次记录'"),'backend disconnected but view still live');
+  await evaluate("state.connection='ready';state.tasks.forEach(t=>t.status='done');render()");
+  ok(await active()===''&&await evaluate("$('workNow').innerText.includes('无人工作')&&!document.querySelector('.linked')"),'completed work still active');
+  return 'overview, overlapping deliveries, read-only replay, filters, offline detail and 304 recovery';
+});
+
+if(!baselineOnly)await check('ring keeps one bee per member, filters in place and opens the matching posts',async()=>{
+  await browser.open(base+'/#demo',1170,1050);
+  await click('mapTab');await click('flowMode');
+  const roster=()=>evaluate("Array.from(document.querySelectorAll('.netNode'),n=>[n.dataset.id,n.style.left,n.style.top])");
+  const initial=await roster();
+  ok(initial.length===9&&new Set(initial.map(t=>t[0])).size===9,'duplicate bees');
+  await click('mentionMode');
+  await evaluate("$('routeMember').value='api';$('routeMember').dispatchEvent(new Event('change'))");
+  ok(JSON.stringify(initial)===JSON.stringify(await roster()),'filter moved people');
+  ok(await evaluate("[...document.querySelectorAll('.edgeHit')].every(e=>e.title.includes('@api'))&&!document.querySelector('.laneHit')"),'member filter leaked');
+  await click('rowsMode');
+  ok(await evaluate("!!document.querySelector('.laneHit')"),'cannot choose rows');
+  await click('ringMode');
+  ok(JSON.stringify(initial)===JSON.stringify(await roster()),'missing members after switching back');
+  const result=await evaluate(`(async()=>{
+    const edge=document.querySelector('.edgeHit'),title=edge.title;
+    edge.focus();edge.click();await Promise.resolve();
+    return view==='board'&&boardEdge.mode==='mention'&&title.startsWith(handle(boardEdge.from)+' → '+handle(boardEdge.to));
+  })()`);
+  ok(result,'ring click opened unrelated posts');
+  return '9 unique bees, stable positions, member filter, alternate rows and original messages';
+});
+
+if(!baselineOnly)await check('recorded routes carry parcels and mentions with a receiver reaction',async()=>{
+  await browser.open(base+'/#demo',375,880);
+  await click('mapTab');
+  for(const mode of ['flow','mention']){
+    await click(mode+'Mode');await sleep(210);
+    ok(await evaluate("!document.querySelector('.linked')&&!scene.raf"),'old traffic looks live');
+    await click('routeDemo');await sleep(100);
+    ok(await evaluate("scene.mode==='"+mode+"'&&document.querySelectorAll('.linked').length===2"),'missing linked nodes');
+    const result=await evaluate(`(()=>{
+      const current=scene,start=current.start,rows=entries().length;
+      current.draw(start+900);
+      const a=$('lines').toDataURL();
+      current.draw(start+1850);
+      return a!==$('lines').toDataURL()&&!!document.querySelector('.receiving')&&entries().length===rows;
+    })()`);
+    ok(result,mode+' did not deliver or changed history');
+  }
+  await click('hiveMode');ok(await evaluate("!document.querySelector('.edgeHit')&&!!document.querySelector('.beeHit')"),'stale map');
+  return 'two animated modes, recorded links only';
+});
+
+if(!baselineOnly)await check('dense routes paginate and keep the selected member aligned with the right courier',async()=>{
+  await browser.open(base+'/#demo',320,860);
+  await click('mapTab');await click('flowMode');await sleep(200);
+  const paths=()=>evaluate("Array.from(document.querySelectorAll('.laneHit'),b=>b.title)");
+  const first=await paths();
+  ok(first.length===5&&!await evaluate("$('routeNext').disabled"),'expected multiple pages');
+  await click('routeNext');
+  const second=await paths();
+  ok(second.length>0&&second.every(x=>!first.includes(x)),'missing or duplicated routes');
+  await evaluate("$('routeMember').value='@plan';$('routeMember').dispatchEvent(new Event('change'))");
+  const filtered=await paths();
+  ok(filtered.length&&filtered.every(t=>t.includes('@coordinator'))&&await evaluate("$('routePrev').disabled"),'member filter leaked');
+  await click('routeDemo');
+  const pair=await evaluate(`(()=>{
+    const s=scene;s.draw(s.start+1850);
+    const hits=Array.from(document.querySelectorAll('.laneHit'));
+    const target=document.querySelector('.netNode.receiving');
+    const bounds=target.getBoundingClientRect();
+    const index=hits.findIndex(h=>h.nextSibling.nextSibling===target);
+    const aligned=hits.every(h=>{
+      const a=h.nextSibling.getBoundingClientRect(),b=h.nextSibling.nextSibling.getBoundingClientRect();
+      const r=h.getBoundingClientRect();
+      return a.right<b.left&&a.y===b.y&&Math.abs(r.y+r.height/2+4-a.y-a.height/2)<1;
+    });
+    return {index,aligned,id:target.dataset.id,fit:bounds.right<=innerWidth&&document.documentElement.scrollWidth<=innerWidth};
+  })()`);
+  ok(pair.index===0&&pair.aligned&&pair.fit,JSON.stringify(pair));
+  await evaluate("document.querySelector('.laneHit').click()");await sleep(200);
+  ok(await evaluate("view==='board'&&boardEdge.from==='@plan'&&boardEdge.to==="+JSON.stringify(pair.id)),'wrong pair in board');
+  return '320px, page, filter, receiver and board';
+});
+
+
+if(!baselineOnly)await check('live workbench reuses the hive, opens details and keeps replay read-only',async()=>{
+  await browser.open(base+'/#demo',1320);
+  const initial=await evaluate(`(()=>{
+    const rail=document.querySelector('.roster').getBoundingClientRect(),stage=$('view').getBoundingClientRect();
+    return [getComputedStyle(document.documentElement).colorScheme==='light',rail.left>=stage.right,
+      document.querySelectorAll('#lines').length===1,$('lines').checkVisibility(),
+      $('nodes').querySelectorAll('.beeHit').length===team().length];
+  })()`);
+  ok(initial.every(Boolean),JSON.stringify(initial));
+  ok(await evaluate("!$('jumpSteps').hidden&&$('jumpSteps').getBoundingClientRect().bottom<innerHeight"),'no shortcut above fold');
+  await click('jumpSteps');
+  ok(await evaluate("document.activeElement===$('attentionList')&&$('attentionList').getBoundingClientRect().top<innerHeight"),'missing attention list');
+  await evaluate("scrollTo(0,0);document.querySelector('.roster .memberActions button').click()");
+  ok(await evaluate("$('dialog').open&&$('dialogTitle').textContent.includes('@api')"),'missing stop confirmation');
+  await click('cancel');
+  const frame=()=>evaluate("$('lines').toDataURL()");
+  const a=await frame();await sleep(310);ok(a!==await frame(),'worker animation did not advance');
+  await evaluate(`(()=>{const hit=document.querySelector('.beeHit[data-id="api"]');hit.focus();hit.click()})()`);
+  await sleep(260);
+  ok(await evaluate("selected==='api'&&!$('detail').hidden&&$('lines').clientWidth===$('stage').clientWidth"),'member or canvas resize');
+  await click('dismiss');await sleep(150);
+  ok(await evaluate("document.activeElement.dataset.key==='bee:api'"),'lost bee focus');
+  await click('mapTab');
+  ok(await evaluate("$('jumpSteps').hidden&&['工蜂 8','等待 2','受阻 1','失败 1','已停止 1'].every(label=>$('hiveCount').textContent.includes(label))"),'status counts incomplete');
+  await click('flowMode');await click('overviewTab');await sleep(200);
+  ok(await evaluate("showsHive()&&!$('view').classList.contains('network')&&$('nodes').querySelector('.beeHit')!==null"),'network leaked into workbench');
+  await click('prev');
+  ok(await evaluate("cursor!==null&&$('pause').hidden&&$('limits').hidden&&$('graph').classList.contains('history')"),'history exposed controls');
+  await click('live');
+  ok(await evaluate("cursor===null&&!$('pause').hidden"),'could not return to live');
+  await click('mapTab');await click('hiveMode');
+  await evaluate(`document.querySelector('.beeHit[data-id="api"]').click()`);
+  ok(await evaluate("tracking==='api'&&!$('inspect').hidden&&$('detail').hidden"),'full map tracking lost');
+  await click('overviewTab');
+  ok(await evaluate("tracking===''&&$('followBar').hidden"),'focus leaked between views');
+  return 'live animation, focus, resize, modes and history';
+});
+
+if(!baselineOnly)await check('overview protects in-flight replies and exposes the narrow-screen action list',async()=>{
+  await browser.open(base+'/#demo',320,760);
+  const stop=()=>evaluate("document.querySelector('.roster .memberActions button').click()");
+  ok(await evaluate("$('jumpSteps').getBoundingClientRect().bottom<innerHeight&&document.documentElement.scrollWidth<=innerWidth"),'narrow header');
+  await click('jumpSteps');
+  ok(await evaluate("document.activeElement===$('attentionList')"),'could not reach the action list');
+  await evaluate("window.actions=[];action=async body=>window.actions.push(body)");
+  await stop();
+  await evaluate("window.letter=state.messages.find(m=>m.to==='api'&&m.status==='delivering');window.original=letter.id;letter.id='new-letter'");
+  await click('submit');
+  ok(await evaluate("$('dialog').open&&$('dialogError').innerText.includes('状态已变化')&&!window.actions.length"),'changed reply was stopped');
+  await click('cancel');
+  await evaluate("letter.id=original");
+  await stop();await click('submit');
+  ok(await evaluate("!$('dialog').open&&window.actions.length===1&&window.actions[0].op==='stop_mail'&&window.actions[0].id==='api'"),'expected a single confirmed stop');
+  return '320px, stale reply refused, one simulated stop';
+});
+
 if (!baselineOnly) await check('undelivered content and receipt status stay visible without a resend', async () => {
   await browser.open(base + '/#demo', 430);
   const result = await evaluate(`(()=>{
@@ -203,7 +425,7 @@ if (!baselineOnly) {
     ok(info.frames === 303 && info.durationMs === 21460, JSON.stringify(info));
     return info.frames + ' decoded frames, ' + info.durationMs + ' ms';
   });
-  for (const mode of ['flowMode', 'hiveMode']) await check('GIF export produces a well-formed file (' + mode + ')', async () => {
+  for (const mode of ['flowMode', 'mentionMode', 'hiveMode']) await check('GIF export produces a well-formed file (' + mode + ')', async () => {
     await browser.open(base + '/#demo', 430);
     await click('mapTab'); await sleep(300); await click(mode); await sleep(300);
     await evaluate(`window.__gif=null;URL.createObjectURL=b=>{window.__gif=b;return 'blob:x'};HTMLAnchorElement.prototype.click=function(){}`);

@@ -24,9 +24,9 @@ let browser;
 try{
   const hub=path.join(dir,'hub.json');
   for(let i=0;i<100&&!fs.existsSync(hub);i++)await sleep(40);
-  const {url,token,protocol}=JSON.parse(fs.readFileSync(hub));
+  const {url,token,protocol,version,engineBuild}=JSON.parse(fs.readFileSync(hub));
   const attach=await fetch(url+'/attach',{method:'POST',headers:{Authorization:'Bearer '+token},
-    body:JSON.stringify({run,browse:true,path:'',protocol})});
+    body:JSON.stringify({run,browse:true,path:'',protocol,version,engineBuild})});
   assert.equal(attach.status,200);
   const session=JSON.parse(fs.readFileSync(path.join(run,'session.json')));
   const {watch}=await (await fetch(url+'/ticket',{headers:{Authorization:'Bearer '+session.token}})).json();

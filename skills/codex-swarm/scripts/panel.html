@@ -1,13 +1,25 @@
-<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Swarm · 蜂群观察站</title><link rel="stylesheet" href="/panel.css"><script defer src="/mentions.js"></script><script defer src="/retry.js"></script><script defer src="/review-state.js"></script><script defer src="/flight.js"></script><script defer src="/hive.js"></script><link rel="stylesheet" href="/storage.css"><script defer src="/storage-ui.js"></script><script defer src="/panel.js"></script></head><body>
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Swarm · 蜂巢工作台</title><link rel="stylesheet" href="/panel.css"><script defer src="/mentions.js"></script><script defer src="/retry.js"></script><script defer src="/review-state.js"></script><script defer src="/flight.js"></script><script defer src="/hive.js"></script><link rel="stylesheet" href="/storage.css"><script defer src="/storage-ui.js"></script><script defer src="/panel.js"></script></head><body>
 <main>
-<header><div class="headingBlock"><span id="flag"></span><h1 id="heading">Swarm</h1></div><div class="service"><div class="connection" role="status"><i id="light"></i><span id="connection">连接中</span></div><button id="openStorage" aria-haspopup="dialog" hidden>数据管理</button><button id="diagnose" aria-haspopup="dialog">运行诊断</button></div></header>
-<nav id="tabs" hidden class="tabset" aria-label="Swarm 视图"><button id="overviewTab">总览</button><button id="boardTab">留言板 <small id="postCount"></small></button><button id="listTab">成员 <small id="memberCount"></small></button><button id="mapTab">蜂巢与回放</button><button id="usageTab">用量</button></nav>
-<div class="context"><span class="where"><span id="folder"></span><span id="permission"></span></span><div class="controls"><button id="pause" hidden></button><button id="add" hidden>＋ 成员任务</button><button id="batch" hidden>批量派发</button><button id="close" hidden>关闭看板</button></div></div>
+<header><div class="brand"><svg viewBox="0 0 36 36" aria-hidden="true" fill="#ffc043" stroke="#263527" stroke-width="2" stroke-linejoin="round"><path d="M18 2 32 10V26L18 34 4 26V10Z"/><path d="M11 14h14M11 20h14M15 26h6" fill="none" stroke-width="3.5"/></svg>Swarm<span>蜂巢工作台</span></div><div class="service"><div class="connection" role="status"><i id="light"></i><span id="connection">连接中</span></div><button id="openStorage" aria-haspopup="dialog" hidden>数据管理</button><button id="diagnose" aria-haspopup="dialog">运行诊断</button></div></header>
+<div class="headingBlock"><h1 id="heading">Swarm</h1>
+<nav id="tabs" hidden class="tabset" aria-label="Swarm 视图"><button id="overviewTab">总览</button><button id="boardTab">留言板 <small id="postCount"></small></button><button id="listTab">成员 <small id="memberCount"></small></button><button id="mapTab">蜂巢与回放</button><button id="usageTab">用量</button></nav></div>
+<div class="context"><span class="where"><span id="flag"></span><span id="folder"></span><span id="permission"></span></span><div class="controls"><button id="pause" hidden></button><button id="add" hidden>＋ 成员任务</button><button id="batch" hidden>批量派发</button><button id="close" hidden>关闭看板</button></div></div>
 <p id="queenSettings" class="info" hidden></p>
-<div id="dispatchBar" hidden><span id="dispatchText"></span><button id="limits">用量保护</button></div>
+<div id="dispatchBar" hidden><span id="dispatchText"></span><button id="jumpSteps" hidden aria-controls="attentionList"></button><button id="limits">用量保护</button></div>
+<section id="reviewQueue" aria-live="polite" hidden></section>
 <div id="error" role="alert" hidden></div>
+<div id="syncNotice" role="status" hidden></div>
+<section id="projectGate" class="info" aria-live="polite" hidden></section>
 <div class="workspace">
 <div class="views">
+<section id="graph" hidden aria-label="关系图与回放"><div class="replayHead"><strong class="sceneTitle">像素蜂巢</strong><span id="liveState" class="liveState"></span><span id="liveNote" class="liveNote"></span><button id="live">回到实时</button></div>
+<div class="graphTools"><div class="seg" role="group" aria-label="图的类型"><button id="hiveMode">蜂巢</button><button id="flowMode">交接</button><button id="mentionMode">@提及</button></div><label class="speed">倍速 <select id="speed" aria-label="播放速度"><option>0.5×</option><option selected>1×</option><option>2×</option><option>4×</option></select></label><button id="export">↓ 下载 GIF</button></div>
+<div id="workNow" aria-label="成员工作状态" aria-live="polite" aria-atomic="true"></div>
+<div id="followBar"><span id="hiveCount"></span><select id="follow" aria-label="追踪单蜂"></select><button id="inspect" hidden>查看详情</button></div>
+<div id="routeBar" hidden><div class="seg" role="group" aria-label="路线布局"><button id="ringMode" aria-pressed="true">环形</button><button id="rowsMode" aria-pressed="false">分行</button></div><select id="routeMember" aria-label="筛选收发成员"></select><span id="routeCount"></span><button id="workingRoutes" aria-pressed="false">只看工作成员相关路线</button><button id="routeDemo" aria-pressed="false">演示旧路线</button><button id="routePrev" aria-label="上一页路线">‹</button><button id="routeNext" aria-label="下一页路线">›</button></div>
+<div id="view" tabindex="0" aria-label="回放画面：左右方向键逐步，空格播放或暂停"><div id="stage"><canvas id="lines" aria-hidden="true"></canvas><div id="nodes"></div></div></div>
+<div class="transport"><button id="first" aria-label="第一步">|‹</button><button id="prev" aria-label="上一步">‹</button><button id="play">▶</button><button id="next" aria-label="下一步">›</button><input id="scrub" type="range" aria-label="回放进度" min="0" max="0"></div>
+<div id="trace" hidden></div><p id="legend" class="info"></p><div class="flight" aria-live="polite"><div class="event-head"><b id="eventLabel"></b><span id="stamp"></span></div><p id="caption"></p></div></section>
 <section id="overview" aria-label="总览"></section>
 <section id="usage" hidden aria-label="用量统计">
 <div id="usageReport"></div>
@@ -20,12 +32,6 @@
 </div>
 <button id="clearEdge" class="edgeFilter" hidden></button><div id="records"></div>
 </section>
-<section id="graph" hidden aria-label="关系图与回放"><div class="replayHead"><span id="liveState" class="liveState"></span><span id="liveNote" class="liveNote"></span><button id="live">回到实时</button></div>
-<div class="transport"><button id="first" aria-label="第一步">|‹</button><button id="prev" aria-label="上一步">‹</button><button id="play">▶</button><button id="next" aria-label="下一步">›</button><input id="scrub" type="range" aria-label="回放进度" min="0" max="0"></div>
-<div class="graphTools"><div class="seg" role="group" aria-label="图的类型"><button id="hiveMode">蜂巢</button><button id="flowMode">交接</button><button id="mentionMode">@提及</button></div><label class="speed">倍速 <select id="speed" aria-label="播放速度"><option>0.5×</option><option selected>1×</option><option>2×</option><option>4×</option></select></label><button id="export">↓ 下载 GIF</button></div>
-<div id="followBar"><span id="hiveCount"></span><select id="follow" aria-label="追踪单蜂"></select><button id="inspect" hidden>查看详情</button></div>
-<div id="view" tabindex="0" aria-label="回放画面：左右方向键逐步，空格播放或暂停"><div id="stage"><canvas id="lines" aria-hidden="true"></canvas><div id="nodes"></div><span id="pollen" hidden aria-hidden="true">✉</span></div></div>
-<div id="trace" hidden></div><p id="legend" class="info"></p><div class="flight" aria-live="polite"><div class="event-head"><b id="eventLabel"></b><span id="stamp"></span></div><p id="caption"></p></div></section>
 <div id="summary" hidden></div>
 </div>
 <section id="detail" class="detail" hidden aria-labelledby="detailTitle"><div class="detail-head"><div id="detailWho" class="detailWho"></div><button id="dismiss" aria-label="收起成员详情">收起</button></div><h2 id="detailTitle" tabindex="-1"></h2><form id="memberChat" hidden><label id="messageLabel" for="memberMessage"></label><textarea id="memberMessage" rows="3" required></textarea><div class="sendRow"><span id="sendState" class="sendState" role="status"></span><small class="hint">⌘/Ctrl + Enter</small><button id="sendMember" class="primary" type="submit">发送</button></div></form><div id="detailBody"></div></section>

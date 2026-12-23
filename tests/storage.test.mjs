@@ -1,3 +1,4 @@
+import {identity} from '../skills/codex-swarm/scripts/core-identity.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import os from 'node:os';
@@ -19,7 +20,7 @@ const completed=Date.UTC(2026,10,1,9);
 const task=(id='writer')=>({id,status:'done',events:[],dependencies:[],result:'kept answer'});
 function fixture(t){
   const tmp=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'swarm-data-')));
-  const cwd=path.join(tmp,'project'),root=path.join(cwd,'work','codex-swarm');
+  const cwd=path.join(tmp,'project'),root=path.join(cwd,'work','codex-swarm','.development');
   const env={...process.env,CODEX_HOME:path.join(tmp,'home'),CODEX_THREAD_ID:'storage-test',PYTHONDONTWRITEBYTECODE:'1'};
   const sessions=[];
   const dir=i=>path.join(root,id(i)),file=i=>path.join(dir(i),'state.json');
@@ -52,7 +53,7 @@ function fixture(t){
   t.after(async()=>{
     for(const s of sessions)await fetch(s.url+'/action',{method:'POST',headers:{Authorization:'Bearer '+s.token},
       body:JSON.stringify({op:'close'})}).catch(()=>{});
-    const hub=path.join(env.CODEX_HOME,'codex-swarm','panel-shared','hub.json');
+    const hub=path.join(env.CODEX_HOME,'codex-swarm','development-'+identity.coreId,'hub.json');
     for(let n=0;n<60&&fs.existsSync(hub);n++)await wait(35);
     fs.rmSync(tmp,{recursive:true,force:true});
   });
@@ -408,4 +409,40 @@ for(const joint of [false,true])test('verified cleanup preserves command evidenc
   for(const w of writers)assert.equal(fs.readFileSync(path.join(f.cwd,w.id),'utf8'),w.id);
   saved.verdict.revision='different';
   assert.equal(reviewStage(saved),'blocked');
+});
+
+import {readerDirectory} from '../skills/codex-swarm/scripts/project-proof.mjs';
+import {lockProject,projectSources} from '../skills/codex-swarm/scripts/project-review.mjs';
+test('sealed reader copies are history, require explicit full confirmation, and protect drift or extra files',async ctx=>{
+  const f=fixture(ctx);
+  const source=path.join(f.cwd,'nested','source.txt');
+  fs.mkdirSync(path.dirname(source));
+  fs.writeFileSync(source,'retained input');
+  const make=i=>{
+    const reader={...task('read'),assignment:'worker',workspace:'read-only'};
+    const s=f.make(i,{tasks:[reader],routing:{needsReview:true},projectAudit:{state:'passed'},
+      projectReview:{model:'test',files:['nested/source.txt'],controls:[{member:'read',read:['nested/source.txt'],write:[],checks:[]}]}});
+    s.projectStamp=lockProject(s);
+    const dir=readerDirectory(s,reader,projectSources(s));
+    write(f.file(i),s);
+    return dir;
+  };
+  const dir=make(1),other=make(2);
+  const {call}=f.open(0);
+  const filesOnly=await preview(call,'files',1);
+  assert.ok(!filesOnly.ticket);
+  const first=await preview(call,'all',1);
+  assert.ok(first.ticket,first.rows[0].reason);
+  fs.writeFileSync(path.join(dir,'mine.txt'),'unmanaged');
+  assert.equal((await confirm(call,first)).rows[0].done,false);
+  assert.equal(fs.readFileSync(path.join(dir,'mine.txt'),'utf8'),'unmanaged');
+  const authorized=await preview(call,'all',2);
+  assert.ok(authorized.ticket);
+  assert.equal((await confirm(call,authorized)).rows[0].done,true);
+  assert.equal(fs.existsSync(other),false);
+  assert.equal(fs.readFileSync(source,'utf8'),'retained input');
+  make(3);
+  fs.writeFileSync(source,'changed');
+  const changed=await preview(call,'all',3);
+  assert.ok(!changed.ticket);
 });

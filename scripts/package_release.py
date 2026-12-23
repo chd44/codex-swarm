@@ -16,7 +16,7 @@ EPOCH = 946684800
 SKILL = 'skills/codex-swarm/'
 
 
-def package(root, out):
+def package(root, out, release_channel=False):
     if not (root / '.git').exists():
         raise ValueError('Package from the repository root with a Git index')
     indexed = subprocess.check_output(['git', 'ls-files', '-z'], cwd=root)
@@ -24,11 +24,15 @@ def package(root, out):
     # Include explicitly named distribution files in a local preview. Never
     # sweep other untracked project files or prior output into an archive.
     required = {'package.json', 'install.py', 'scripts/swarm.py', 'scripts/package_release.py',
-                'docs/REVIEW.md', 'tests/snapshot.test.mjs', SKILL + 'SKILL.md',
-                SKILL + 'package.json', SKILL + 'scripts/reviews.mjs', SKILL + 'scripts/engine.mjs',
+                'docs/REVIEW.md', 'tests/snapshot.test.mjs', 'tests/fixtures/archived-turn.mjs', SKILL + 'SKILL.md',
+                SKILL + 'package.json', SKILL + 'scripts/reviews.mjs', SKILL + 'scripts/acceptance.mjs', SKILL + 'scripts/task-contract.mjs', SKILL + 'scripts/review-evidence.mjs', SKILL + 'scripts/review-submission.mjs', SKILL + 'scripts/review-facts.mjs', SKILL + 'scripts/material-review.mjs', SKILL + 'scripts/field-index.mjs', SKILL + 'scripts/review-environment.mjs',
+                SKILL + 'scripts/outbox.mjs', SKILL + 'scripts/worker-tools.mjs', SKILL + 'scripts/partial-reviews.mjs', SKILL + 'scripts/approvals.mjs', SKILL + 'scripts/resume-check.mjs', SKILL + 'scripts/engine.mjs',
                 SKILL + 'scripts/server.mjs', SKILL + 'scripts/run-state.mjs',
                 SKILL + 'scripts/usage.mjs', SKILL + 'scripts/panel-session.mjs', SKILL + 'scripts/execution.mjs',
                 SKILL + 'scripts/storage.mjs', SKILL + 'scripts/storage-ui.js', SKILL + 'scripts/storage.css'}
+    required.update(SKILL+'scripts/'+name+'.mjs' for name in (
+        'project-review', 'project-policy', 'project-proof', 'project-coordination', 'd10-recovery', 'core-identity', 'evidence-core', 'transport', 'planning-core', 'runtime-ledger',
+        'recovery', 'review-decision', 'review-protocol', 'conversation', 'reply-evidence', 'operations', 'managed-operations'))
     names = sorted(tracked | required)
     for name in names:
         p = root / name
@@ -47,6 +51,8 @@ def package(root, out):
         for name in names:
             p = root / name
             data = p.read_bytes()
+            if release_channel and name == SKILL + 'package.json':
+                data = (json.dumps(dict(json.loads(data), runtimeChannel='release'), indent=2) + '\n').encode()
             info = tarfile.TarInfo(prefix + '/' + name)
             info.size = len(data)
             info.mtime = EPOCH
@@ -63,6 +69,7 @@ def package(root, out):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('output', type=Path)
+    parser.add_argument('--release-channel', action='store_true', help='Label both archives for the isolated release runtime')
     args = parser.parse_args()
-    for archive in package(Path(__file__).resolve().parents[1], args.output):
+    for archive in package(Path(__file__).resolve().parents[1], args.output, args.release_channel):
         print(archive)

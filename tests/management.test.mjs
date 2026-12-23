@@ -1,3 +1,4 @@
+import {archivedTurn} from './fixtures/archived-turn.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
@@ -244,7 +245,7 @@ const roleModels=[
 ];
 test('the queen inherits both chat settings and launches workers at their assigned effort',async()=>{
   const {h,s,calls,finish}=fixture({models:roleModels,chatProfile:{model:'planner',effort:'high'},goal:''});
-  await h.begin('divide');
+  await archivedTurn(h,'divide');
   assert.equal(calls[0].params.model,'planner');
   assert.equal(calls[1].params.effort,'high');
   assert.match(calls[1].params.input[0].text,/"efforts":\["low","medium"\]/);

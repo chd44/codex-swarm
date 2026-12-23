@@ -1,10 +1,14 @@
 # Codex Swarm
 
-[简体中文](README.zh-CN.md) · [Quick start](#quick-start) · [Strategy guide](#choosing-a-strategy) · [Demos](docs/DEMOS.md) · [Changelog](CHANGELOG.md)
+[Simplified Chinese](README.zh-CN.md) · [Quick start](#quick-start) · [Strategy guide](#choosing-a-strategy) · [Demos](docs/DEMOS.md) · [Changelog](CHANGELOG.md)
 
-**Plan, test and review work from one Codex chat.** Give Codex a goal and it explains how it will handle the work. When a team starts, click a bee in the local pixel-art hive to see its instructions, changes and review history. You decide which patches to apply to your checkout.
+**Give Codex a goal and review the changes before they land.** Codex Swarm keeps small tasks in your chat. For larger jobs, it can split the work across agents or have two independent reviewers check one fix.
 
-**v1.9.4** · [Download skill ZIP](https://github.com/chd44/codex-swarm/releases/download/v1.9.4/codex-swarm-v1.9.4.zip) · [Install](#quick-start) · [Offline walkthrough](https://github.com/chd44/codex-swarm/releases/download/v1.9.4/codex-swarm-1.9.4.html)
+Follow the team in a local pixel-art dashboard. Each bee represents an agent. Select one to see its assignment, messages and code changes. You choose which reviewed patches to apply to your working copy.
+
+**Development version · v2.2.0 (build112, unreleased)** · [Changes and compatibility](CHANGELOG.md)
+
+**Published version · v1.9.4** · [Download skill ZIP](https://github.com/chd44/codex-swarm/releases/download/v1.9.4/codex-swarm-v1.9.4.zip) · [Install](#quick-start) · [Offline walkthrough](https://github.com/chd44/codex-swarm/releases/download/v1.9.4/codex-swarm-1.9.4.html)
 
 ## Who works on your request?
 
@@ -12,7 +16,7 @@
 | --- | --- |
 | Rewrite a login error message | **Direct** · The current chat edits and checks the copy without starting a team. |
 | Fix duplicate charges after a reconnect | **One writer, two independent checks** · A fresh session tries to break the fix. Another runs the project's regression tests on the same snapshot. |
-| Build two substantial storage adapters against an agreed interface | **Parallel development** · When the work can overlap enough to justify coordination and resources allow, the queen assigns separate Git worktrees. Reviewers can test the changes together. |
+| Build two storage adapters for the same API | **Parallel development** · If both adapters can be built independently and enough slots are available, the coordinator (the queen) gives each writer a separate Git worktree. Reviewers can test both changes together. |
 
 Try a read-only run to see how one agent checks another's findings. Live runs use your Codex account quota.
 
@@ -22,17 +26,21 @@ $codex-swarm Find one edge case this project is likely to miss. Have another age
 
 ## v1.9.4 in action · Why is there a second page?
 
-Ten records should fit on one page of ten. The original function always added a page. One agent fixed it in a separate Git worktree, a second checked 14,900 inputs against exact integer arithmetic and a third reran the existing tests. **Both checks passed on the same revision. The suite went from 5/8 to 8/8.** The original checkout stayed unchanged.
+With ten results per page, a search that returns exactly ten results should show one page. The original code showed two.
+
+One agent fixed the bug in a separate Git worktree. A second checked 14,900 inputs against an exact integer calculation. A third reran the existing tests. **All 8 tests passed, up from 5.** Both reviewers checked the same revision, and the original working copy stayed untouched.
 
 ![v1.9.4 animated replay of the writer sending code to two reviewers and receiving both approvals](docs/media/v194-en.gif)
 
 [Download the bilingual walkthrough](https://github.com/chd44/codex-swarm/releases/download/v1.9.4/codex-swarm-1.9.4.html) · [Reproduce the run](docs/DEMOS.md#pagination) · [Review rules](docs/REVIEW.md)
 
+The dashboard uses Chinese labels. See the [English guide to panel controls and commands](docs/PANEL.md) for screenshots and exact wording.
+
 ## When a task stalls
 
 - **Can the browser start?** One worker checks the shared browser setup before others in the group begin.
 - **Can the next task proceed?** A worker reporting blocked or partial work holds up dependent tasks. Follow-up messages stay separate from formal review decisions.
-- **What will a retry reset?** Open **选择模型并重跑** to preview affected tasks, cleared results and estimated extra turns. Cancel to leave the run unchanged.
+- **What will a retry reset?** Open **Choose model and retry** to preview affected tasks, cleared results and estimated extra turns. Cancel to leave the run unchanged.
 
 ## Quick start
 
@@ -53,7 +61,7 @@ cd codex-swarm
 python3 install.py codex
 ```
 
-**Verify the installed copy.** Run the command for your installation method. Expect `codex-swarm 1.9.4`. This starts no workers. This identifies the launcher. A compatible panel may still run an earlier version.
+**Check your installation.** Run the command that matches your install method. It should print `codex-swarm 1.9.4` without starting any workers. This checks the launcher version. An open panel may still be running an older compatible version.
 
 ```sh
 # Skill installer, using its default destination
@@ -65,13 +73,9 @@ python3 ~/.agents/skills/codex-swarm/scripts/swarm.py --version
 
 If you installed elsewhere, use that skill’s directory. Open a new chat. If the skill is missing, restart Codex and check for duplicate copies. Run `node --version`, `python3 --version`, `codex login status` and `codex app-server --help` in the same environment. On Windows, run all steps inside WSL.
 
-**Start a team in Codex.** Type `$` in the chat box, select **Codex Swarm** and add your goal. For a read-only first run, try this.
+**Try it in Codex.** Type `$`, select **Codex Swarm** and describe your goal. For a first run, try the [read-only example](#who-works-on-your-request). Open the watch link to follow assignments and replies.
 
-```text
-$codex-swarm Find gaps in this project's test coverage. Have a second worker check the findings. Keep the project read-only.
-```
-
-Real work uses your Codex account. Open the watch link to follow assignments and replies. You can also use [Antigravity or the CLI](#ways-to-run).
+You can also use [Antigravity or the CLI](#ways-to-run).
 
 The following terminal examples run from a source checkout. For a standalone installation, use the installed skill’s `scripts/swarm.py` path instead.
 
@@ -81,34 +85,45 @@ The following terminal examples run from a source checkout. For a standalone ins
 python3 scripts/swarm.py --workspace . --goal 'Assign one member to explain the launcher, another to inspect the tests, and a third to summarize both.'
 ```
 
-**Review a file change.** Run inside this Git checkout with a commit at HEAD. Open the builder’s details, select **查看改动 / Diff**, read the patch, and confirm **合回已审阅的改动** to apply it.
+**Review a file change.** Run inside this Git checkout with a commit at HEAD. Open the builder’s details, select **Diff**, read the patch, and confirm **Apply reviewed changes** to apply it.
 
 ```sh
 python3 scripts/swarm.py --workspace . --write --max-reworks 1 --turn-budget 4 --goal 'Have a builder create swarm-example.txt in a Git worktree with one line of greeting. Give a read-only verifier just that dependency. Check the file directly in the snapshot with a read-only command. Leave the patch for manual review.'
 ```
 
-<details>
-<summary>View the 1.9.4 review, retry preview and patch</summary>
+### Follow a run
 
-![Review overview](docs/media/v194-overview.png)
-![Retry impact](docs/media/v194-retry.png)
-![Pagination patch](docs/media/v194-diff.png)
+Starting or reopening a run from the CLI opens the manager in your browser. Use `--panel` in a headless shell to print the links. Keep the one-time manager URL private. Follow-ups and new assignments to an existing hive run silently by default.
 
-</details>
+Select a worker to send a message. Active workers can receive updates while they work. Queued workers receive them when they start. If delivery fails, the panel keeps your draft.
 
-The panel is currently in Chinese. **总览** shows progress, **留言板** shows messages, **成员** manages the team, and **蜂巢与回放** opens the replay. Starting a new run or reopening one with the CLI opens the manager in a browser. Sending a follow-up or assigning a goal to an existing hive runs silently by default. In a headless shell, use `--panel` to obtain the local links. Keep the one-time manager URL private.
+The mailbox groups replies with the original message. Filter by member to see both sides of a conversation, or open the timeline to see all events in order. Select an arrow in the handoff graph to read the messages behind it.
 
-In Codex, start a team with `$codex-swarm` followed by your goal. In the management panel, open a running member to send a message to its current turn. A worker can send a progress update on its own line as `发送 @worker-id message` and continue its task. Running recipients receive it in their current turn. Queued recipients wait for dispatch. A mention in a final answer goes through the mailbox. If your message fails to send, the member panel keeps the draft so you can edit and retry. The overview shows outstanding messages and worktree changes awaiting review.
+### Limit a new run to its workspace
 
-When mail is available, **一封一行** shows four letters per page with the most recent activity first. Each member keeps their number across the panel. Select a name or use **全部成员** to see that person's incoming and outgoing mail. Only the actual sender and recipient count. Replies stay with the original letter. Select the other person to follow the conversation or **返回全部** to return to the previous page.
-
-**完整时间线** preserves the original order and numbering of assignments, deliveries, letters and replies. It opens by default when there is no mail. You can also group conversations with **按通信链** or select an arrow in the handoff or mention graph to see its source posts.
+Use `--workspace-only` when the task is limited to the selected workspace. Ordinary readers may read that workspace, excluding the run store and repository metadata. Writers need individual Git worktrees. Code checks use their own snapshots and, when needed, a private scratch directory. The system runtime remains available. The engine checks the service's profile before sending work, including a new thread for a reply. Resuming keeps the existing policy. For a narrower per-role list of inputs, use project controls.
 
 ## Choosing a strategy
 
-For new skill goals, the current chat judges shared logic, separately deliverable units and review risk without another model call. Routine one-off work stays in chat. Complex coupled edits or a single high-risk change get one writer and two fresh checks. Automatic speedups require at least two independent heavy units. Count only multi-stage subsystem work or long jobs on separate resources whose overlap clearly outweighs setup, handoff and verification. Bounded local algorithms alone normally stay with one author. A short bundle that one author can check cheaply stays together. Pass `--lightweight` for that workload. Review risk still takes priority. Automatic parallel editing requires a clean Git baseline, two available slots and room for planning and review. The panel estimates concurrent writers before dispatch. Isolated changes require manual integration. Parallel edits require coverage of each writer. Read-only verification stays read-only. Explicit choices win, and existing runs keep their original context.
+When you invoke the skill, the current chat chooses a strategy without an extra model call. You can override the choice. Follow-ups stay with the existing run.
 
-The CLI consumes these facts through `--strategy auto` and does not interpret free text. Use `--shared-core`, `--parallel-units N`, `--heavy-units H` (defaults to zero) and `--needs-review` as appropriate. Missing the speed threshold keeps any required independent checks. New snapshot reviews record nonblocking suggestions and require a concrete contract, expected behavior and observed behavior before automatic defect repair. Add `--explain-route` to preview without creating a run. Forced choices are `--strategy direct`, `--strategy independent` and `--strategy swarm`. Direct returns control to the calling chat. The original `--goal` command without strategy options still launches a hive.
+- **Direct** works well for small changes and tasks that one person can check quickly.
+- **Independent review** gives one writer two fresh reviewers when edits share core logic or a mistake would be costly. A short task can still need review.
+- **Parallel work** makes sense when at least two substantial tasks can run independently and save more time than setup and review take. Parallel edits require a clean Git baseline, two available slots and enough budget for planning and review. Each writer’s changes need review before you apply them manually.
+
+### Preview the CLI decision
+
+With `--strategy auto`, the CLI uses flags to choose a strategy. It does not infer these details from your goal.
+
+| Flag | What it tells the launcher |
+| --- | --- |
+| `--shared-core` | The edits touch shared logic. |
+| `--needs-review` | The change needs independent checks. |
+| `--parallel-units N` | N tasks can run independently. |
+| `--heavy-units H` | H of those tasks are substantial enough to justify parallel work. Defaults to zero. |
+| `--lightweight` | One writer can handle the work cheaply. Required checks still apply. |
+
+Use `--strategy direct` to return control to the chat, `--strategy independent` for one writer and two checks, or `--strategy swarm` for a team. A plain `--goal` without strategy flags still launches a hive. Add `--explain-route` to preview the decision without starting a run.
 
 Preview direct work, an edit with a shared core, and a parallel read-only task from a source checkout. These examples only explain the choice. Replace the sample test with a real project command before launching.
 
@@ -126,20 +141,20 @@ Use this route for coupled Git edits. Replace the example with a committed test 
 python3 scripts/swarm.py --workspace . --write --independent --goal 'Fix pagination edge cases without changing the API' --regression 'node tests/pagination.js' --max-reworks 1 --turn-budget 6
 ```
 
-One writer starts at Git HEAD. Two fresh sessions check the same snapshot in order, first with adversarial cases and then with the listed regression commands. A repair and both rechecks cost three more turns. Apply manually after both pass. Ordinary teams keep parallel planning with up to two corrective turns. See [review rules](docs/REVIEW.md).
+One writer starts at Git HEAD. Two fresh sessions check the same snapshot in order, first with adversarial cases and then with the listed regression commands. Reviewers can leave suggestions without blocking approval. Automatic repairs require a specific requirement, the expected result and the observed result. A repair and both rechecks cost three more turns. Apply manually after both pass. Ordinary teams keep parallel planning with up to two corrective turns. See [review rules](docs/REVIEW.md).
 
 ## Pre-merge review
 
 - The queen can assign a read-only verifier to an individual worktree or to several related worktrees. Other cross-worktree dependencies pass reports. Inspect the planning reason in the queen’s details and the commands, revision and outcome in the reviewer’s details.
 - Joint checks combine disjoint changes from the same baseline in a private export. A conflict, stale input or missing evidence prevents application. Inspect the affected components, fix the cause, then rerun the relevant check.
-- For individual snapshots the builder addresses explicit returns in its original worktree. All assigned verifiers recheck the revised files. Use `--max-reworks N` on a new run or **用量保护** in the panel. The default is two automatic fixes per writer, and zero disables them. Repairs and rechecks share the turn budget.
-- Open **代码验收** to see revision IDs, decisions and command counts. After approval, inspect **查看改动 / Diff** and explicitly apply the reviewed revision. Blue folders, red returns and green approvals appear in replay and downloaded GIFs.
-- After applying a change, a new edit needs a new review. Discarding a worktree invalidates its report and blocks dependent work. After a failed or interrupted repair, inspect the retained changes, then choose **保留改动并重新验收** to request a fresh review.
-- Swarm reserves turns for rechecks. If a separate reply needs more turns, **用量保护** shows the shortfall and suggests a new limit. Increasing it requires confirmation. [Workflow, limits and recovery](docs/REVIEW.md#workflow)
+- For individual snapshots the builder addresses explicit returns in its original worktree. All assigned verifiers recheck the revised files. Use `--max-reworks N` on a new run or **Usage limits** in the panel. The default is two automatic fixes per writer, and zero disables them. Repairs and rechecks share the turn budget.
+- Open **Code review** to see revision IDs, decisions and command counts. After approval, inspect **Diff** and explicitly apply the reviewed revision. Blue folders, red returns and green approvals appear in replay and downloaded GIFs.
+- After applying a change, a new edit needs a new review. Discarding a worktree invalidates its report and blocks dependent work. After a failed or interrupted repair, inspect the retained changes, then choose **Keep changes and request another review** to request a fresh review.
+- Swarm reserves turns for rechecks. If a separate reply needs more turns, **Usage limits** shows the shortfall and suggests a new limit. Increasing it requires confirmation. [Workflow, limits and recovery](docs/REVIEW.md#workflow)
 
 ## Follow a handoff
 
-Open **蜂巢与回放** to follow the writer and both reviewers. Return to **总览** to check the snapshot, then open **查看改动 / Diff** on the writer. [Walkthrough and earlier runs](docs/DEMOS.md)
+Open **Hive and replay** to follow the writer and both reviewers. Return to **Overview** to check the snapshot, then open **Diff** on the writer. [Walkthrough and earlier runs](docs/DEMOS.md)
 
 ## Dispatch during planning
 
@@ -148,29 +163,29 @@ Open **蜂巢与回放** to follow the writer and both reviewers. Return to **�
 - Each ID is assigned once across the entire plan. A link helps peers find one another. Only an actual send creates a letter. Work that needs an upstream result belongs in `tasks` with explicit dependencies. Existing batch and individual plans remain supported.
 - Validated, explicitly read-only assignments without dependencies can start as the queen streams the final plan. For repeated inputs the queen can choose named IDs that share one instruction. Each ID launches once, subject to pause, budget, rate and concurrency limits.
 - The queen can list individual tasks or batches first. Once the shared instructions are complete, each delimited batch ID can start independently.
-- To send progress, put `发送 @review Please check` on its own line. Once both independent read-only assignments and the sending turn are confirmed, the engine can deliver to the recipient’s active turn before the queen finishes. If the recipient starts later, the saved message can still reach it after the sender finishes. Matching sends to the same recipient in one turn are deduplicated.
-- The panel shows **定稿前送达** only when the service confirms delivery while the queen is still planning (`acceptedDuringPlanning: true`). Check `receipt` separately for an answer. Pausing stops new deliveries. Messages to the queen, ordinary final-answer mentions and any new reply turns wait for full validation. If the plan fails, early deliveries remain in history and cannot be recalled. Pending letters are retained for review and never forwarded to a replacement team.
+- To send progress, use the [worker message format](docs/PANEL.md#worker-messages). Once both independent read-only assignments and the sending turn are confirmed, the engine can deliver to the recipient’s active turn before the queen finishes. If the recipient starts later, the saved message can still reach it after the sender finishes. Matching sends to the same recipient in one turn are deduplicated.
+- The panel shows **Delivered during planning** only when the service confirms delivery while the queen is still planning (`acceptedDuringPlanning: true`). Check `receipt` separately for an answer. Pausing stops new deliveries. Messages to the queen, ordinary final-answer mentions and any new reply turns wait for full validation. If the plan fails, early deliveries remain in history and cannot be recalled. Pending letters are retained for review and never forwarded to a replacement team.
 - Writes and dependent tasks wait for the complete plan. Clients without a streaming final answer fall back to full-plan validation. The panel indicates when the roster is still growing.
 - Early reads count toward usage. An interrupted or inconsistent plan stops pending work and keeps earlier deliveries in the timeline. Let active reads finish or stop them before explicitly retrying the queen. Replanning can consume additional turns.
 
 ## Message delivery and recovery
 
-Ordinary workers flag incomplete work on the first line with `[环境受阻]`, `[部分完成]`, `[等待协助]` or `[执行失败]`. Resolve the issue before retrying. A pilot checks shared browser prerequisites before matching workers start. Review verdicts remain separate from later replies. Resend rejected coordinator mail after recovery. Check evidence before repeating an unacknowledged request. Live coordinator follow-ups omit unchanged summaries and reload them on session restore.
+Workers report blocked, partial or failed work and requests for help on the first line of their response. Resolve the issue before retrying. A pilot checks shared browser prerequisites before matching workers start. Review verdicts remain separate from later replies. Resend rejected coordinator mail after recovery. Check evidence before repeating an unacknowledged request. Live coordinator follow-ups omit unchanged summaries and reload them on session restore.
 
-- **Inline messages.** The service supplies a unique ID with each message added to an active turn. The recipient can reply on a separate final line using `回执 <id> <answer>`, with the supplied ID. A confirmed injection and matching reply produce `handled` and `receipt: true`. The main task report stays separate. A finished turn without a matching reply shows `delivered` (已送达 · 未回执). This state ends the wait without spending another turn. A dedicated reply turn can answer its own letter directly.
-- **After a restart.** Check `python3 scripts/swarm.py --status <run-directory>`. Entries in `pendingProgress` await validation. Validated, queued messages follow the usual pause, dependency and budget rules. Messages to unknown recipients and pending sends from an interrupted plan appear in `unsent`. Review or copy the original in 总览. A delivery with an uncertain outcome is flagged for review. The engine never automatically resends it or forwards provisional mail into a new plan.
+- **Inline messages.** The service supplies a unique ID with each message added to an active turn. The recipient can reply on a separate final line using the [receipt format](docs/PANEL.md#worker-messages), with the supplied ID. A confirmed injection and matching reply produce `handled` and `receipt: true`. The main task report stays separate. A finished turn without a matching reply shows `delivered` without a receipt. This state ends the wait without spending another turn. A dedicated reply turn can answer its own letter directly.
+- **After a restart.** Check `python3 scripts/swarm.py --status <run-directory>`. Entries in `pendingProgress` await validation. Validated, queued messages follow the usual pause, dependency and budget rules. Messages to unknown recipients and pending sends from an interrupted plan appear in `unsent`. Review or copy the original in the overview. A delivery with an uncertain outcome is flagged for review. The engine never automatically resends it or forwards provisional mail into a new plan.
 - **Context.** Downstream and restored tasks keep the questions, participants and distinct replies. Each member’s identical report appears once. Old inline results are identified as whole-turn output and carry no per-letter confirmation. Receipts identify the responding message but cannot establish factual correctness.
 
 ## Automatic dispatch and replay
 
 - The queen sizes the team around independent work, up to 20 workers. For a release check, workers can review install instructions, packaging and test coverage in parallel. High-risk conclusions get priority for an independent check using a different method. A single check can use one worker. There are no preset staffing tiers. Additional workers can cost more and take longer. Actual concurrency depends on dependencies, the account and the service.
 - Read-only workers and separate Git checkouts can run in parallel. Writers and replies sharing one directory take turns. Outside Git, ordinary worktree requests use the shared directory. A writer with snapshot verification requires a Git commit and stops before falling back to shared writes.
-- A worker may end its delivery with a separate line such as `@coordinator 请求增援 核对数据来源`. The queen can approve one extra read-only verifier for each original worker. Its downstream tasks wait for the review. Verifiers added this way cannot request another helper.
-- Use **用量保护** in the manager or start a run with `--max-parallel N` or `--turn-budget N`. Blank fields restore automatic dispatch. Every attempt to launch a worker, rerun, helper or independent reply counts as a turn. Initial planning and steering an active turn are excluded. The limit counts turns. Billing depends on your Codex account. Lowering a limit leaves existing work running.
+- A worker may end its delivery with a [request for a read-only helper](docs/PANEL.md#worker-messages). The queen can approve one extra read-only verifier for each original worker. Its downstream tasks wait for the review. Verifiers added this way cannot request another helper.
+- Use **Usage limits** in the manager or start a run with `--max-parallel N` or `--turn-budget N`. Blank fields restore automatic dispatch. Every attempt to launch a worker, rerun, helper or independent reply counts as a turn. Initial planning and steering an active turn are excluded. The limit counts turns. Billing depends on your Codex account. Lowering a limit leaves existing work running.
 - Rate limits pause new work. Dispatch restarts with one probe and scales up on success. Retry failed work manually. The panel explains waits for dependencies, messages, shared writes, rate limits and budgets.
 - The retry dialog lists the selected worker, direct and indirect dependants, and tasks already queued. It counts each affected worker once. The estimate assumes one new turn per worker that needs to restart. Further replies, rework and reviews can add turns. A partial plan or an uncertain state has no exact estimate.
 - The preview follows panel updates and keeps your model and effort selection. Cancelling sends no action. Confirmation still uses the existing full retry and its execution checks. You cannot pick a subset of dependants.
-- In **蜂巢与回放**, select a bee to follow its tasks and letters. Select it again to restore the full view. **下载 GIF** captures the current view, focus and speed. Playback advances by event. Exports over 100 steps prioritize review milestones and include the first and last steps. Check titles and message excerpts before sharing.
+- In **Hive and replay**, select a bee to follow its tasks and letters. Select it again to restore the full view. **Download GIF** captures the current view, focus and speed. Playback advances by event. Exports over 100 steps prioritize review milestones and include the first and last steps. Check titles and message excerpts before sharing.
 
 ## Continue in the same chat
 
@@ -178,16 +193,9 @@ Ordinary workers flag incomplete work on the first line with `[环境受阻]`, `
 
 Swarm replies end with a local watch link and a reusable command. After a panel expires, use the command in the original workspace while its saved run is still available.
 
-| Send in Codex | Result |
-| --- | --- |
-| `$codex-swarm 打开` | View this chat’s bound hive in this workspace |
-| `$codex-swarm 历史` | List this workspace’s hives and mark the current one |
-| `$codex-swarm 打开 20261214-071012-abcdef` | Replace the sample ID to view an exact run without switching |
-| `$codex-swarm 接回 20261214-071012-abcdef` | Select the hive for future follow-ups without sending work |
+Ask Codex to reopen this chat’s hive or list the workspace history. For the exact chat shortcuts, see the [command reference](docs/PANEL.md#chat-shortcuts).
 
-An unrelated topic does not trigger dispatch just because a hive was used earlier. Skills cannot pin a button to the Codex window. Use the explicit commands if a long chat misses a follow-up.
-
-Use `python3 scripts/swarm.py --workspace . --history` to list IDs, then `--open-history <ID>` for a read-only link. Add `--bind-chat` only to switch explicitly. Opening an offline run with pending work stops for inspection before execution can resume.
+From the workspace, run `python3 scripts/swarm.py --workspace . --history` to list run IDs. Use `--open-history <ID>` to get a read-only link. Add `--bind-chat` to direct future follow-ups to that hive. If an offline run still has pending work, inspect it before resuming.
 
 A follow-up about the same deliverable goes to the existing coordinator or named worker. An independent goal opens a fresh team. The launcher scopes the binding to the chat and workspace. Workers keep their number across views and replay. Queued workers show which task or reply they are waiting for.
 
@@ -211,44 +219,44 @@ The source installer preserves existing installations. To upgrade a linked check
 | When you need to… | Use… | What happens |
 | --- | --- | --- |
 | Run locally | Python launcher and Node built-ins | Zero npm or pip runtime dependencies. Model requests use your signed-in Codex account. |
-| Split dependent work | A directed acyclic task graph and named `@member` mail | Workers start when dependencies and related conversations are complete. Direct addresses in a final reply queue a real follow-up turn. A downstream member receives handled replies from relevant message chains. |
+| Split dependent work | A directed acyclic task graph and named `@member` mail | Workers start when dependencies and related conversations are complete. Only the initial list of addresses on a line in a final reply queues follow-up mail. Names in the body do not trigger delivery. A downstream member receives handled replies from relevant message chains. |
 | Review parallel edits | Separate Git worktrees | Each writer can start at HEAD in its own checkout. Review tracked changes and non-ignored new files, then apply the exact reviewed revision. |
 | Explain how a result arrived | Timeline, handoff graph and GIF export | Step through assignments, deliveries and replies, or export an animation for a review. |
 
 ### Operating a run
 
 - Add members by short ID or dispatch a batch by goal or count. The planner supports up to 20 workers. The queen chooses the team size for each goal.
-- A new hive inherits the invoking Codex chat’s indexed model and reasoning effort when available. The panel shows “使用 Swarm 默认模型” when the chat model is missing or unavailable. If only its effort is missing or unsupported, the queen keeps the model and uses its default effort. The queen assigns a supported model and effort per task. You can override both when editing or retrying a member. For the fallback model, `--default-model ID` overrides `CODEX_SWARM_DEFAULT_MODEL`. An unavailable preference falls back to the reported default, then the first available model. A completed member can switch models for future replies.
+- A new hive inherits the invoking Codex chat’s indexed model and reasoning effort when available. The panel shows “Use the default Swarm model” when the chat model is missing or unavailable. If only its effort is missing or unsupported, the queen keeps the model and uses its default effort. The queen assigns a supported model and effort per task. You can override both when editing or retrying a member. For the fallback model, `--default-model ID` overrides `CODEX_SWARM_DEFAULT_MODEL`. An unavailable preference falls back to the reported default, then the first available model. A completed member can switch models for future replies.
 - For a verifier to read the writer’s files, use [snapshot review](docs/REVIEW.md). Uncommitted work in the main checkout and ignored files are excluded. Discard a worktree only when you can delete its remaining files.
 - `python3 scripts/swarm.py --status RUN_DIRECTORY` reads saved state. `--resume RUN_DIRECTORY` reopens the run. Closing the service retains state and worktrees. A stall warning appears after 180 seconds without activity by default. `--stall-seconds` changes the threshold for a new run.
 
 ### Workspace storage (v1.8.0)
 
-Open **数据管理** at the top of the management panel. A watch link cannot list or change other hives. If a compatible v1.7 service is still serving the panel, finish pending work and reviews, close the old panels, then reopen by ID after that service exits.
+Open **Storage** at the top of the management panel. A watch link cannot list or change other hives. If a compatible v1.7 service is still serving the panel, finish pending work and reviews, close the old panels, then reopen by ID after that service exits.
 
-1. **Inspect.** Compare history, worker Git worktrees and review snapshots. Sort by size or completion time, filter by status, or search titles and IDs. Select **可清理** to see eligible hives for the current cleanup mode. Choose **查看全部** to see hidden entries and why each protected hive is skipped. Sizes estimate allocated file blocks. Actual free space may differ.
-2. **Keep.** **永久保留** protects a hive across sessions. Removing this mark only changes the setting. The default is 30 days after completion, adjustable from 1 to 3650 days. The preview shows expired records and those due in the next seven days. Missing completion dates stay unknown. **Expiry, sleep and closing a panel never delete data automatically.**
-3. **Preview.** Select one or more hives. **仅清大文件** removes verified worktrees and review copies while preserving tasks, letters, replies, timeline and usage. Future edits require a new worktree. **删除整个蜂巢** also removes history and requires a separate acknowledgement. Each preview expires in two minutes. Cancel to keep the files. Back up important data first. Confirmed removal is irreversible.
+1. **Inspect.** Compare history, worker Git worktrees and review snapshots. Sort by size or completion time, filter by status, or search titles and IDs. Select **Eligible for cleanup** to see eligible hives for the current cleanup mode. Choose **Show all** to see hidden entries and why each protected hive is skipped. Sizes estimate allocated file blocks. Actual free space may differ.
+2. **Keep.** **Keep indefinitely** protects a hive across sessions. Removing this mark only changes the setting. The default is 30 days after completion, adjustable from 1 to 3650 days. The preview shows expired records and those due in the next seven days. Missing completion dates stay unknown. **Expiry, sleep and closing a panel never delete data automatically.**
+3. **Preview.** Select one or more hives. **Remove large files only** removes verified worktrees and review copies while preserving tasks, letters, replies, timeline and usage. Future edits require a new worktree. **Delete entire hive** also removes history and requires a separate acknowledgement. Each preview expires in two minutes. Cancel to keep the files. Back up important data first. Confirmed removal is irreversible.
 4. **Review the result.** The panel skips registered, paused, incomplete, undelivered, unreviewed, unapplied, pinned and uncertain records. A chat binding also prevents deleting the entire hive. Confirmation rechecks each selection, including changes in the delivered files, worker copies and snapshots. Refresh after an interruption to check the result.
 
 Each workspace stores runs in `work/codex-swarm/<run-id>/`. Completion is recorded in `state.json`. Retention and pins live in `work/codex-swarm/.storage-v1.json`. Keep management links private because they can affect other hives in the same workspace. Cleanup leaves project sources, other projects, Codex chat history and shared Git objects alone.
 
 ### Run diagnostics and mail timing (v1.7.0)
 
-Use `$codex-swarm 诊断` in the original chat, select **运行诊断** at the top right of the panel, or run `python3 scripts/swarm.py --workspace . --diagnose` with the original chat and workspace binding. Inspection opens no new panel, wakes no backend and spends no worker turns. Other visible tabs can still renew their own panels.
+Use the [diagnostic shortcut](docs/PANEL.md#chat-shortcuts) in the original chat, select **Diagnostics** at the top right of the panel, or run `python3 scripts/swarm.py --workspace . --diagnose` with the original chat and workspace binding. Inspection opens no new panel, wakes no backend and spends no worker turns. Other visible tabs can still renew their own panels.
 
 - **Why is it open?** Check the listener version and panel count, execution connection, tasks, pending delivery, reviews and unapplied files in this hive. Two files awaiting application can keep a panel available after the backend sleeps. Other hives contribute only to the count.
 - **Is this live?** The command reports its launcher version and the data source. `live` confirms contact with the panel service, even if execution is disconnected. `saved` identifies a disk snapshot. A compatible 1.6 listener can still be serving panels. Finish outstanding work and let the old service close before reopening by ID for the new UI.
-- **Where did a letter wait?** Select the duration or status in **一封一行** to see the breakdown, original message and reply. The full timeline and member details also offer **通信耗时**. The clock begins at enqueue. It measures time to recipient readiness, then queueing and delivery confirmation, then time to an acknowledged reply. Ordinary mail waits for the primary task to end. Progress sends may join a running turn. Pauses and concurrency or turn limits can extend the second interval.
+- **Where did a letter wait?** Select the duration or status in **Mailbox** to see the breakdown, original message and reply. The full timeline and member details also offer **Message timing**. The clock begins at enqueue. It measures time to recipient readiness, then queueing and delivery confirmation, then time to an acknowledged reply. Ordinary mail waits for the primary task to end. Progress sends may join a running turn. Pauses and concurrency or turn limits can extend the second interval.
 - Times are local observations. Delivery alone supplies no reply or round-trip duration. Missing or reversed timestamps stay unknown. Dispatch and retry policies are unchanged.
 
 ### Usage tracking (v1.6.0)
 
-Open **用量** for estimated credits and each member’s share. Switch to **Token** to compare token volumes. Expand **积分怎么算？** for an example or open a member row to check rates and subtotals by model. The overview and member detail also refresh as Codex reports usage. Total tokens are input plus output. Cached input and reasoning are already included in input and output respectively. Reruns and replies accumulate by member ID, with a separate line for each model. Removed members stay in the totals.
+Open **Usage** for estimated credits and each member’s share. Switch to **Token** to compare token volumes. Expand **How credits are calculated** for an example or open a member row to check rates and subtotals by model. The overview and member detail also refresh as Codex reports usage. Total tokens are input plus output. Cached input and reasoning are already included in input and output respectively. Reruns and replies accumulate by member ID, with a separate line for each model. Removed members stay in the totals.
 
 Estimates use the [OpenAI Standard purchased credit rates](https://developers.openai.com/codex/pricing/) dated 2026-12-13. Unknown models count toward tokens only. The panel flags missing reports. This excludes the outer chat and other tools. It does not measure the included plan allowance or affect dispatch.
 
-Reopen a run or inspect `usage` via `--status <run-directory>`. Managers can expand **同一工作区的其他任务** to compare runs from the same workspace. Watch links show only the current run. Earlier versions did not record these counters, so previous usage cannot be recovered.
+Reopen a run or inspect `usage` via `--status <run-directory>`. Managers can expand **Other runs in this workspace** to compare runs from the same workspace. Watch links show only the current run. Earlier versions did not record these counters, so previous usage cannot be recovered.
 
 <a id="shared-panels"></a>
 ### Shared panels and backend sleep (v1.5.0)

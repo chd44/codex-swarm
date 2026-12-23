@@ -1,6 +1,9 @@
+import {verifiedInputCopies} from './project-proof.mjs';
+import {projectSources} from './project-review.mjs';
 // The panel supplies the workspace. The browser can select only standard run IDs.
 // Disk/Git operations run off the shared listener, never in a Codex execution thread.
 import fs from 'node:fs';
+import {identity} from './core-identity.mjs';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {Worker, isMainThread, parentPort, workerData} from 'node:worker_threads';
@@ -90,6 +93,15 @@ function bindings(root){
 
 // Only inspect the files that belong to this run. Never descend into a link,
 // mount or directory owned by another project. Count allocated file blocks.
+const inputName=name=>/^inputs-[0-9a-f]{32}$/.test(name);
+function checkedInputs(s,dir=s.runDir){
+  const names=fs.readdirSync(dir).filter(inputName);
+  if(!names.length)return [];
+  const copies=verifiedInputCopies({...s,runDir:dir},s.operationGrants?.scope==='assigned'?undefined:projectSources(s));
+  if(names.length!==copies.length||copies.some(x=>!names.includes(path.basename(x.dir))))
+    throw Error('资料目录与已登记岗位不一致');
+  return copies;
+}
 function inventory(dir){
   const sizes={history:0,trees:0,snapshots:0},names=[],fingerprint=hash();
   const base=stat(dir);
@@ -100,7 +112,8 @@ function inventory(dir){
       const parent=folder===dir;
       let bucket=group;
       if(parent){
-        if(name==='worktrees'&&s.isDirectory())bucket='trees';
+        if(inputName(name)&&s.isDirectory())bucket='history';
+        else if(name==='worktrees'&&s.isDirectory())bucket='trees';
         else if(/^snapshot-[a-zA-Z0-9]{6}$/.test(name)&&s.isDirectory())bucket='snapshots';
         else if(!['state.json','session.json','launch.lock','service.lock'].includes(name)||!s.isFile())
           danger='有无法识别的文件，需人工核对';
@@ -142,11 +155,13 @@ function appliedSnapshot(t,writers){
 // and verify each exported copy against the digest from the review.
 function verifyCopies(s,names){
   const tasks=[s.planner,...s.tasks],dir=s.runDir;
+  try{checkedInputs(s);}catch{return '资料副本、原件或目录已变化，请核对';}
   const writers=tasks.filter(t=>t.worktree),copies=tasks.filter(t=>t.snapshot);
   const treeDir=path.join(dir,'worktrees');
   const trees=names.includes('worktrees')?fs.readdirSync(treeDir):[];
   const snaps=names.filter(n=>n.startsWith('snapshot-'));
-  if(trees.length!==writers.length||snaps.length!==copies.length||
+  const registries=writers.filter(t=>t.worktree.registry).map(t=>t.id+'.admin');
+  if(trees.length!==writers.length+registries.length||registries.some(n=>!trees.includes(n))||snaps.length!==copies.length||
       new Set(writers.map(t=>t.id)).size!==writers.length||
       new Set(copies.map(t=>t.snapshot.key)).size!==copies.length)
     return '有未登记的工作树或快照';
@@ -255,11 +270,21 @@ function clean(ctx,checked,mode){
   if(stat(trees))fs.rmdirSync(trees);
   if(mode==='files')return;
   if(bindings(ctx.root)?.has(checked.row.id)!==false)throw Error('聊天绑定发生变化');
-  if(fs.readdirSync(dir).some(n=>!['state.json','launch.lock','service.lock'].includes(n)))throw Error('内容已变化');
+  if(fs.readdirSync(dir).some(n=>!inputName(n)&&!['state.json','launch.lock','service.lock'].includes(n)))throw Error('内容已变化');
   // An atomic rename prevents a launcher from attaching to a half-deleted run.
   const stage=path.join(ctx.root,'.removing-'+key(16));
   fs.renameSync(dir,stage);
   try{
+    const inputs=checkedInputs(s,stage);
+    for(const copy of inputs){
+      const parents=new Set();
+      for(const file of copy.files){
+        for(let p=path.dirname(file);p!==copy.dir;p=path.dirname(p))parents.add(p);
+        fs.unlinkSync(file);
+      }
+      for(const p of [...parents].sort((a,b)=>b.length-a.length))fs.rmdirSync(p);
+      fs.rmdirSync(copy.dir);
+    }
     const files=fs.readdirSync(stage);
     if(files.some(n=>!['state.json','launch.lock','service.lock'].includes(n)||!regular(path.join(stage,n))))
       throw Error('内容已变化');
@@ -300,7 +325,7 @@ function apply(ctx,mode,item){
 }
 
 function manage({cwd,dir,request:r}){
-  const root=path.join(cwd,'work','codex-swarm'),current=path.basename(dir);
+  const root=path.join(cwd,'work','codex-swarm','.'+identity.channel),current=path.basename(dir);
   if(!valid(current)||path.dirname(dir)!==root||!safeDir(root)||!safeDir(dir)||
       !regular(path.join(dir,'state.json'))||read(dir).cwd!==cwd)throw Error('只支持当前项目的标准运行目录');
   // Git status is an inspection here and must not refresh users' indexes.

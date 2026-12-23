@@ -82,7 +82,7 @@ import json, os, shutil, subprocess, sys, tarfile, zipfile
 from pathlib import Path
 src=Path(sys.argv[1]); project=Path('fixture')
 project.mkdir()
-for name in ['skills/codex-swarm','scripts','package.json','LICENSE','tests/snapshot.test.mjs','docs/REVIEW.md','install.py']:
+for name in ['skills/codex-swarm','scripts','package.json','LICENSE','tests/snapshot.test.mjs','tests/fixtures/archived-turn.mjs','docs/REVIEW.md','install.py']:
     p=project/name
     p.parent.mkdir(parents=True,exist_ok=True)
     if (src/name).is_dir(): shutil.copytree(src/name,p)
@@ -102,7 +102,7 @@ assert [p.read_bytes() for p in [tar,skill]]==[p.read_bytes() for p in build('ou
 with tarfile.open(tar) as archive, zipfile.ZipFile(skill) as z:
     assert z.testzip() is None
     assert prefix+'/untracked.txt' not in archive.getnames()
-    assert {prefix+'/'+n for n in ['scripts/package_release.py','tests/snapshot.test.mjs','docs/REVIEW.md']}<=set(archive.getnames())
+    assert {prefix+'/'+n for n in ['scripts/package_release.py','tests/snapshot.test.mjs','tests/fixtures/archived-turn.mjs','docs/REVIEW.md']}<=set(archive.getnames())
     source={m.name[len(prefix+'/skills/'):]:m for m in archive if m.name.startswith(prefix+'/skills/')}
     assert set(source)==set(z.namelist())
     assert 'codex-swarm/scripts/reviews.mjs' in source

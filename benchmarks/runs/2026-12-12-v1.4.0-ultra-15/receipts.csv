@@ -1,0 +1,16 @@
+﻿发件岗,收件岗,票号,系统信件编号摘要,类型,实际答复,发送时刻 ms,接收时刻 ms,确认答复时刻 ms,投递耗时 ms,回复耗时 ms,核验
+statistics,fractions,P-1DC0F2CC53,f0d9b6ccd6433f97bf6f,进度信转独立回信,已核 P-1DC0F2CC53 statistics 400,39599,39643,42517,44,2918,通过
+fractions,decimal,P-458FF79771,2396ef20222f0af02c08,同轮回执,已核 P-458FF79771 fractions 50,27851,27854,47372,3,19521,通过
+decimal,heapq,P-EAF8917F32,cb493c8150bd59dffee1,普通信独立回信,已核 P-EAF8917F32 decimal 725,47372,47388,49869,16,2497,通过
+heapq,bisect,P-7E4F26B13A,d81a4ef925e8699eed8f,同轮回执,已核 P-7E4F26B13A heapq 69,27035,27039,41192,4,14157,通过
+bisect,graphlib,P-DD7468AF77,7dbba1b9d755fd48d26a,同轮回执,已核 P-DD7468AF77 bisect 46,26096,26118,38496,22,12400,通过
+graphlib,collections,P-0CB1280B71,a5c50700d8bc1963037b,普通信独立回信,已核 P-0CB1280B71 graphlib 17,38496,45200,48592,6704,10096,通过
+collections,functools,P-C081B440BB,69ea3ab99a9ec2a08ae9,同轮回执,已核 P-C081B440BB collections 116,31781,31791,40043,10,8262,通过
+functools,typing,P-5795399F22,c830c18655aba758f4c7,同轮回执,已核 P-5795399F22 functools 325,22111,22190,42078,79,19967,通过
+typing,copy,P-AC0CBAAAE1,f4ac9fe2aa096193a589,普通信独立回信,已核 P-AC0CBAAAE1 typing 715,42078,42121,44658,43,2580,通过
+copy,dataclasses,P-C475B2305C,e74fc70900746b4617f5,同轮回执,已核 P-C475B2305C copy 81,28179,28188,44115,9,15936,通过
+dataclasses,enum,P-DAE4BC4EED,fcc4f3fa58efa7ac795d,同轮回执,已核 P-DAE4BC4EED dataclasses 280,31421,31425,46141,4,14720,通过
+enum,difflib,P-CF8332B834,75b0e7c606d6698d2f05,普通信独立回信,已核 P-CF8332B834 enum 1077,46141,46159,49373,18,3232,通过
+difflib,textwrap,P-A700F2BDA4,27ca354ae709fe966f73,同轮回执,已核 P-A700F2BDA4 difflib 59,28945,28951,41116,6,12171,通过
+textwrap,pprint,P-C0440DB95F,013c30deb5f3187f563a,同轮回执,已核 P-C0440DB95F textwrap 68,24705,24804,40071,99,15366,通过
+pprint,statistics,P-C590AD5F34,b659942ad731ad057b71,普通信独立回信,已核 P-C590AD5F34 pprint 45,40071,50436,53321,10365,13250,通过

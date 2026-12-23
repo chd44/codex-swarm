@@ -1,3 +1,4 @@
+import {archivedTurn} from './fixtures/archived-turn.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
@@ -20,7 +21,8 @@ async function start(fields={},goal='a、b、c 各自求和'){
   };
   const s={cwd:'.',mode:'read-only',version:0,tasks:[],connection:'ready',models:[{id:'test',efforts:['low']}],...fields};
   const h=new Swarm(api,s,()=>{});
-  await h.begin(goal);
+  if(fields.taskContract||fields.routing||fields.planRepairLimit)await h.begin(goal);
+  else await archivedTurn(h,goal);
   const q=s.planner;
   const send=(t,method,body)=>api.emit('notice',method,{threadId:t.thread,turnId:t.turn,...body});
   const begin=(phase='final_answer')=>send(q,'item/started',{item:{type:'agentMessage',phase,id:'answer'}});
@@ -704,11 +706,16 @@ test('repair preserves valid sources, can break a cycle, and respects a one-turn
 });
 
 test('routing review requirement survives a planner opting out and uses bounded correction',async()=>{
-  const {s,q,finish}=await start({routing:{selected:'swarm',needsReview:true},planRepairLimit:1});
-  finish(q,repl([task('a'),task('b')],false));await wait();
+  const {lockContract}=await import('../skills/codex-swarm/scripts/task-contract.mjs');
+  const goal='A? B?';
+  const items=['A','B'].map(quote=>({quote,id:quote,kind:'question'}));
+  const {s,q,finish}=await start({routing:{selected:'swarm',needsReview:true},planRepairLimit:1,
+    taskContract:lockContract(goal,{items})},goal);
+  const assign=json=>JSON.stringify({...JSON.parse(json),acceptance:{assignments:[{id:'A',member:'a'},{id:'B',member:'b'}]}});
+  finish(q,assign(repl([task('a'),task('b')],false)));await wait();
   assert.equal(q.corrections?.length,1);
   assert.equal(s.tasks.length,0);
-  finish(q,repl([task('a'),task('b'),task('check',{assignment:'verifier',dependencies:['a','b']})],true));await wait();
+  finish(q,assign(repl([task('a'),task('b'),task('check',{assignment:'verifier',dependencies:['a','b']})],true)));await wait();
   assert.equal(q.status,'done',q.error);
   assert.equal(q.review.needed,true);assert.equal(s.tasks[2].checkKind,'independent');
 });
@@ -738,4 +745,31 @@ test('browser probe protects late arrivals during streaming planning',async()=>{
   finish(s.tasks[0],'[环境受阻] mkdtemp EPERM');await wait();
   delta(text.slice(split));finish(q,text);await wait();
   assert.equal(s.tasks[1].status,'failed');assert.equal(s.turnsUsed,1);
+});
+
+test('streamed handoffs deliver the side duty and only this link’s concrete scope before work starts',async()=>{
+  const {s,q,delta,finish,calls}=await start();
+  const links=[{from:['a'],to:'c',scope:'K1 K2，核对顶部提示'},{from:['d'],to:'e',scope:'M1 M2，核对人数'}];
+  const text=compact({handoffs:[{sender:{...sender,instruction:'看图岗，逐张看 png'},
+    receiver:{...receiver,assignment:'worker',instruction:'文字岗，仅逐份读取 txt'},links}]});
+  const schema=calls.find(x=>x.p.outputSchema).p.outputSchema.properties.handoffs.items.properties;
+  assert.equal(schema.receiver.properties.instruction.type,'string');
+  assert.equal(schema.sender.properties.instruction.type,'string');
+  assert.ok(schema.links.items.required.includes('scope'));
+  const edge=text.indexOf('},{"from"')+1;
+  delta(text.slice(0,edge));await wait();
+  assert.deepEqual(s.tasks.map(t=>t.id),['a','c']);
+  const before=s.tasks.map(t=>t.instruction);
+  delta(text.slice(edge));await wait();finish(q,text);await wait();
+  assert.deepEqual(s.tasks.slice(0,2).map(t=>t.instruction),before);
+  assert.equal(s.tasks.length,4);
+  for(const t of s.tasks){
+    const first=['a','c'].includes(t.id),receiving=['c','e'].includes(t.id);
+    const prompt=calls.find(x=>x.method==='turn/start'&&x.p.threadId===t.thread).p.input[0].text;
+    assert.ok(prompt.includes(t.instruction));
+    assert.ok(t.instruction.includes(links[first?0:1].scope));
+    assert.ok(!t.instruction.includes(links[first?1:0].scope));
+    assert.match(t.instruction,receiving?/文字岗.*txt/:/看图岗.*png/);
+    assert.doesNotMatch(t.instruction,receiving?/看图岗/:/文字岗/);
+  }
 });

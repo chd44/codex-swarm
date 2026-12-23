@@ -319,7 +319,7 @@ test('unavailable specialists and unsupported efforts never enter recommendation
   assert.throws(()=>engine.memberSettings('gpt-6.2-sol','high'),/可用列表/);
 });
 
-function textReview(fields={}){
+function textReview(fields={},prepare){
   const f=hive(fields);
   const {add,api,engine}=f;
   const w=add('dev'),other=add('other'),v=add('gate',['dev','other'],'read-only');
@@ -334,6 +334,7 @@ function textReview(fields={}){
     api.emit('notice','turn/completed',{threadId,turn:{id,status:'completed'}});
     await settle();
   };
+  prepare?.(w,other,v);
   engine.tick();
   return {...f,w,v,other,complete};
 }
@@ -352,19 +353,19 @@ test('graded review repairs only the named contributor and reruns the dependent 
   assert.equal(v.verdict.kind,'pass');assert.equal(v.verdict.recheck,true);
 });
 for(const [name,answer,codes,opts,expected] of [
-  ['no budget',small,[0],{turnBudget:2},'交付代码'],
-  ['disabled',small,[0],{maxReworks:0},'交付代码'],
+  ['no budget',small,[0],{turnBudget:2},'交付内容'],
+  ['disabled',small,[0],{maxReworks:0},'交付内容'],
   ['script','复核 退回 [脚本] 基准有误',[1],{},'测试脚本'],
   ['environment','复核 受阻 [环境] 依赖缺失',[1],{},'环境'],
   ['missing binary',small,[127,0],{},'环境'],
   ['unexplained','复核 通过 声称通过',[1,0],{},'待确认'],
-  ['delivery','复核 退回 订单金额错误',[1],{},'交付代码'],
-  ['unknown source','复核 退回 [小修:foreign:格式] 错误',[0],{},'交付代码'],
-  ['no evidence',small,[],{},'交付代码']
+  ['delivery','复核 退回 订单金额错误',[1],{},'交付内容'],
+  ['unknown source','复核 退回 [小修:foreign:格式] 错误',[0],{},'交付内容'],
+  ['no evidence',small,[],{},'交付内容']
 ])test('do not dispatch an unsafe repair: '+name,async()=>{
   const {s,v,w,complete}=textReview(opts);await settle();await complete(v,answer,codes);
   assert.equal(v.verdict.category,expected);assert.equal(v.status,'failed');
-  assert.equal(v.verdict.kind,expected==='交付代码'?'return':'blocked');
+  assert.equal(v.verdict.kind,expected==='交付内容'?'return':'blocked');
   assert.equal(w.result,'old answer');assert.equal(s.turnsUsed,1);
 });
 test('stale input, consumed output and changed source cannot trigger automatic repair',async()=>{
@@ -421,3 +422,620 @@ for(const [owners,limit] of [['dev,foreign',6],['other,dev',3],['dev,dev',5]])
     await complete(v,'复核 退回 [小修:'+owners+':格式] 样例',[0]);
     assert.equal(s.turnsUsed,1);assert.equal(v.status,'failed');assert.equal(w.status,'done');assert.equal(other.status,'done');
   });
+
+for(const [name,answer,expected,codes=[0]] of [
+  ['actual bold summary','两岗已核对。\n**复核总评：通过。**两封回执均已记录，答案准确。','pass'],
+  ['opening summary','复核 通过：原图与答复一致，回执已逐信确认。\n\n发信顺序、收件人和两份答复均符合要求。未发现缺证或错误。','pass'],
+  ['opening return','复核 退回 数据漏一列\n对照原表只有三列。','return'],
+  ['opening with evidence','复核 通过 原始数字一致\r\n\r\n两人的结论均与原始数据相符。','pass'],
+  ['opening failed check','复核 通过 图文一致\n\n已完成检查','blocked',[1]],
+  ['opening contradiction','复核 通过 已核实\n\n最终结论：退回，缺少材料','blocked'],
+  ['opening retraction','复核 通过 已核实\n\n更正：实际未通过。','blocked'],
+  ['middle label','以下为样例\n复核 通过 样例\n\n请核对原图','blocked'],
+  ['opening no reason','复核 通过\n\n检查说明','blocked'],
+  ['opening duplicate','复核 通过 已核实\n\n复核 退回 有缺项\n说明','blocked'],
+  ['plain summary','复核总评：通过。已逐项对照原表','pass'],
+  ['return','复核结论: 退回，原表缺一列','return'],
+  ['failed check','**复核总评：通过。**已核实','blocked',[1]],
+  ['no reason','**复核总评：通过。**','blocked'],
+  ['ambiguous','复核总评：通过或退回待定','blocked'],
+  ['duplicate','复核 退回 有差异\n**复核总评：通过。**无差异','blocked'],
+  ['reverse duplicate','**复核总评：退回。**有差异\n复核 通过 无差异','blocked'],
+  ['quoted','> **复核总评：通过。**样例','blocked'],
+  ['code','~~~\n复核总评：通过。样例\n~~~','blocked'],
+  ['not final','复核总评：通过。已核实\n尚未结束','blocked']
+])test('independent review summary: '+name,async()=>{
+  const {v,complete}=textReview();await settle();
+  await complete(v,answer,codes);
+  assert.equal(v.verdict.kind,expected);
+  if(name==='actual bold summary')assert.equal(v.verdict.reason,'两封回执均已记录，答案准确。');
+});
+
+test('scope applies to planner and verifier threads without promoting worker instructions',async()=>{
+  const {engine,s,rpc,add}=hive({goal:'甲乙独立提交，核对答案和回执。'});
+  const worker=add('author',[],'read-only');
+  const gate=add('gate',['author'],'read-only');
+  Object.assign(gate,{assignment:'verifier',checkKind:'independent',instruction:'额外索要未约定的操作日志'});
+  for(const t of [s.planner,worker,gate])await engine.startThread(t,'.','test','公共约束');
+  const [planner,author,reviewer]=rpc.map(r=>r.params.developerInstructions);
+  assert.equal(author,'公共约束');
+  for(const rules of [planner,reviewer]){
+    assert.match(rules,/不得新增验收条件/);
+    assert.match(rules,/明确要求.*流程/);
+    assert.doesNotMatch(rules,/甲乙|额外索要/);
+  }
+  assert.match(engine.prompt(s.planner),/必验项.*适用岗位/);
+  assert.match(engine.prompt(s.planner),/batches.*仅.*worker.*tasks.*assignment.*verifier/);
+  const prompt=engine.prompt(gate);
+  assert.ok(prompt.includes(s.goal));
+  assert.match(prompt,/独立提交.*收信前/);
+  assert.match(prompt,/退回或受阻.*引用/);
+  assert.doesNotMatch(engine.prompt(worker),/退回或受阻.*引用/);
+});
+
+test('scope keeps partial, workspace and snapshot evidence gates and isolates blind reviews',()=>{
+  const {engine,add}=hive();
+  const w=add('author',[],'read-only');
+  w.result='private upstream report';
+  const v=add('gate',['author'],'read-only');
+  Object.assign(v,{assignment:'verifier',checkKind:'workspace'});
+  assert.match(engine.prompt(v),/用只读命令检查实际交付/);
+  v.checkKind='independent';
+  v.checkEvidence={triage:{ids:['author']}};
+  assert.match(engine.prompt(v),/复核 受阻 具体缺口.*不得通过/);
+  delete v.checkKind;delete v.checkEvidence;
+  Object.assign(v,{reviewOf:'author',phase:'blind',snapshot:{revision:'0123456789abcdef',files:[],required:[]}});
+  const p=engine.prompt(v);
+  assert.match(p,/退回或受阻.*引用/);
+  assert.match(p,/反例命令/);
+  assert.match(p,/验收 0123456789ab 通过/);
+  assert.doesNotMatch(p,/private upstream report/);
+});
+
+test('a model pass cannot override an extra reverse delivery, even with balanced totals',async()=>{
+  const {s,v,complete}=textReview({mailContract:{dev:{other:1},other:{}}});
+  await settle();
+  s.messages.push({id:'reverse',status:'handled',from:'other',to:'dev',reply:'OK'});
+  await complete(v,'复核 通过 已核对',[0]);
+  assert.equal(v.verdict.kind,'return');
+  assert.equal(v.status,'failed');
+  assert.equal(v.verdict.mailAudit.differences.length,2);
+  assert.match(v.error,/@other → @dev.*0.*1/);
+  assert.ok(s.timeline.some(e=>e.kind==='reviewReturned'));
+  assert.ok(!s.timeline.some(e=>e.kind==='reviewPassed'));
+});
+
+test('matching deliveries do not replace evidence or change a valid pass',async()=>{
+  for(const codes of [[127],[0]]){
+    const {s,v,complete}=textReview({mailContract:{dev:{other:1},other:{}}});
+    await settle();
+    s.messages.push({id:'forward',status:'handled',from:'dev',to:'other',receipt:true,reply:'OK'});
+    await complete(v,'复核 通过 已核对',codes);
+    assert.equal(v.verdict.kind,codes[0]?'blocked':'pass');
+    assert.deepEqual(v.verdict.mailAudit,{expected:1,actual:1,differences:[]});
+  }
+});
+
+test('literal reply evidence overrides an invented pass and never upgrades a blocked review',async()=>{
+  for(const code of [0,127]){
+    const {s,v,complete}=textReview({textContract:[{member:'other',replyTo:'dev',prefix:'@dev '}]});
+    await settle();
+    s.messages.push({id:'question',from:'dev',to:'other',status:'handled',reply:'答案正确'});
+    await complete(v,'复核 通过 回信以 @dev 开头',[code]);
+    assert.equal(v.verdict.kind,code?'blocked':'return');
+    assert.equal(v.verdict.textAudit.differences[0].mailId,'question');
+    assert.match(v.verdict.reason,/@other.*@dev.*前缀/);
+    assert.ok(!s.timeline.some(e=>e.kind==='reviewPassed'));
+  }
+});
+
+test('delivery and literal mismatches are both recorded without changing the model answer',async()=>{
+  const {v,complete}=textReview({mailContract:{dev:{other:1}},textContract:[{member:'dev',exact:'new answer'}]});
+  await settle();
+  await complete(v,'复核 通过 已核实',[0]);
+  assert.equal(v.verdict.kind,'return');
+  assert.equal(v.verdict.mailAudit.differences.length,1);
+  assert.equal(v.verdict.textAudit.differences[0].check,'exact');
+  assert.match(v.verdict.reason,/投递不符.*文字不符/);
+  assert.equal(v.result,'复核 通过 已核实');
+});
+
+const reviewV2={reviewProtocol:2,mailProtocol:2};
+const embedded='依据为原记录及逐封答复。**复核 通过**：交班有据。\n> 复核 退回 别人的原话';
+const submission=decision=>JSON.stringify({report:embedded,decision});
+
+test('structured review reads the decision independently of embedded Markdown and quoted decisions',async()=>{
+  const {rpc,v,complete}=textReview(reviewV2);await settle();
+  await complete(v,submission({kind:'pass',reason:'原记录一致'}));
+  assert.equal(v.verdict.kind,'pass');
+  assert.equal(v.result,embedded);
+  assert.equal(v.verdict.reason,'原记录一致');
+  assert.equal(v.verdict.turn,v.turn);
+  const request=rpc.find(r=>r.method==='turn/start').params;
+  assert.ok(request.outputSchema.properties.decision);
+  assert.doesNotMatch(request.input[0].text,/最后单独写一行/);
+});
+test('the structured decision never takes repair instructions or a pass from prose',async()=>{
+  const {v,w,complete}=textReview(reviewV2);await settle();
+  await complete(v,submission({kind:'return',reason:'[小修:dev:格式] 仅作引用',repair:null}),[0]);
+  assert.equal(v.verdict.kind,'return');
+  assert.equal(v.verdict.minor,undefined);
+  assert.equal(w.status,'done');
+});
+test('structured repair requires verified ownership and keeps the original rework limit',async()=>{
+  const {v,w,complete}=textReview({...reviewV2,maxReworks:1});await settle();
+  const decision=submission({kind:'return',reason:'标题缺少指定前缀',repair:{type:'格式',owners:['dev']}});
+  await complete(v,decision,[0]);
+  assert.equal(w.status,'running');
+  await complete(w,'new answer');
+  await complete(v,decision,[0]);
+  assert.equal(w.reworkCount,1);
+  assert.equal(v.verdict.kind,'return');
+});
+for(const [name,value] of [
+  ['old line','复核 通过 正文不能放行'],
+  ['missing reason',submission({kind:'pass',reason:' '})],
+  ['contradiction',submission({kind:'pass',reason:'ok',category:'环境'})],
+  ['two decisions',submission([{kind:'pass',reason:'x'},{kind:'return',reason:'y'}])],
+  ['duplicate key','{"report":"核实","decision":{"kind":"return","kind":"pass","reason":"x"}}']
+])test('structured review fails closed for '+name,async()=>{
+  const {v,complete}=textReview(reviewV2);await settle();
+  await complete(v,value);
+  assert.equal(v.verdict.kind,'blocked');
+  assert.match(v.verdict.reason,/结构化/);
+});
+test('a valid structured pass remains subject to recorded commands and mail contracts',async()=>{
+  for(const failed of [false,true]){
+    const {v,complete}=textReview({...reviewV2,mailContract:{dev:{other:1},other:{}}});await settle();
+    await complete(v,submission({kind:'pass',reason:'无异常'}),[failed?1:0]);
+    assert.equal(v.verdict.kind,failed?'blocked':'return');
+    assert.equal(v.verdict.mailAudit.differences.length,1);
+    if(!failed)assert.equal(v.verdict.category,'通信');
+  }
+});
+test('a structured blocker retains the explicit diagnosis',async()=>{
+  const {v,complete}=textReview(reviewV2);await settle();
+  await complete(v,submission({kind:'blocked',category:'环境',reason:'浏览器不可用'}));
+  assert.equal(v.verdict.category,'环境');
+  assert.equal(v.verdict.kind,'blocked');
+});
+
+for(const conflict of [true,false])test('structured review checks repeated final events, conflict='+conflict,async()=>{
+  const {v,api,complete}=textReview(reviewV2);await settle();
+  const text=submission({kind:'pass',reason:'已验证'});
+  api.emit('notice','item/completed',{threadId:v.thread,turnId:v.turn,item:{type:'agentMessage',phase:'final_answer',
+    id:'final',text:conflict?submission({kind:'blocked',category:'待确认',reason:'缺证据'}):text}});
+  await complete(v,text);
+  assert.equal(v.verdict.kind,conflict?'blocked':'pass');
+});
+
+test('receipt-bearing review returns identify the assessed author, scope and actual evidence',async()=>{
+  const messages=[{id:'msg',from:'other',to:'dev',turn:'initial',status:'handled',inline:true,receipt:true,reply:'工作 1 人'}];
+  const finding={member:'dev',scope:'主任务',requirement:'成员总数',actual:'正文与同轮回执只提供工作人数'};
+  for(const member of ['dev','stranger']){
+    const {v,complete}=textReview({...reviewV2,messages});await settle();
+    await complete(v,submission({kind:'return',finding:{...finding,member},repair:null}),[0]);
+    assert.equal(v.verdict.kind,member==='dev'?'return':'blocked');
+    if(member==='dev')assert.deepEqual(v.verdict.submission.finding,finding);
+  }
+});
+
+test('a matching mail count cannot clear an unbound forward even with a passing submission',async()=>{
+  const messages=[
+    {from:'other',to:'dev',id:'original',chain:'one',depth:1,status:'handled',turn:'reply',deliveredAt:100,reply:'ok'},
+    {from:'dev',to:'other2',id:'child',chain:'other',depth:2,status:'handled',issuedTurn:'initial',requestedAt:90,body:'ok'}
+  ];
+  const {v,complete}=textReview({...reviewV2,messages,mailContract:{other:{dev:1},dev:{other2:1}},forwardContract:{dev:{other2:'other'}}});
+  await settle();
+  await complete(v,submission({kind:'pass',reason:'两封都在'}),[0]);
+  assert.equal(v.verdict.kind,'return');
+  assert.equal(v.verdict.category,'通信');
+  assert.match(v.verdict.reason,/来源/);
+  assert.deepEqual(v.verdict.mailAudit.differences.map(d=>d.check),['source']);
+});
+
+function factReview(change=()=>{}){
+  const m={id:'sent',from:'dev',to:'other',body:'核对',status:'handled',sourceTurn:'initial',
+    dispatchId:'one',requestedAt:120,created:300,deliveredAt:400,turn:'other-1',inline:true,reply:'C2 有 2 条',receipt:true};
+  const images=['A1.png','A2.png'];
+  const events=images.map((image,i)=>({operation:{turn:'initial',image,type:'imageView',start:80+80*i,end:90+80*i}}));
+  const config={...reviewV2,factProtocol:1,mailContract:{dev:{other:1}},messages:[m],
+    textContract:[{member:'dev',sourceAny:['L1','L2']},{member:'other',sourceAny:['C2']}],
+    orderContract:[{member:'dev',images,sends:[{to:['other'],after:'A1.png',delivery:'now'}]}]};
+  return textReview(config,w=>{
+    w.result='第一页\nL1 显示 13 条路线';w.events=events;
+    change(w,m,config);
+  });
+}
+const factPass=submission({kind:'pass',reason:'已核实回答'});
+test('system facts use same-turn request time, original body and confirmed answer, without asking for timestamp arithmetic',async()=>{
+  const {v,complete,rpc}=factReview();await settle();
+  const prompt=rpc.find(r=>r.method==='turn/start').params.input[0].text;
+  assert.match(prompt,/系统核验/);
+  assert.doesNotMatch(prompt,/发信指令时间|发件轮次操作/);
+  await complete(v,factPass);
+  assert.equal(v.verdict.kind,'pass');
+  const facts=v.verdict.factAudit;
+  assert.deepEqual(facts.materials.map(r=>r.hits),[[{id:'L1',line:2}],[{id:'C2',line:1,mailId:'sent'}]]);
+  assert.equal(facts.orders[0].status,'pass');
+  assert.deepEqual(v.checkEvidence.facts,facts);
+});
+for(const [name,change,kind] of [
+  ['before first image',(_,m)=>m.requestedAt=60,'return'],
+  ['after second image',(_,m)=>m.requestedAt=161,'return'],
+  ['tied clock',(_,m)=>m.requestedAt=90,'blocked'],
+  ['missing request',(_,m)=>delete m.requestedAt,'blocked'],
+  ['different sender turn',(_,m)=>m.sourceTurn='earlier','return'],
+  ['different image turn',w=>w.events[1].operation.turn='earlier','blocked'],
+  ['partial image log',w=>delete w.events[0].operation.end,'blocked'],
+  ['reversed images',w=>w.events.reverse().forEach((e,i)=>e.operation.image='A'+(i+1)+'.png'),'return'],
+  ['ambiguous repeated evidence',w=>w.events.push(w.events[0]),'blocked'],
+  ['wrong delivery',(_,m)=>{delete m.sourceTurn;m.issuedTurn='initial'},'return']
+])test('fact verdict for '+name,async()=>{
+  const {v,complete}=factReview(change);await settle();
+  await complete(v,factPass);
+  assert.equal(v.verdict.kind,kind);
+  assert.equal(v.verdict.factAudit.orders[0].status,kind);
+  assert.equal(v.verdict.submission.kind,'pass');
+});
+test('a material ID in quoted instructions or an unrelated later answer cannot pass',async()=>{
+  const {v,complete}=factReview((w,m,s)=>{
+    w.result='> L1\n@other 看 L2\nL12';
+    s.messages.push({from:'other',to:'dev',id:'late',turn:'later',status:'handled',reply:'L1'});
+  });await settle();
+  await complete(v,factPass);
+  assert.equal(v.verdict.kind,'return');
+  assert.deepEqual(v.verdict.factAudit.materials[0].hits,[]);
+});
+test('only content findings grounded in the named submission can trigger model returns',async()=>{
+  const finding={member:'dev',scope:'主任务',type:'事实错误',quote:'L1 显示 13 条路线',expected:'原图显示 12 条',actual:'成员报告 13 条'};
+  for(const [patch,expected] of [[{},'return'],[{quote:'C2 有 2 条'},'blocked'],[{type:'时间顺序'},'blocked'],[{type:'材料编号'},'blocked'],[{scope:'后续回信'},'blocked']]){
+    const {v,complete}=factReview();await settle();
+    await complete(v,submission({kind:'return',finding:{...finding,...patch},repair:null}));
+    assert.equal(v.verdict.kind,expected);
+    if(expected==='return')assert.deepEqual(v.verdict.submission.finding,finding);
+  }
+});
+
+test('a declared multicast after the last image is a single dispatch and is checked again on completion',async()=>{
+  for(const change of ['none','split','early','missing']){
+    const {v,complete,s}=factReview((w,m,s)=>{
+      s.mailContract.dev={other:1,third:1};
+      s.orderContract[0].sends=[{after:'A2.png',to:['other','third'],delivery:'after_task'}];
+      delete m.sourceTurn;
+      Object.assign(m,{issuedTurn:w.turn,requestedAt:190});
+      s.messages.push({...m,id:'second',to:'third',turn:'reply',inline:false,receipt:false});
+    });
+    await settle();
+    assert.equal(v.checkEvidence.facts.orders[0].status,'pass');
+    if(change==='split')s.messages[1].dispatchId='two';
+    if(change==='early')for(const m of s.messages)m.requestedAt=166;
+    if(change==='missing')s.messages[1].status='failed';
+    await complete(v,factPass);
+    assert.equal(v.verdict.kind,change==='none'?'pass':'return');
+  }
+});
+
+import {mkdtempSync,rmSync,writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {createHash} from 'node:crypto';
+
+async function materialGate(ctx){
+  const cwd=mkdtempSync(join(tmpdir(),'swarm-evidence-'));
+  ctx.after(()=>rmSync(cwd,{recursive:true,force:true}));
+  function file(path,data){
+    writeFileSync(join(cwd,path),data);
+    return {path,sha256:createHash('sha256').update(data).digest('hex')};
+  }
+  const files={K2:file('K2.txt','在线\n疑似停滞'),L1:file('L1.txt','13 条路线')};
+  const receipt={id:'r1',from:'other',to:'dev',status:'handled',turn:'initial',thread:'a',inline:true,receipt:true,reply:'K2：疑似停滞'};
+  const setup=textReview({...reviewV2,cwd,factProtocol:1,
+    materialContract:{dev:{primary:['K2'],files},other:{primary:['A1'],files:{A1:file('A1.png',Buffer.from([137,80,78,71]))}}},
+    textContract:[{member:'dev',sourceAny:['L1']}],
+    messages:[receipt,{...receipt,id:'r2',turn:'later',reply:'K2：别混入'},{...receipt,id:'r3',thread:'x'}]},
+    (w,other)=>{w.thread='a';w.result='K2：在线\n> K2：指令\nL1：13 条路线\n@other 请核实';other.result='A1：右侧有图';});
+  await settle();
+  const input=setup.rpc.find(r=>r.method==='turn/start')?.params;
+  const items=Object.fromEntries([{lines:[1]},{lines:[1]},{lines:[2]},{evidence:'右侧'}].map((proof,i)=>['o'+(i+1),{kind:'pass',...proof,reason:'核对过'}]));
+  const submit=()=>setup.complete(setup.v,JSON.stringify({report:'摘要',decision:{kind:'pass',reason:'通信通过'},items}));
+  return {...setup,receipt,input,items,submit,cwd};
+}
+test('each observation includes its own original and provenance, even for repeated IDs',async ctx=>{
+  const {v,input,submit}=await materialGate(ctx);
+  assert.deepEqual(input.outputSchema.properties.items?.required,['o1','o2','o3','o4']);
+  assert.ok(input.input.some(x=>x.type==='image'&&x.url==='data:image/png;base64,iVBORw=='));
+  assert.ok(input.input.some(x=>x.text?.includes('1 在线\n2 疑似停滞')));
+  await submit();
+  assert.equal(v.verdict.kind,'pass');
+  assert.deepEqual(v.verdict.items.map(x=>[x.member,x.id,x.line,x.mailId,x.kind]),[
+    ['dev','K2',1,undefined,'pass'],['dev','L1',3,undefined,'pass'],['dev','K2',1,'r1','pass'],['other','A1',1,undefined,'pass']]);
+});
+for(const [name,mutate,kind] of [
+  ['missing',f=>delete f.items.o2,'blocked'],
+  ['duplicate key alias',f=>f.items.o5=f.items.o1,'blocked'],
+  ['sibling material text instead of a source reference',f=>f.items.o1={kind:'pass',evidence:'13 条路线',reason:'错误'},'blocked'],
+  ...[[0],[],[1,1],[2],[1.5],['1']].map(lines=>['invalid source lines '+JSON.stringify(lines),f=>f.items.o2.lines=lines,'blocked']),
+  ['changed file',f=>writeFileSync(join(f.cwd,'K2.txt'),'在线\n疑似停滞\n13 条路线'),'blocked'],
+  ['changed answer',f=>f.receipt.reply='K2：在线','blocked'],
+  ['changed author turn',f=>f.w.turn='retry','blocked'],
+  ['changed primary text',f=>f.w.result='K2：别的\nL1：13 条路线','blocked'],
+  ['item veto',f=>f.items.o1.kind='return','return'],
+  ['unknown outranks veto',f=>{f.items.o2.kind='blocked';f.items.o1.kind='return';},'blocked']
+])test('item review cannot pass on '+name,async ctx=>{
+  const f=await materialGate(ctx);
+  mutate(f);await f.submit();
+  assert.equal(f.v.verdict.kind,kind);
+});
+test('preflight checks the same item boundaries as final review',async ctx=>{
+  const {engine,w}=await materialGate(ctx);
+  const check=draft=>engine.workerTools.inspect(w,'a',w.turn,null,draft).map(n=>n.kind);
+  assert.ok(check('K2：在线\n其他：出现 L1').includes('material'));
+  assert.deepEqual(check('K2：在线\nL1：13 条路线'),[]);
+});
+test('a single numbered answer can bind two primary sources independently',async ctx=>{
+  const {engine,w,s}=await materialGate(ctx);
+  s.materialContract.dev.primary=['K2','L1'];
+  const issues=draft=>engine.workerTools.inspect(w,'a',w.turn,null,draft).map(n=>n.kind);
+  assert.ok(issues('K2：在线，L1 有 13 条路线').includes('material'));
+  assert.deepEqual(issues('K2：在线｜L1：13 条路线'),[]);
+});
+test('a summary cannot return an already itemised primary report',async ctx=>{
+  const {v,items,complete}=await materialGate(ctx);
+  await complete(v,JSON.stringify({report:'不符',items,decision:{kind:'return',finding:{
+    member:'dev',scope:'主任务',quote:'K2：在线',type:'内容缺项',expected:'K2',actual:'未交'}}}));
+  assert.equal(v.verdict.kind,'blocked');
+});
+test('the reviewer sees both receipt fragments and the user sees the individual decisions',async ctx=>{
+  const {v,submit}=await materialGate(ctx);
+  await submit();
+  assert.match(v.result,/K2.*r1.*疑似停滞/);
+  assert.deepEqual(v.verdict.submission.items.o3.lines,[2]);
+});
+test('the material index keeps later receipts for the same observation label',async ctx=>{
+  const {engine,receipt,v}=await materialGate(ctx);
+  receipt.reply='L1：第二处';
+  const [row]=engine.mailroom.auditText(v).materials;
+  assert.deepEqual(row.hits,[{id:'L1',line:3},{id:'L1',line:1,mailId:'r1'}]);
+});
+test('use selected original lines even with multiple lines, never model punctuation',async ctx=>{
+  const {v,items,complete,input}=await materialGate(ctx);
+  assert.ok(input.input.some(x=>x.text?.includes('1 在线\n2 疑似停滞')));
+  const checks={o1:{kind:'pass',lines:[1,2],reason:'可见'},o2:{kind:'pass',lines:[1],reason:'可见'},
+    o3:{kind:'pass',lines:[2],reason:'可见'},o4:items.o4};
+  await complete(v,JSON.stringify({report:'摘要',decision:{kind:'pass',reason:'检查通信'},items:checks}));
+  assert.equal(v.verdict.kind,'pass');
+  assert.equal(v.verdict.items[0].evidence,'在线\n疑似停滞');
+  assert.equal(v.verdict.items[2].evidence,'疑似停滞');
+});
+
+test('traced read-only plans bind assignments and run through the normal structured turn lifecycle',async()=>{
+  for(const [question,answer] of [['文档注明多久归档？','30 天'],['空列表会返回什么？','空数组'],['最终由谁确认？','项目负责人']]){
+    const {engine,s,finish,rpc}=hive({acceptanceProtocol:4,reviewProtocol:2,mailProtocol:2,
+      goal:question+'仅做只读检查。',routing:{needsReview:true,selected:'swarm'},paused:true,models:[{id:'test'},{id:'other'}]});
+    const task=(id,assignment,dependencies)=>({id,title:id,role:assignment,assignment,model:'test',effort:null,
+      workspace:'read-only',instruction:id==='a'?question:'对照原始要求核验',dependencies});
+    const plan={title:'检查',common:null,review:{needed:true,reason:'独立核验'},handoffs:[],batches:[],
+      tasks:[task('a','worker',[]),task('v','verifier',['a'])],
+      acceptance:{questions:[{member:'a',question,source:null,refs:['r1']}],sends:[],copies:[],letters:[],replies:[],conditions:[]}};
+    s.taskContract=lockContract(s.goal,{items:[{id:'Q',kind:'question',quote:question},
+      {id:'C',kind:'condition',quote:'仅做只读检查。'}]});
+    s.planner.result=JSON.stringify(plan);
+    assert.throws(()=>engine.commitPlan(s.planner),/未知分工字段/);
+    plan.acceptance={assignments:[{id:'Q',member:'a'}]};
+    s.planner.result=JSON.stringify(plan);
+    assert.throws(()=>engine.commitPlan(s.planner),/缺少分工/);
+    assert.equal(s.tasks.length,0);assert.equal(rpc.length,0);
+    plan.acceptance.assignments.push({member:'v',id:'C'});
+    s.planner.result=JSON.stringify(plan);engine.commitPlan(s.planner);
+    const [a,v]=s.tasks;
+    await assert.rejects(engine.action({op:'edit',id:'a',instruction:'替换问题'}),/重新规划/);
+    assert.equal(a.instruction,question);
+    await engine.action({op:'edit',id:'a',instruction:question,model:'other'});
+    assert.equal(a.model,'other');
+    await engine.action({op:'pause',value:false});await settle();
+    assert.equal(a.status,'running',a.error);
+    await finish(a,answer);
+    assert.equal(v.status,'running',v.error);
+    const request=rpc.filter(x=>x.method==='turn/start').at(-1).params;
+    assert.deepEqual(request.outputSchema.properties.coverage.required,['r1','r2']);
+    assert.ok(request.input[0].text.includes('仅做只读检查。'));
+    engine.reviews.lockQuestions(v,[{member:'a',ref:'r1',quote:question}]);
+    const pass={kind:'pass',reason:'已核对'};
+    const text=JSON.stringify({report:'ok',decision:pass,coverage:{r1:pass,r2:pass},items:[{key:"o1",missingPremise:null,requirement:1,...pass,evidence:answer}]});
+    engine.notice('item/completed',{threadId:v.thread,turnId:v.turn,item:{type:'agentMessage',id:'final',phase:'final_answer',text}});
+    engine.notice('turn/completed',{threadId:v.thread,turn:{id:v.turn,status:'completed'}});
+    await settle();
+    assert.equal(v.verdict?.kind,'pass',v.error);
+    assert.equal(rpc.filter(x=>x.method==='turn/start').length,2);
+  }
+});
+
+test('an independent question list precedes evidence and is bound to the same reviewer turn',async()=>{
+  for(const scenario of ['complete','folded','skipped','reused','edited','other-turn','extra','missing','same-miss','wrong-type','model-drift','effort-drift','reroute']){
+    const folded=['folded','same-miss'].includes(scenario);
+    const {engine,s,finish,rpc,api}=hive({acceptanceProtocol:4,reviewProtocol:2,mailProtocol:2,
+      goal:'库存及上限各是多少？',routing:{needsReview:true,selected:'swarm'},paused:true});
+    const task=(id,assignment,dependencies)=>({id,title:id,role:assignment,assignment,model:'test',effort:null,
+      workspace:'read-only',instruction:'隐藏的分工 '+id,dependencies});
+    const labels=['库存','上限'];
+    const plan={title:'仓库',common:null,review:{needed:true,reason:'独立核验'},handoffs:[],batches:[],
+      tasks:[task('a','worker',[]),task('v','verifier',['a'])],
+      acceptance:{}};
+    const itemsLocked=labels.slice(0,folded?1:2).map((quote,i)=>({id:'Q'+i,kind:'question',quote,question:'计划问'+quote}));
+    s.taskContract=lockContract(s.goal,{items:itemsLocked});
+    plan.acceptance.assignments=itemsLocked.map(({id})=>({id,member:'a'}));
+    s.planner.result=JSON.stringify(plan);engine.commitPlan(s.planner);
+    const [a,v]=s.tasks;
+    await engine.action({op:'pause',value:false});await settle();
+    await finish(a,folded?'库存 59':'库存 59，上限 84');
+    assert.equal(v.status,'running',v.error);
+    const request=rpc.filter(x=>x.method==='turn/start').at(-1).params;
+    assert.match(request.input[0].text,/swarm_requirements/);
+    assert.doesNotMatch(request.input[0].text,/系统派工配置/);
+    assert.match(request.input[0].text,/库存及上限/);
+    assert.doesNotMatch(JSON.stringify(request),/库存 59|计划问|隐藏的分工|"o1"/);
+    const tool=rpc.filter(x=>x.method==='thread/start').at(-1).params.dynamicTools.find(x=>x.name==='swarm_requirements');
+    assert.ok(tool);
+    let reply;
+    api.write=m=>reply=m.result;
+    function call(questions,turnId=v.turn){
+      assert.ok(engine.workerTools.request({method:'item/tool/call',id:1,params:{threadId:v.thread,turnId,tool:tool.name,arguments:{questions,contextRefs:[]}}}));
+      return reply;
+    }
+    const questions=['库存','及上限各是多少？'].map(quote=>({member:'a',ref:'r1',quote}));
+    if(scenario==='same-miss')questions.pop();
+    assert.equal(call(questions,'old-turn').success,false);
+    assert.equal(call([{...questions[0],quote:'编造'}]).success,false);
+    assert.equal(call([questions[0],questions[0]]).success,false);
+    assert.equal(call([{...questions[0],member:'v'}]).success,false);
+    if(scenario==='same-miss'){
+      assert.equal(call(questions).success,false);
+      assert.match(JSON.stringify(reply),/上限/);
+      assert.doesNotMatch(JSON.stringify(reply),/库存 59|计划问/);
+    }else if(scenario!=='skipped'){
+      assert.equal(call(questions).success,false);
+      assert.match(JSON.stringify(reply),/尚未锁定/);
+      assert.doesNotMatch(JSON.stringify(reply),/库存 59|计划问|隐藏的分工|"o1"/);
+      assert.equal(v.checkEvidence.discovery.questions,undefined);
+      assert.equal(call(questions).success,true);
+      assert.match(JSON.stringify(reply),/库存 59/);
+      assert.match(JSON.stringify(reply),/计划问库存/);
+      assert.match(JSON.stringify(reply),/系统派工配置/);
+      assert.match(JSON.stringify(reply),/reportedModel/);
+      assert.match(JSON.stringify(reply),/组外仅展示配置/);
+      assert.equal(call([{...questions[0],quote:'上限'}]).success,false);
+      assert.equal(call(questions).success,true);
+      if(scenario==='model-drift')a.model='other';
+      if(scenario==='reroute')v.effectiveModel='other';
+      if(scenario==='effort-drift')a.effort='low';
+      if(scenario==='edited')v.checkEvidence.discovery.questions[0].quote='修改';
+      if(scenario==='other-turn')v.checkEvidence.discovery.turn='fake';
+    }
+    const pass={kind:'pass',reason:'已核对'};
+    const items=['库存 59','上限 84'].slice(0,folded?1:2).map((evidence,i)=>({...pass,evidence,key:'o'+(i+1),missingPremise:null,requirement:i+1}));
+    if(scenario==='reused')items[1].requirement=1;
+    if(scenario==='wrong-type'){delete items[0].evidence;items[0].lines=[1];}
+    if(scenario==='missing')items.pop();
+    if(scenario==='extra')items.push(items[0]);
+    const text=JSON.stringify({report:'ok',decision:pass,coverage:{r1:pass},items});
+    engine.notice('item/completed',{threadId:v.thread,turnId:v.turn,item:{type:'agentMessage',id:'final',phase:'final_answer',text}});
+    engine.notice('turn/completed',{threadId:v.thread,turn:{id:v.turn,status:'completed'}});
+    await settle();
+    assert.equal(v.verdict?.kind,scenario==='complete'?'pass':'blocked',scenario+' '+v.error);
+    if(scenario==='folded')assert.match(v.verdict.reason,/上限/);
+    assert.equal(rpc.filter(x=>x.method==='turn/start').length,2);
+  }
+});
+
+import {lockContract} from '../skills/codex-swarm/scripts/task-contract.mjs';
+test('a contracted swarm requests owners only and cannot dispatch an incomplete plan',async()=>{
+  const goal='Count? Limit?';
+  const items=['Count','Limit'].map((quote,i)=>({id:'R'+i,kind:'question',quote}));
+  const {engine,s,rpc,finish}=hive({goal:'',acceptanceProtocol:4,reviewProtocol:2,mailProtocol:2,
+    taskContract:lockContract(goal,{items}),routing:{needsReview:true,selected:'swarm'}});
+  await engine.begin(goal);
+  const turn=rpc.find(r=>r.method==='turn/start').params;
+  assert.deepEqual(Object.keys(turn.outputSchema.properties.acceptance.properties),['assignments']);
+  assert.match(turn.input[0].text,/R1/);
+  const task=(id,assignment,dependencies)=>({id,title:id,role:assignment,assignment,model:'test',effort:null,
+    workspace:'read-only',instruction:'read',dependencies});
+  const plan={title:'check',common:null,review:{needed:true,reason:'cross-check'},handoffs:[],batches:[],
+    tasks:[task('a','worker',[]),task('v','verifier',['a'])],acceptance:{assignments:[{id:'R0',member:'a'}]}};
+  await finish(s.planner,JSON.stringify(plan));
+  assert.equal(s.tasks.length,0);
+  assert.equal(s.acceptance,undefined);
+  assert.match(s.planner.error,/R1/);
+  assert.equal(rpc.filter(r=>r.method==='turn/start').length,1);
+});
+
+import {admit} from '../skills/codex-swarm/scripts/task-contract.mjs';
+import {verifyRun} from '../skills/codex-swarm/scripts/acceptance.mjs';
+import {reviewStage,deliveryReady} from '../skills/codex-swarm/scripts/review-state.js';
+
+test('empty panel and preloaded goal use the same admission, preserving whole-team goals',async()=>{
+  for(const mode of ['read-only','workspace-write']){
+    const {engine,s,rpc}=hive({mode,goal:'',planner:null});
+    const goal='A? B?';
+    const expected=admit(s,goal);
+    await engine.action({op:'begin',goal});
+    assert.equal(s.acceptanceProtocol,4);
+    assert.equal(s.mailProtocol,2);assert.equal(s.reviewProtocol,2);
+    assert.deepEqual(s.taskContract,expected.taskContract);
+    assert.equal(s.contractVersion,expected.contractVersion);
+    assert.deepEqual(s.taskContract.items.map(r=>r.quote),['A?','B?']);
+    assert.equal(rpc.filter(r=>r.method==='turn/start').length,1);
+    verifyRun(JSON.parse(JSON.stringify(s)));
+    const before=rpc.length;
+    s.goal='replaced';
+    await assert.rejects(engine.action({op:'retry',id:'@plan'}),/变化/);
+    assert.equal(rpc.length,before);
+  }
+});
+
+test('a reviewed goal cannot fall back to an earlier planner through begin or resume',async()=>{
+  for(const fields of [{routing:{needsReview:true}},{mailContract:{a:{}}},{acceptanceProtocol:3}]){
+    const {engine,s,rpc}=hive({goal:'',...fields});
+    await assert.rejects(engine.begin('read'),/task-contract|旧验收/);
+    assert.equal(s.goal,'');assert.equal(rpc.length,0);
+  }
+  for(const acceptanceProtocol of [undefined,1,2,3]){
+    const {engine,s,rpc}=hive({acceptanceProtocol});
+    assert.throws(()=>verifyRun(s),/历史/);
+    if(acceptanceProtocol)assert.throws(()=>engine.commitPlan(s.planner),/旧验收/);
+    assert.equal(rpc.length,0);
+  }
+});
+
+test('authority and fixed regression are pinned across a cold start',()=>{
+  const s={goal:'build',mode:'workspace-write',cwd:'.',independent:{commands:['node unit.js']}};
+  Object.assign(s,admit(s,s.goal));
+  verifyRun(s);
+  for(const change of [x=>x.mode='read-only',x=>x.independent.commands.pop(),x=>x.reviewProtocol=1,
+    x=>x.mailProtocol=1,x=>x.goal='other',x=>x.taskContract.items.pop(),x=>delete x.taskContract,
+    x=>delete x.contractVersion,x=>delete x.goal,x=>x.acceptanceProtocol=3,x=>x.textContract=[{member:'a',exact:'change'}]]){
+    const x=JSON.parse(JSON.stringify(s));change(x);
+    assert.throws(()=>verifyRun(x));
+  }
+});
+
+test('generic review and resumed release share upstream version and evidence checks',async()=>{
+  const {s,engine,finish}=hive({goal:'',paused:true});
+  await engine.begin('Inspect the report');
+  const task=(id,assignment,dependencies)=>({id,title:id,role:assignment,assignment,model:'test',effort:null,
+    workspace:'read-only',instruction:'read',dependencies});
+  await finish(s.planner,JSON.stringify({title:'test',common:null,review:{needed:true,reason:'review'},
+    handoffs:[],batches:[],tasks:[task('a','worker',[]),task('v','verifier',['a'])]}));
+  const [a,v]=s.tasks;
+  await engine.action({op:'pause',value:false});await settle();
+  await finish(a,'original');
+  const text=JSON.stringify({report:'ok',decision:{kind:'pass',reason:'ok'}});
+  engine.notice('item/completed',{threadId:v.thread,turnId:v.turn,item:{type:'agentMessage',id:'final',phase:'final_answer',text}});
+  engine.notice('turn/completed',{threadId:v.thread,turn:{id:v.turn,status:'completed'}});
+  await settle();
+  assert.equal(reviewStage(v),'passed',v.verdict?.reason);
+  assert.ok(v.verdict.inputVersion);
+  const row=v.verdict.evidence.find(r=>r.source==='review');
+  assert.equal(row.contract,s.taskContract.revision);
+  assert.deepEqual(row.objectives,['r1']);
+  const altered=JSON.parse(JSON.stringify(v));
+  altered.verdict.evidence[0].kind='return';
+  assert.equal(deliveryReady(altered),false);
+  a.result='changed';
+  engine.reviews.finishDispatch(v);
+  assert.equal(v.verdict.kind,'blocked');
+});
+
+test('parallel writers receive one shared rule for domain predicates in both project modes',()=>{
+  const {engine,s,add}=hive({mode:'workspace-write'});
+  const a=add('parse',[],'worktree'),b=add('render',[],'worktree');
+  const prompts=[engine.prompt(a)];
+  s.projectReview={workflow:{noMail:true},controls:[a,b].map(t=>({member:t.id,read:[],write:[t.id],checks:[]}))};
+  prompts.push(engine.prompt(b));
+  for(const input of prompts){
+    assert.match(input,/明确.*约束.*直接验证/);
+    assert.match(input,/仅当.*直接.*条件语义/);
+    assert.equal(input.match(/共同判定式/g)?.length,1);
+    assert.doesNotMatch(input,/若一个值直接作为条件且没有其他约定/);
+  }
+});

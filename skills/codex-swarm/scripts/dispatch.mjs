@@ -1,5 +1,41 @@
+import {partialInputs} from './partial-reviews.mjs';
+import {deliveryReady} from './review-state.js';
 import {activeTask,reservedRechecks} from './retry.js';
 import {taskCwd} from './worktrees.mjs';
+
+// The journal is synchronous. A real panel must still own the run and
+// acknowledge the save before any model action can cross the transport.
+// Stand-alone in-memory clients have no runtime identity or durable log.
+export class DispatchSaveError extends Error {}
+export function commitDispatch(host){
+  let result;
+  if(!host.dispatchSaveFailed||!host.s.paused){
+    try{result=host.checkpoint();}catch{result=false;}
+  }else result=false;
+  if(result===true||(!host.s.runtime&&!host.s.ledger&&result!==false&&!result?.then)){
+    delete host.dispatchSaveFailed;
+    return;
+  }
+  host.dispatchSaveFailed=true;
+  host.s.paused=true;
+  throw new DispatchSaveError('派工记录未能保存，已暂停调度，未发送本次请求');
+}
+
+// A thread may open asynchronously. A slot reserved before that handshake
+// is not permission to submit after the user changes limits or pauses.
+// Active primaries and independent replies already include their own slot.
+export function submissionHold(host,explicitPaused=false){
+  const s=host.s;
+  if(s.paused&&!explicitPaused)return '调度已暂停';
+  // Standalone transports without a runtime or durable ledger do not
+  // expose a connection state. A persisted panel must always be ready.
+  if(s.connection!=='ready'&&(s.runtime||s.ledger||s.connection!==undefined))return '后端未就绪';
+  if(s.cooldownUntil>Date.now())return '服务限流';
+  if(s.turnBudget!=null&&s.turnsUsed>s.turnBudget)return '轮次预算已调整';
+  const used=s.tasks.filter(activeTask).length+host.mailroom.jobs.size+(s.projectAudit?.active?1:0);
+  if(used>Math.min(s.parallelLimit??Infinity,s.recoveryLimit??Infinity))return '并发上限已调整';
+  return '';
+}
 
 // The plan controls demand. Limits can only reduce the ready set, never create work.
 export function validateLimits(parallelLimit,turnBudget){
@@ -18,11 +54,22 @@ export function isThrottle(error){
 export class Dispatch {
   constructor(host){
     this.host=host;
+    this.unclaimed=new WeakMap();
     const s=this.s=host.s;
     delete s.maxConcurrency; // retired v1.2 constant, never a user setting
     validateLimits(s.parallelLimit,s.turnBudget);
     s.turnsUsed??=0;
     if(s.cooldownUntil)this.scheduleRecovery();
+  }
+  readiness(t,byId,waits){
+    const partial=partialInputs(this.s,t,byId);
+    const holds=this.host.reviews.holds(t);
+    const deps=t.dependencies.filter(id=>!deliveryReady(byId.get(id))&&!partial.includes(id));
+    const busy=deps.length?[]:this.host.busySources(t,byId);
+    const blockers=new Set();
+    const ready=!holds.length&&!deps.length&&!busy.length;
+    if(ready)this.host.mailroom.pendingFor(t,waits,blockers);
+    return {partial,holds,deps,busy,ready:ready&&!blockers.size,mail:[...blockers]};
   }
   // Single-slot groups can collect all of their senders' progress first.
   // Re-evaluate on each tick; never add dependency edges or wait on stopped work.
@@ -73,6 +120,16 @@ export class Dispatch {
     if(this.remaining(t)<=0)return s.recoveryLimit?'rate':'limit';
     return null;
   }
+  // The slot has already been reserved. Recheck mutable limits after the
+  // asynchronous thread handshake, without charging the same attempt twice.
+  assertReviewStart(t){
+    const s=this.s;
+    if(s.paused||s.connection!=='ready'||s.turnBudget!=null&&s.turnsUsed>s.turnBudget||
+       s.cooldownUntil>Date.now()||t.dependencies.some(id=>{
+         const source=s.tasks.find(x=>x.id===id);
+         return !source||this.host.busy(source);
+       }))throw Error('[环境] 派工条件变化，未启动验收，请重新核对');
+  }
   reserve(t){
     if(this.remaining(t)<=0)return false;
     // A worktree request outside Git falls back to the shared directory. Only
@@ -83,9 +140,23 @@ export class Dispatch {
       catch{return false;} // Retry through launch after the writer exits, logging failures there.
     }
     if(this.reason(t))return false;
+    this.unclaimed.set(t,{recheck:!!t.recheckReserved});
     delete t.recheckReserved;
     this.s.turnsUsed++;
     return true;
+  }
+  // Only a live, locally held permit can release a slot. It is discarded
+  // before RPC submission and must never be reconstructed after a crash.
+  claim(t){
+    const slot=this.unclaimed.get(t);
+    this.unclaimed.delete(t);
+    return slot;
+  }
+  release(t,slot){
+    if(!slot||slot.released||this.s.turnsUsed<=0)throw Error('无法核实尚未提交的预留轮次');
+    slot.released=true;
+    this.s.turnsUsed--;
+    if(slot.recheck)t.recheckReserved=true;
   }
   throttle(error){
     if(!isThrottle(error))return false;

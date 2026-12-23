@@ -1,3 +1,4 @@
+import {coreId,identity,matchesRuntime} from './core-identity.mjs';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -6,7 +7,7 @@ import {createRequire} from 'node:module';
 import {fileURLToPath} from 'node:url';
 import {Panel} from './panel-session.mjs';
 import {storageRequest} from './storage.mjs';
-import {atomic,checkOwner,diagnose,key,lock,needsExecution,owns,read,registration,usageHistory} from './run-state.mjs';
+import {atomic,checkOwner,diagnose,key,lock,hasPendingWork,owns,read,registration,usageHistory} from './run-state.mjs';
 
 // Match both the engine build and the transport before attaching. Keep /handoff compatible.
 const {version,panelProtocol:protocol,engineBuild=1}=createRequire(import.meta.url)('../package.json');
@@ -97,7 +98,7 @@ server.on('request',async(req,res)=>{
       if(req.url==='/attach'){
         // A pre-protocol 1.6.0 launcher omits the field.
         if((context.protocol??1)!==protocol)return send(409,{error:'看板接口版本不兼容'});
-        if(context.version!==version||context.engineBuild!==engineBuild)return send(409,{error:'启动器和执行引擎版本不一致，未派工'});
+        if(!matchesRuntime(context))return send(409,{error:'启动器和执行引擎版本不一致，未派工'});
         attach(context);
         return send(200,{ok:true});
       }
@@ -108,7 +109,7 @@ server.on('request',async(req,res)=>{
       // shutdown. A concurrent action either already has a runner or sees a
       // closed panel. Idle panels close without rewriting their history.
       if([...panels.values()].some(panel=>panel.runner||panel.detaching||
-          !panel.owns()||needsExecution(read(panel.dir))))
+          !panel.owns()||hasPendingWork(read(panel.dir))))
         return send(200,{status:'busy'});
       send(200,{status:'closing'});
       await shutdown();
@@ -149,10 +150,10 @@ server.on('request',async(req,res)=>{
       return send(200,await storageRequest(panel,await body(req)));
     if(req.url==='/usage-history'&&req.method==='GET')return send(200,await usageHistory(panel.cwd,panel.dir));
     if(stateRequest){
-      const viewOnly=token===panel.view,validator=panel.validator(viewOnly);
+      const viewOnly=token===panel.view||panel.historyOnly,validator=panel.validator(viewOnly);
       res.setHeader('ETag',validator);
       if(req.headers['if-none-match']===validator)return send(304,null);
-      return send(200,{...panel.state(),viewOnly,diagnostics:1,storage:!viewOnly});
+      return send(200,{...panel.state(),approvals:viewOnly?[]:panel.runner?.approvals||[],viewOnly,diagnostics:1,storage:!viewOnly});
     }
     if(req.url==='/ticket'&&req.method==='GET'){
       const ticket=key(24);tickets.set(ticket,{panel,until:Date.now()+90000});
@@ -164,13 +165,15 @@ server.on('request',async(req,res)=>{
       await detach(panel);
       return send(200,{ok:true});
     }
+    if(action.op==='command_decision'&&!panel.runner?.approvals?.some(c=>c.key===action.key))
+      throw Error('申请已失效，请刷新核对');
     send(200,await panel.action(action));
   }catch(e){send(400,{error:e.message});}
 });
 process.on('SIGTERM',shutdown);process.on('SIGINT',shutdown);
 if(shared){
   if(JSON.stringify(registration(home,'hub.json'))!==JSON.stringify(previous))throw Error('共享服务登记已变化');
-  atomic(home,'hub.json',{url,pid:process.pid,token:admin,protocol,version,engineBuild});
+  atomic(home,'hub.json',{url,pid:process.pid,token:admin,protocol,version,engineBuild,coreId,channel:identity.channel});
   emptyTimer=setTimeout(shutdown,15000);
 }else{
   attach({run:process.argv[2],thread:process.env.CODEX_THREAD_ID,path:process.env.PATH});

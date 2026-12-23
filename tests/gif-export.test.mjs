@@ -1,5 +1,6 @@
 import {hive} from './fixtures/panel-scripts.mjs';
 import assert from 'node:assert/strict';
+import vm from 'node:vm';
 import {test} from 'node:test';
 
 const agent={id:'a',title:'review',status:'done',dependencies:[]};
@@ -7,7 +8,7 @@ const steps=n=>Array.from({length:n},(_,i)=>({at:1000*i,agent,kind:'done',messag
 
 // Run the panel's export loop. Record its caption and timing at the frame
 // boundary instead of rasterizing pixels in Node. Browser checks decode the GIF.
-async function exportSteps(timeline,{focus='',changeSpeed=false}={}){
+async function exportSteps(timeline,{focus='',changeSpeed=false,fromFlow=false}={}){
   const controls={export:{},heading:{textContent:'Test'},stage:{clientWidth:400},speed:{value:'4×'}};
   const frames=[];
   let caption;
@@ -17,7 +18,7 @@ async function exportSteps(timeline,{focus='',changeSpeed=false}={}){
     getImageData(){return {data:caption};}
   };
   const context=hive({
-    state:{timeline},$:id=>controls[id],render(){},toast(){},setTimeout:fn=>fn(),clearTimeout(){},
+    view:'map',state:{timeline},$:id=>controls[id],render(){},toast(){},setTimeout:fn=>fn(),clearTimeout(){},
     document:{body:{append(){}},createElement:tag=>tag==='canvas'?{getContext:()=>canvas}:{click(){},remove(){}}},
     URL:{createObjectURL:()=>'',revokeObjectURL(){}}
   });
@@ -27,6 +28,7 @@ async function exportSteps(timeline,{focus='',changeSpeed=false}={}){
     frame(step,delay){frames.push({step,delay});caption=undefined;},
     finish(){}
   });
+  if(fromFlow)vm.runInContext("graphMode='flow';view='overview'",context);
   if(focus)context.followBee(focus);
   const pending=context.exportReplay();
   if(changeSpeed)controls.speed.value='0.5×';
@@ -59,6 +61,12 @@ for(const [count,expected] of [
     checkSteps(await exportSteps(steps(count)),expected);
   });
 }
+
+test('overview exports animated hive frames even after visiting the handoff graph',async()=>{
+  const frames=await exportSteps(steps(2),{fromFlow:true});
+  checkSteps(frames,[1,2]);
+  assert.ok(frames.length>2);
+});
 
 test('GIF samples playback steps, excluding activity between milestones',async()=>{
   const timeline=steps(100).flatMap(e=>[e,{...e,kind:'activity',message:'noise'}]);

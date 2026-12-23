@@ -11,9 +11,9 @@ const ROLES={
   scribe:['记录蜂','整理交付','#d1a4fa'],worker:['采集蜂','执行任务','#ffc66b']
 };
 const roleOf=t=>t.id==='@plan'?'queen':(Object.hasOwn(ROLES,t.role)?t.role:'worker');
-const statuses={returned:'退回修改',reviewBlocked:'复核受阻',passed:'复核通过',rechecked:'复验通过',queued:'等待调度',starting:'启动中',running:'运行中',stopping:'正在停止',stopped:'已停止',failed:'失败',done:'完成',blocked:'等上游重跑'};
+const statuses={partial:'部分完成',returned:'退回修改',reviewBlocked:'复核受阻',passed:'复核通过',rechecked:'复验通过',queued:'等待调度',starting:'启动中',running:'运行中',stopping:'正在停止',stopped:'已停止',failed:'失败',done:'完成',blocked:'等上游重跑'};
 // One tone per status; CSS maps tones to colours so status reads the same everywhere.
-const TONE={returned:'bad',reviewBlocked:'bad',passed:'done',rechecked:'done',done:'done',running:'busy',starting:'busy',stopping:'busy',queued:'wait',blocked:'bad',failed:'bad',stopped:'idle'};
+const TONE={partial:'wait',returned:'bad',reviewBlocked:'bad',passed:'done',rechecked:'done',done:'done',running:'busy',starting:'busy',stopping:'busy',queued:'wait',blocked:'bad',failed:'bad',stopped:'idle'};
 const reviewTransfers=['snapshotSent','reviewPassed','reviewReturned','reviewBlocked'];
 const kinds={snapshotSent:'交接代码快照',reviewCheck:'执行验收检查',reviewReturned:'退回修改',reviewPassed:'复核通过',
   reviewBlocked:'验收受阻',reviewHold:'等待人工处理',rework:'开始返工',reviewReady:'验收通过 · 等待合回',userMessage:'你发的消息',removed:'移除成员',stalled:'可能停滞',workspace:'工作树',mailQueued:'工蜂寄信',mailRead:'已送达',mailReply:'工蜂回信',mailUnconfirmed:'已送达 · 未回执',mailFailed:'投递失败',mailLimited:'通信已收束',assign:'派发任务',handoff:'成果交接',start:'开始工作',done:'交付完成',failed:'任务失败',stopped:'任务停止',stopping:'正在停止',activity:'工作动态',retry:'重新调度',edit:'分工调整',snapshot:'已有进度',error:'连接异常'};
@@ -24,7 +24,7 @@ const addressed=e=>reviewTransfers.includes(e.kind)||e.kind==='assign'||e.kind==
 // ── Replay cursor ─────────────────────────────────────────────────────────
 // cursor===null is the live view. Any number is a history frame: everything
 // drawn must then come from the timeline up to that frame, never from live state.
-let cursor=null, playing=false, replayTimer, lastScene='', lastFlight='';
+let cursor=null, playing=false, replayTimer, lastScene='';
 // Early 1.4 builds could log the actual snapshot turn start without its
 // transfer. Use that same event and timestamp for playback, never a queued
 // dependency. Keep the saved log untouched and skip already recorded flights.
@@ -47,11 +47,15 @@ function entries(){
   return rows;
 }
 function frame(){return cursor===null?entries().length-1:Math.min(cursor,entries().length-1);}
+function recordedAgent(e){
+  // Older snapshots recorded stalls as events only.
+  return e.kind==='stalled'?{...e.agent,stalled:true}:e.agent;
+}
 function team(){
   if(cursor===null)return tasks();
   const people=new Map();
   for(const e of entries().slice(0,frame()+1)){
-    if(e.kind==='removed')people.delete(e.agent.id);else people.set(e.agent.id,e.agent);
+    if(e.kind==='removed')people.delete(e.agent.id);else people.set(e.agent.id,recordedAgent(e));
   }
   return [...people.values()];
 }
@@ -60,12 +64,10 @@ function jump(n){stopReplay();cursor=Math.max(0,Math.min(n,entries().length-1));
 // Keep the raw timeline for member state and the live view. Only collaboration
 // milestones get a playback stop; other records still contribute to each snapshot.
 function replaySteps(data=entries()){
-  if(typeof flightBeats==='function'&&typeof view!=='undefined'&&view==='map'&&graphMode==='hive'){
+  if(typeof flightBeats==='function'&&typeof view!=='undefined'&&showsHive()){
     return flightBeats(data,tracking).map(b=>b.last);
   }
-  const milestones=data.flatMap((event,index)=>
-    ['activity','start','mailRead','snapshot'].includes(event.kind)?[]:[index]);
-  return milestones.length?milestones:data.map((_,index)=>index);
+  return flightSteps(data);
 }
 const stepMs=850;
 const playbackSpeed=()=>parseFloat($('speed').value)||1;
@@ -108,9 +110,10 @@ function retryPreview(s,id){
   const members=new Map(tasks.map(t=>[t.id,t]));
   const plan=id==='@plan', target=plan?planner:members.get(id);
   if(!target)return unknown('找不到这项任务，请重新选择。');
-  const row=t=>({id:t.id,title:t.title,status:t.status,clearsResult:!!t.result,clearsReview:!!(t.verdict||t.acceptance)});
+  const row=t=>({id:t.id,title:t.title,status:memberStatus(t),clearsResult:!!t.result,clearsReview:!!(t.verdict||t.acceptance)});
   const label=t=>t.title+'（'+handle(t.id)+'）';
   const blockers=[],cautions=[];
+  if(target.partialReport)cautions.push('保留旧报告供参考，仅补测：'+target.partialReport.gap,'漏写证据行时，预算允许会再用一轮整理原答复。');
   if(s.viewOnly)blockers.push('观看链接只能查看。');
   if(!finished(target))blockers.push('任务状态已变化，请重新选择。');
   if(s.connection==='idle')cautions.push('执行后端正在休眠。查看预览不会唤醒它，实际轮次需等恢复后核对。');
@@ -152,9 +155,17 @@ function retryPreview(s,id){
   const trees=reset.filter(t=>t.worktree);
   if(trees.length)cautions.push(trees.map(label).join('、')+'涉及独立工作树，提交时还要检查文件和提交记录。');
   const prerequisites=new Set(reset.flatMap(t=>t.dependencies).filter(d=>!affected.has(d)));
-  const waiting=[...prerequisites].map(d=>members.get(d)).filter(t=>!deliveryReady(t)||t.worktreeDiscarded);
+  const waiting=[];
+  for(const id of prerequisites){
+    const source=members.get(id);
+    if(deliveryReady(source)&&!source.worktreeDiscarded)continue;
+    const consumers=reset.filter(t=>t.dependencies.includes(id));
+    const early=partialSource(source)&&!source.worktreeDiscarded?consumers.filter(t=>triageReviewer(s,t)):[];
+    if(early.length)cautions.push(label(source)+'部分完成，'+early.map(label).join('、')+'可先复核，补测后才能通过。');
+    if(early.length<consumers.length)waiting.push(source);
+  }
   if(waiting.length)cautions.push('重做前还要等这些前置任务就绪。'+waiting.map(label).join('、'));
-  if(s.paused)cautions.push(s.pausedBeforeClose===false?'上次关闭时暂停，空闲蜂巢确认后可能恢复调度。':'当前暂停调度。重新排队不等于立即开工。');
+  if(s.paused)cautions.push(!s.retryConfirmation&&s.pausedBeforeClose===false?'上次关闭时暂停，空闲蜂巢确认后可能恢复调度。':'当前暂停调度。重新排队不等于立即开工。');
   // Retry releases reservations on reset members. Remaining reservations are
   // not available to ordinary workers (see Dispatch.available).
   const reserved=reservedRechecks(tasks,affected);
@@ -170,13 +181,24 @@ function retryPreview(s,id){
 }
 
 function posts(data){
-  const out=[];
+  // Keep one clickable post per envelope. Only the visible timeline prefix
+  // can confirm its arrival, never a later status from the live mailbox.
+  const out=[],queued=new Map();
   data.forEach((e,i)=>{
+    if(e.kind==='mailRead'){
+      const post=queued.get(e.mailId);
+      if(post&&post.sender===e.from&&post.to===e.agent.id){
+        post.readIndex=i;
+        queued.delete(e.mailId);
+      }
+      return;
+    }
     if(![...reviewTransfers,'assign','handoff','done','mailQueued','mailReply','mailUnconfirmed','mailFailed','mailLimited','userMessage'].includes(e.kind) || e.kind==='done' && e.agent.id==='@plan')return;
     // A message typed into a running member's turn is logged against that member.
     const fromUser=e.kind==='userMessage';
     const sender=fromUser?'@user':addressed(e)&&e.from?e.from:e.agent.id;
     out.push({e,i,no:out.length+1,sender,to:fromUser||addressed(e)?e.agent.id:null});
+    if(e.kind==='mailQueued'&&e.mailId)queued.set(e.mailId,out.at(-1));
   });
   return out;
 }
@@ -270,6 +292,7 @@ function memberMark(id,ids=currentRoster()){
   return n<=0?null:{number:String(n).padStart(2,'0'),color:'hsl('+((n*137)%360)+' 75% 76%)'};
 }
 function memberStatus(t){
+  if(t.status==='failed'&&(t.partialReport||t.partial))return 'partial';
   const stage=reviewStage(t);
   if(stage==='passed')return t.verdict?.recheck||t.reviewRecheck?'rechecked':'passed';
   if(stage==='returned'||stage==='failed'||stage==='stopped')return stage;
@@ -277,6 +300,7 @@ function memberStatus(t){
   return t.status;
 }
 function eventLabel(e){
+  if(e.agent.partial)return statuses.partial;
   if(e.kind==='reviewPassed'&&e.agent.reviewRecheck)return '复验通过';
   if((e.kind==='failed'||e.kind==='done')&&reviewStage(e.agent))return statuses[memberStatus(e.agent)];
   return kinds[e.kind];
@@ -284,7 +308,7 @@ function eventLabel(e){
 // Display compact passes in replay. They never authorize a live dispatch.
 function memberView(members,propagate=true){
   const status=new Map(members.map(t=>[t.id,memberStatus(t)]));
-  const graph=dependencyView(members,t=>['done','passed','rechecked'].includes(status.get(t.id)),propagate);
+  const graph=dependencyView(members,t=>['done','passed','rechecked'].includes(status.get(t.id)),propagate,(t,id)=>t.waiting?.partial?.includes(id));
   for(const id of graph.blocked)if(status.get(id)==='queued')status.set(id,'blocked');
   return {...graph,status};
 }
@@ -295,7 +319,7 @@ function latestDelivery(id,rows){
   return p?{no:p.no,kind:p.e.kind,text:p.e.message,at:p.e.at}:null;
 }
 // Live-only: things the user can do something about, most urgent first.
-function nextSteps({workers,planner,messages=[],paused,manage}){
+function nextSteps({workers,planner,messages=[],paused,manage,stale=false}){
   const steps=[];
   const add=(t,tone,text,action,label)=>steps.push({id:t?.id??null,tone,text,action:action||null,label:label||null});
   const fix=manage?'查看并重跑':'查看';
@@ -311,9 +335,10 @@ function nextSteps({workers,planner,messages=[],paused,manage}){
     const status=memberStatus(t);
     if(status==='returned'||status==='reviewBlocked')
       add(t,'bad',statuses[status]+(t.verdict?.category?' · '+t.verdict.category:'')+(t.verdict?.reason?'：'+t.verdict.reason:''),'open',fix);
+    else if(status==='partial')add(t,'warn','待补测 · '+t.partialReport.gap,'open',manage?'查看并补测':'查看');
     else if(status==='failed')add(t,'bad','任务失败'+(t.error?'：'+t.error:''),'open',fix);
     else if(status==='stopped')add(t,'idle','任务已停止'+(t.error?'：'+t.error:''),'open',fix);
-    else if(t.stalled||delivering?.stalled){
+    else if(!stale&&(t.stalled||delivering?.stalled)){
       const at=delivering?.stalled?delivering.lastActivityAt:t.lastActivityAt;
       add(t,'warn','可能停滞'+(at?'，最近活动 '+timeLabel(at):''),'open','查看');
     }
@@ -487,31 +512,39 @@ function sectionHead(text,count){
 }
 
 // ── Member card (overview and member list share it) ──────────────────────
-function memberCard(t,rows,full,roster){
+function displayStatus(b,status){
+  const tone=b.active?'busy':b.stalled?'bad':b.hold?'wait':TONE[status]||'idle';
+  const label=b.active||b.hold?b.label:statuses[status]||status;
+  return {tone,label};
+}
+function memberCard(t,rows,full,roster,b){
   const live=cursor===null,status=roster.status.get(t.id);
-  const card=element('div','member tone-'+(TONE[status]||'idle'));card.dataset.member=t.id;
+  const {tone,label}=displayStatus(b,status);
+  const stale=live&&syncLost();
+  const card=element('div','member tone-'+tone);card.dataset.member=t.id;
   card.style.setProperty('--tint',ROLES[roleOf(t)][2]);
   const open=keyed(button('',()=>choose(t),'memberOpen'),'open:'+t.id);
   if(selected===t.id)open.setAttribute('aria-current','true');
   const main=element('span','memberMain'),head=element('span','memberHead');
-  head.append(element('b','handle',handle(t.id)),element('span','role',roleLabel(t)),pill(status));
+  head.append(element('b','handle',handle(t.id)),element('span','role',roleLabel(t)),pill(tone,label));
   main.append(head,element('span','memberTitle',t.title));
   let running=null;
   if(live){
     const usage=memberUsage(t.id);
     if(usage)main.append(element('span','usageLine',usageLabel(usage)));
-    const w=waitInfo(t,roster,state.paused);if(w)main.append(waitLine(w));
-    running=(state.messages||[]).find(m=>m.to===t.id&&m.status==='delivering'&&!m.inline);
+    const w=waitInfo(t,roster,state.paused);
+    if(w)main.append(waitLine({...w,text:recoveryAdvice(t,w)}));
+    if(!stale)running=(state.messages||[]).find(m=>m.to===t.id&&m.status==='delivering'&&!m.inline);
     if(running)main.append(waitLine({kind:'replying',text:'正在处理 '+(running.from==='@user'?'你':handle(running.from))+' 的来信'}));
-    if(t.stalled||running?.stalled)main.append(waitLine({kind:'stalled',text:'可能停滞，已有一段时间没有新活动'}));
+    if(!stale&&(activeTask(t)&&t.stalled||running?.stalled))main.append(waitLine({kind:'stalled',text:recoveryAdvice(t,w,running)}));
     if((status==='returned'||status==='reviewBlocked')&&t.verdict?.reason)
       main.append(element('span','memberError',t.verdict.reason));
-    else if(t.status==='failed'&&t.error)main.append(element('span','memberError',t.error));
+    else if(t.status==='failed')main.append(element('span','memberError',recoveryAdvice(t)));
   }
   const latest=latestDelivery(t.id,rows);
   if(latest){
     const line=element('span','latest');
-    line.append(element('small','',(latest.kind==='mailReply'?'最新回信':'最新交付')+' #'+latest.no),element('span','',latest.text));
+    line.append(element('small','',(stale?'上次同步 · ':'')+(latest.kind==='mailReply'?'最新回信':'最新交付')+' #'+latest.no),element('span','',latest.text));
     main.append(line);
   }
   if(full){
@@ -523,7 +556,7 @@ function memberCard(t,rows,full,roster){
     if(meta.length)main.append(element('small','memberMeta',meta.join('，')));
   }
   open.append(avatar(t),main);
-  open.setAttribute('aria-label',handle(t.id)+'，'+roleLabel(t)+'，'+(statuses[status]||status)+'。'+t.title);
+  open.setAttribute('aria-label',handle(t.id)+'，'+roleLabel(t)+'，'+label+'。'+t.title);
   card.append(open);
   if(live&&running&&!state.viewOnly){
     const row=element('div','memberActions');row.append(keyed(stopMailButton(t,running),'stopmail:'+t.id));card.append(row);
@@ -533,18 +566,20 @@ function memberCard(t,rows,full,roster){
 
 // ── Overview ──────────────────────────────────────────────────────────────
 // A honeycomb row: one cell per member, coloured by status, in roster order.
-function comb(bees,roster){
+function comb(bees,roster,people){
   const box=element('section','comb');box.setAttribute('aria-label','成员状态一览');
   const cells=element('div','cells'),tally={done:0,busy:0,wait:0,bad:0,idle:0};
   const workers=bees.filter(t=>t.id!=='@plan');
   for(const t of bees){
-    const status=roster.status.get(t.id),tone=TONE[status]||'idle';
+    const b=people.get(t.id),status=roster.status.get(t.id);
+    const {tone,label}=displayStatus(b,status);
     if(t.id!=='@plan')tally[tone]++;
     const mark=memberMark(t.id);
     const cell=keyed(button('',()=>choose(t),'cell tone-'+tone+(selected===t.id?' chosen':'')),'cell:'+t.id);
     cell.append(portrait(roleOf(t)),element('small','',mark?mark.number:'后'));
-    cell.title=handle(t.id)+' · '+(statuses[status]||status)+' · '+t.title;
-    cell.setAttribute('aria-label',handle(t.id)+'，'+(statuses[status]||status));
+    cell.classList.toggle('working',b.active);
+    cell.title=handle(t.id)+' · '+label+' · '+t.title;
+    cell.setAttribute('aria-label',handle(t.id)+'，'+label);
     cells.append(cell);
   }
   const sum=element('p','tally');
@@ -554,7 +589,7 @@ function comb(bees,roster){
     part('busy',tally.busy&&tally.busy+' 进行中');
     part('wait',tally.wait&&tally.wait+' 等待');
     part('bad',tally.bad+tally.idle&&(tally.bad+tally.idle)+' 需处理');
-  }else part('busy',state.planner?.status==='failed'?'蜂后分工失败':'蜂后正在分工');
+  }else if(people.has('@plan'))part('idle','蜂后 · '+people.get('@plan').label);
   box.append(cells,sum);return box;
 }
 function stepRow(s,bees){
@@ -596,19 +631,20 @@ function reviewCard(w,checks,details=false){
   }
   return card;
 }
-function drawOverview(bees,rows){
-  const root=$('overview');
-  rebuild(root,()=>{
-    const goalOpen=root.querySelector('[data-key="goal"]')?.parentElement.open;
-    const unsentOpen=root.querySelector('[data-key="unsent"]')?.parentElement.open;
-    root.replaceChildren();
+function drawOverview(bees,rows,people){
+  const overview=$('overview');
+  rebuild(overview,()=>{
+    const root=element('div','brief'),rail=element('div','roster');
+    const goalOpen=overview.querySelector('[data-key="goal"]')?.parentElement.open;
+    const unsentOpen=overview.querySelector('[data-key="unsent"]')?.parentElement.open;
+    overview.replaceChildren(root,rail);
     const goal=state.goal;
     if(goal && goal!==$('heading').textContent){
       const card=element('details','overviewGoal');
       card.open=!!goalOpen;card.append(keyed(element('summary','',goal.split('\n')[0]),'goal'),element('p','instruction',goal));root.append(card);
     }
     const roster=memberView(bees,cursor===null);
-    root.append(comb(bees,roster));
+    root.append(comb(bees,roster,people));
     const workers=bees.filter(t=>t.id!=='@plan'),planner=bees.find(t=>t.id==='@plan');
     const writers=workers.filter(t=>workers.some(x=>x.reviewOf===t.id));
     if(writers.length){
@@ -617,9 +653,15 @@ function drawOverview(bees,rows){
     }
     if(cursor===null){
       const manage=!state.viewOnly;
-      const steps=nextSteps({workers,planner,messages:state.messages||[],paused:state.paused,manage});
+      const steps=nextSteps({workers,planner,stale:syncLost(),messages:state.messages||[],paused:state.paused,manage});
+      const jump=$('jumpSteps'),title=manage?'需要你处理':'需要关注';
+      jump.hidden=!steps.length;
       if(steps.length){
-        root.append(sectionHead(manage?'需要你处理':'需要关注',steps.length));
+        const heading=sectionHead(title,steps.length);
+        heading.id='attentionList';heading.tabIndex=-1;
+        root.append(heading);
+        jump.textContent=title+' '+steps.length+' ↓';
+        jump.onclick=()=>{heading.focus({preventScroll:true});heading.scrollIntoView({block:'start'});};
         const list=element('div','steps');for(const s of steps)list.append(stepRow(s,bees));root.append(list);
       }
       if(state.unsent?.length){
@@ -632,7 +674,7 @@ function drawOverview(bees,rows){
         }
         root.append(box);
       }
-      const mail=mailActivity(state.messages||[],tasks());
+      const mail=state.connection==='ready'&&!$('connection').dataset.offline?mailActivity(state.messages||[],tasks()):[];
       if(mail.length){
         root.append(sectionHead('通信进行中',mail.length));
         const list=element('div','steps');
@@ -643,10 +685,12 @@ function drawOverview(bees,rows){
         root.append(list);
       }
     }
-    root.append(sectionHead('成员与任务',bees.length));
+    const title=element('h2','rosterTitle','成员与进度');
+    title.append(keyed(button('全部成员',()=>changeView('list'),'seeAll'),'seeAll'));
+    rail.append(title);
     const list=element('div','members');
-    for(const t of [planner,...workers].filter(Boolean))list.append(memberCard(t,rows,false,roster));
-    root.append(list);
+    for(const t of [planner,...workers].filter(Boolean))list.append(memberCard(t,rows,false,roster,people.get(t.id)));
+    rail.append(list);
   });
 }
 
@@ -819,7 +863,7 @@ function boardControls(mode,inbox,people,total){
   if(memberFilter&&!ids.includes(memberFilter)){memberFilter='';previousList=null;mailPage=0;}
   $('who').value=memberFilter;
 }
-function drawRecords(bees,rows){
+function drawRecords(bees,rows,people){
   const root=$('records');
   rebuild(root,()=>{
     root.replaceChildren();
@@ -855,11 +899,11 @@ function drawRecords(bees,rows){
       if(mode==='time')for(const p of (boardEdge?(edgePosts||[]):rows).filter(matches))root.append(postRow(p,byId,letters));
     }else{
       const roster=memberView(bees,cursor===null);
-      const filtered=bees.filter(t=>[handle(t.id),t.title,roleLabel(t),t.model,t.effectiveModel,statuses[roster.status.get(t.id)]].join(' ').toLowerCase().includes(q));
+      const filtered=bees.filter(t=>[handle(t.id),t.title,roleLabel(t),t.model,t.effectiveModel,people.get(t.id).label,statuses[roster.status.get(t.id)]].join(' ').toLowerCase().includes(q));
       for(const [label,members] of [['协调者',filtered.filter(t=>t.id==='@plan')],['工作成员',filtered.filter(t=>t.id!=='@plan')]]){
         if(!members.length)continue;
         root.append(sectionHead(label,members.length));
-        const list=element('div','members');members.forEach(t=>list.append(memberCard(t,rows,true,roster)));root.append(list);
+        const list=element('div','members');members.forEach(t=>list.append(memberCard(t,rows,true,roster,people.get(t.id))));root.append(list);
       }
     }
     if(!root.children.length)root.append(element('p','empty',q||memberFilter?'没有匹配的记录，换个关键词或成员试试。':'还没有记录。'));
@@ -867,6 +911,34 @@ function drawRecords(bees,rows){
 }
 
 // ── Frame renderer ───────────────────────────────────────────────────────
+// One canvas and one replay clock. Only the full map has network modes and tracking.
+function showsHive(){return view==='overview'||view==='map'&&graphMode==='hive';}
+// A worker can be busy without a single route. Keep the full roster above
+// every map, independent of the selected member, route page and animation.
+function drawWorkNow(people,live,unknown){
+  const root=$('workNow'),active=people.filter(b=>b.active);
+  const pending=people.filter(b=>b.hold&&b.hold!=='unknown');
+  const title=unknown?(state.connection==='正在连接'?'正在连接':'连接中断')+' · 工作状态待确认':active.length?
+    (live?'正在工作':'当时在工作')+' · '+active.length:(live?'当前无人工作':'这一步无人工作');
+  const rows=unknown?[]:[...active,...pending];
+  const key=JSON.stringify([title,rows.map(b=>[b.id,b.n,b.role,b.label,b.title,b.active])]);
+  if(root.dataset.key===key)return;
+  root.dataset.key=key;
+  root.className=unknown?'uncertain':active.length?'occupied':'';
+  rebuild(root,()=>{
+    root.replaceChildren(element('strong','',title));
+    if(!rows.length)return;
+    const list=element('div','workList');
+    for(const b of rows){
+      const item=keyed(button('',()=>openDetail(b.id),b.active?'working':'onHold'),'work:'+b.id);
+      item.dataset.id=b.id;
+      item.title=handle(b.id)+' · '+b.label+' · '+b.title;
+      item.append(avatar(b),element('b','',handle(b.id)),element('span','',b.label),element('small','',b.title));
+      list.append(item);
+    }
+    root.append(list);
+  });
+}
 function hiveRender(){
   const data=entries(),i=frame(),bees=team(),rows=posts(data.slice(0,i+1));
   const live=cursor===null;
@@ -879,108 +951,469 @@ function hiveRender(){
   }
   $('usage').hidden=view!=='usage';
   $('usageHistory').hidden=!!state.viewOnly;
-  $('graph').hidden=view!=='map';$('overview').hidden=view!=='overview';$('browse').hidden=!['board','list'].includes(view);
+  if(view!=='overview'||!live)$('jumpSteps').hidden=true;
+  $('graph').hidden=view!=='map'&&view!=='overview';$('overview').hidden=view!=='overview';$('browse').hidden=!['board','list'].includes(view);
   $('boardMode').hidden=view!=='board';
   $('clearEdge').hidden=view!=='board'||!boardEdge;
   if(boardEdge)$('clearEdge').textContent='只看 '+handle(boardEdge.from)+' → '+handle(boardEdge.to)+'　显示全部';
   $('who').hidden=view!=='board';
   if(view==='list'){$('latest').hidden=true;$('query').placeholder='搜索成员、职责或模型';}
-  const garden=view==='map'&&graphMode==='hive';
-  $('followBar').hidden=!garden;
-  if(!garden){stopFlight();$('trace').hidden=true;tracking='';}
+  const garden=showsHive();
+  $('graph').classList.toggle('inlineHive',view==='overview');
+  const offline=!!$('connection').dataset.offline;
+  const unknown=live&&syncLost();
+  if(!live||garden||view!=='map'||unknown)routeDemo=false;
+  $('routeBar').hidden=view!=='map'||garden;
+  $('followBar').hidden=!garden||view==='overview';
+  if($('graph').hidden)stopFlight();
+  if(!garden||view==='overview'){$('trace').hidden=true;tracking='';}
   if(tracking&&!bees.some(b=>b.id===tracking))tracking='';
   const beats=garden?flightBeats(data,tracking):null;
   const beat=beats&&!live?beats.find(b=>b.last===i):null;
   const e=flightCaption(data,i,tracking);
-  const key=JSON.stringify([live&&state.usage,view,graphMode,tracking,boardMode,boardEdge,mailPage,selected,cursor,queries[view],memberFilter,state.paused,state.viewOnly,state.maxReworks,
-    bees.map(t=>[t.id,t.title,t.model,t.effectiveModel,t.effort,t.waiting,t.status,t.stalled,t.stalled&&t.lastActivityAt,t.error,t.dependencies,t.waitingMail,t.worktree?.pendingFiles,t.acceptance,t.reviewOf,t.verdict,t.snapshot?.commands?.length]),
-    (state.messages||[]).filter(m=>view==='board'||['queued','delivering'].includes(m.status)).map(m=>[m.id,m.status,m.accepted,m.stalled,m.stopRequested,m.readyAt,m.deliveredAt,m.ended,m.receipt]),data.length]);
+  const key=JSON.stringify([offline,state.connection,approvalKeys(state),live&&state.usage,view,graphMode,tracking,boardMode,boardEdge,mailPage,selected,cursor,queries[view],memberFilter,state.paused,state.viewOnly,state.maxReworks,
+    bees.map(t=>[t.id,t.title,t.model,t.effectiveModel,t.effort,t.waiting,t.awaitingApproval,t.status,t.stalled,t.stalled&&t.lastActivityAt,t.error,t.dependencies,t.waitingMail,t.worktree?.pendingFiles,t.acceptance,t.reviewOf,t.verdict,t.snapshot?.commands?.length]),
+    (state.messages||[]).filter(m=>view==='board'||['queued','delivering'].includes(m.status)).map(m=>[m.id,m.to,m.inline,m.status,m.accepted,m.stalled,m.stopRequested,m.readyAt,m.deliveredAt,m.ended,m.receipt]),data.length]);
   if(key!==lastScene){
     lastScene=key;
+    const staff=$('graph').hidden&&view!=='list'?[]:currentStations(bees);
+    const people=new Map(staff.map(b=>[b.id,b]));
+    if(!$('graph').hidden)drawWorkNow(staff,live,unknown);
     if(view==='usage')drawUsage();
-    else if(view==='overview')drawOverview(bees,rows);
+    else if(view==='overview'){
+      $('view').classList.remove('network');
+      drawOverview(bees,rows,people);
+      drawHive(bees,beat,staff);
+    }
     else if(view==='map'){
       $('view').classList.toggle('network',graphMode!=='hive');
       for(const [v,id] of [['flow','flowMode'],['mention','mentionMode'],['hive','hiveMode']]){$(id).classList.toggle('current',graphMode===v);$(id).setAttribute('aria-pressed',String(graphMode===v));}
-      if(graphMode==='hive')drawHive(bees,beat);else drawNetwork(bees,rows,e);
-    }else drawRecords(bees,rows);
+      if(garden)drawHive(bees,beat,staff);else drawNetwork(bees,rows,people);
+    }else drawRecords(bees,rows,people);
   }
-  $('legend').textContent=graphMode==='hive'?'点一只蜂追踪收发，再点一次回到全景。信封代表派工或通信，蓝色文件夹代表代码，红叉为退回，绿勾为通过。':graphMode==='flow'?'箭头表示派工或成果交接，线宽和数字表示截至此刻的次数。':'箭头只统计已展示消息中对具名成员的 @提及，每条消息对同一人计一次。';
-  if(view==='map' && graphMode!=='hive')$('legend').textContent+=' 点连线查看对应留言。';
+  $('legend').textContent=garden?'点一只蜂追踪收发，再点一次回到全景。信封代表派工或通信，蓝色文件夹代表代码，红叉为退回，绿勾为通过。':graphMode==='flow'?'文件包表示派工或交接。':'线路按寄信计数，确认送达才飞出气泡。';
+  if(view==='map' && graphMode!=='hive')$('legend').textContent+=(routeDemo?'正在演示历史路线。':'')+($('view').classList.contains('ring')?'线越粗，次数越多。悬停突出相关路线，点线查看留言。':'数字为累计次数，点连线查看留言。')+(unknown?'当前工作成员待确认。':'绿色标记表示'+(live?'现在':'当时')+'正在工作。');
   const steps=beats?beats.map(b=>b.last):replaySteps(data),position=stepPosition(steps);
   const routes=beat&&beat.first!==beat.last?flightPaths(data,beat.first,i,tracking):[];
   const group=routes.length>1?routes.map(p=>handle(p.from)+' → '+handle(p.to)).join('　'):'';
   $('graph').classList.toggle('history',!live);
-  $('liveState').textContent=live?'实时':'历史画面';
-  $('liveState').className='liveState '+(live?'isLive':'isHistory');
-  $('liveNote').textContent=live?'显示当前状态，新记录会自动出现。':'只显示 '+(e?timeLabel(e.at):'')+' 之前发生的事。';
-  $('eventLabel').textContent=e?(group?routes.length+' 组同步 · ':'')+(eventLabel(e)||'动态'):'等待记录';
-  $('stamp').textContent=e?'第 '+(position+1)+' / '+steps.length+' 步　'+timeLabel(e.at):'';
+  $('liveState').textContent=unknown?'待同步':live?'实时':'历史画面';
+  $('liveState').className='liveState '+(live&&!unknown?'isLive':'isHistory');
+  $('liveNote').textContent=unknown?'当前状态待确认。':live?'显示当前状态，新记录会自动出现。':'只显示 '+(e?timeLabel(e.at):'')+' 之前发生的事。';
+  $('eventLabel').textContent=e?(unknown?'上次记录 · ':'')+(group?routes.length+' 组同步 · ':'')+(eventLabel(e)||'动态'):'等待记录';
+  $('stamp').textContent=e?(unknown?'记录时间 · ':'')+'第 '+(position+1)+' / '+steps.length+' 步　'+timeLabel(e.at):'';
   $('caption').textContent=group||(e?describe(e,bees):'任务开始后可以逐步复盘。');
   $('scrub').max=Math.max(0,steps.length-1);$('scrub').value=Math.max(0,position);
   $('scrub').setAttribute('aria-valuetext',e?'第 '+(position+1)+' 步，共 '+steps.length+' 步，'+timeLabel(e.at):'没有记录');
   $('play').textContent=playing?'Ⅱ':'▶';$('play').ariaLabel=playing?'暂停复盘':'播放复盘';
   $('play').disabled=!steps.length;$('export').disabled=!steps.length||exporting;
   $('first').disabled=position<=0;$('prev').disabled=position<=0;$('next').disabled=position>=steps.length-1;$('scrub').disabled=!data.length;
+  $('live').textContent=syncLost()?'回到上次记录':'回到实时';
   $('live').disabled=live;
 }
 
 // ── Relationship map: DOM nodes on top, Canvas for lines underneath ──────
+// One stable position per roster id. Walk down one half, then mirror it.
+// Stretch only gaps where neighbouring names or status tags would overlap.
+function ringLayout(ids,w){
+  const n=ids.length,coords=new Map();
+  const card=Math.min(166,Math.max(78,Math.floor((w-30)*2.45/(n+3))));
+  const rx=(w-card)/2-14,ry=Math.min(258,Math.max(135,w*.20,n*12));
+  const side=[[0,0]];
+  for(let i=1;i<=n/2;i++){
+    const angle=i*2*Math.PI/n;
+    const x=i*2===n?0:Math.max(card/2+8,rx*Math.sin(angle));
+    const [px,py]=side[i-1];
+    const gap=ry*(Math.cos((i-1)*2*Math.PI/n)-Math.cos(angle));
+    side.push([x,py+Math.max(gap,Math.abs(x-px)<card+14?65:24)]);
+  }
+  ids.forEach((id,i)=>{
+    const [dx,dy]=side[Math.min(i,n-i)];
+    coords.set(id,[w/2+(i>n/2?-dx:dx),n===1?96:53+dy]);
+  });
+  return {coords,w,card,height:n===1?192:side.at(-1)[1]+104};
+}
+// Bow adjacent chords into the ring. Reciprocal arrows take opposite sides.
+// Trim the curve at the cards so the arrow, parcel and hit area agree.
+function ringRoute([x,y],[u,v],{card,w,height},reciprocal){
+  const dx=u-x,dy=v-y,len=Math.hypot(dx,dy)||1;
+  const bend=reciprocal?Math.min(32,len*.19):0;
+  const pull=Math.min(.34,116/len);
+  const cx=(x+u)/2+(w-x-u)*pull/2-dy/len*bend;
+  const cy=(y+v)/2+(height-y-v)*pull/2+dx/len*bend;
+  function at(t){
+    const a=1-t;
+    return [a*a*x+2*t*a*cx+t*t*u,a*a*y+2*t*a*cy+t*t*v];
+  }
+  function trim(start,end,a,b){
+    for(let i=0;i<10;i++){
+      const t=(start+end)/2,[px,py]=at(t);
+      if(Math.abs(px-a)<card/2+5&&Math.abs(py-b)<24)start=t;
+      else end=t;
+    }
+    return end;
+  }
+  const first=trim(0,1,x,y),last=trim(1,0,u,v);
+  return t=>at(first+(last-first)*t);
+}
+function ringLinks(links,layout){
+  const {coords,card}=layout,labels=[];
+  const pairs=new Set(links.map(l=>l.from+'>'+l.to));
+  for(const l of links){
+    l.point=ringRoute(coords.get(l.from),coords.get(l.to),layout,pairs.has(l.to+'>'+l.from));
+    l.ring=true;
+    if(l.count<2)continue;
+    for(const t of [.68,.32,.55,.82,.18,.45]){
+      const [x,y]=l.point(t);
+      if(labels.some(([u,v])=>Math.hypot(x-u,y-v)<24))continue;
+      if([...coords.values()].some(([u,v])=>Math.abs(x-u)<card/2+9&&Math.abs(y-v)<32))continue;
+      l.label=[x,y];labels.push(l.label);break;
+    }
+  }
+}
 function memberLayout(ids,w){
   const coords=new Map(),cols=Math.max(2,Math.min(4,Math.floor(w/145)));
   let height=235;
   ids.forEach((id,i)=>{
     const x=i?((i-1)%cols+.5)*w/cols:w/2;
-    const y=i?128+Math.floor((i-1)/cols)*84:38;
-    height=Math.max(height,y+48);coords.set(id,[x,y]);
+    const y=i?160+Math.floor((i-1)/cols)*116:48;
+    height=Math.max(height,y+62);coords.set(id,[x,y]);
   });
   return {coords,height};
 }
-function arrow(ctx,a,b,count,color){
-  const dx=b[0]-a[0],dy=b[1]-a[1],theta=Math.atan2(dy,dx);
-  const gap=Math.min(50/Math.max(.01,Math.abs(Math.cos(theta))),15/Math.max(.01,Math.abs(Math.sin(theta))));
-  const x=b[0]-(gap+2)*Math.cos(theta),y=b[1]-(gap+2)*Math.sin(theta);
-  ctx.strokeStyle=color;ctx.fillStyle=color;ctx.lineWidth=1.3+Math.min(5,Math.log2(count));
-  ctx.beginPath();ctx.moveTo(...a);ctx.lineTo(x,y);ctx.stroke();
-  ctx.beginPath();ctx.moveTo(x,y);for(const offset of [-.48,.48])ctx.lineTo(x-8*Math.cos(theta+offset),y-8*Math.sin(theta+offset));ctx.fill();
-  if(count>1){ctx.font='12px monospace';ctx.fillText(String(count),(a[0]+b[0])/2+4,(a[1]+b[1])/2-4);}
+// Keep the visible route, the clickable area and the exported path on the same curve.
+function deliveryRoute([x,y],[u,v]){
+  const dx=u-x,dy=v-y;
+  const cx=(x+u)/2+(dy===0?0:Math.sign(dy)*Math.min(45,Math.abs(dy)*.32));
+  const cy=(y+v)/2-(dy===0?Math.sign(dx)*76:Math.min(42,Math.abs(dx)*.18));
+  return t=>{
+    const a=1-t;
+    return [a*a*x+2*t*a*cx+t*t*u,a*a*y+2*t*a*cy+t*t*v];
+  };
 }
+function deliveryLinks(rows,mode,layout,people){
+  return edgeGroups(rows,mode).filter(l=>people.has(l.from)&&people.has(l.to)).map(({from,to,posts})=>{
+    const indices=mode==='mention'?posts.map(p=>p.readIndex).filter(Number.isInteger).sort((a,b)=>a-b):posts.map(p=>p.i);
+    return {from,to,count:posts.length,index:indices.at(-1)??-1,indices,
+      point:layout.card?null:deliveryRoute(layout.coords.get(from),layout.coords.get(to))};
+  });
+}
+function parcel(ctx,mention,x,y,p){
+  ctx.save();ctx.translate(x,y);
+  ctx.rotate((p-.5)*.32);
+  const rect=(x,y,w,h,c)=>{ctx.fillStyle=c;ctx.fillRect(x,y,w,h)};
+  const flap=Math.sin(10*Math.PI*p);
+  for(const side of [-1,1]){
+    ctx.save();ctx.scale(side,1);ctx.translate(10,-2);ctx.rotate(-.4+flap*.55);
+    rect(0,-5,12,8,'#446474');rect(2,-7,8,2,'#446474');rect(2,-5,8,5,'#fffefa');
+    rect(0,0,8,5,'#446474');rect(1,1,5,2,'#97e4ff');ctx.restore();
+  }
+  if(mention){
+    const ink='#16435c';
+    rect(-12,-10,24,19,ink);rect(-10,-12,20,23,ink);rect(-7,9,6,5,ink);
+    rect(-10,-8,20,15,'#cbf6ff');rect(-8,-10,16,19,'#cbf6ff');rect(-5,7,3,5,'#cbf6ff');
+    ctx.textAlign='center';ctx.fillStyle=ink;ctx.font='bold 16px monospace';ctx.fillText('@',0,4);
+  }else{
+    const ink='#683a1b';
+    rect(-13,-8,26,18,ink);rect(-12,-11,12,5,ink);rect(-11,-7,22,15,'#e88d29');
+    rect(-10,-9,8,3,'#ffd258');rect(-8,-12,17,13,ink);rect(-6,-10,13,11,'#fffce8');
+    rect(-4,-8,9,1,'#a16b33');rect(-4,-5,6,1,'#a16b33');
+    rect(-13,-3,26,12,ink);rect(-11,-1,22,9,'#ffbc36');rect(-11,-1,22,2,'#fff197');
+    rect(-2,1,5,5,'#c05425');rect(-1,1,3,3,'#fffbee');
+  }
+  ctx.restore();
+}
+// Only the ring overlays paths. Keep isolated lanes and the current delivery solid.
+function routeOpacity(link,total,{busy,highlight,focused,focus}){
+  if(!link.ring||highlight||focused)return 1;
+  if(focus)return .08;
+  const density=Math.min(1,Math.max(0,(total-5)/20));
+  return busy ? .32-.19*density : .65-.39*density;
+}
+function paintRoutes(ctx,links,mode,moving,dark=false,focus=null){
+  const mention=mode==='mention';
+  const ink=mention?'#176699':'#a35c14',accent=mention?'#4fcef6':'#ffbb34';
+  ctx.save();
+  for(const link of links){
+    const {point,count}=link,highlight=moving.find(f=>f.link===link);
+    const focused=focus&&(focus===link.source||focus===link.target||focus===link.hit);
+    const color=highlight||focused?(dark?accent:ink):dark?'#81a49e':link.ring?'#7e908b':mention?'#7aaabd':'#c5a674';
+    ctx.save();ctx.strokeStyle=color;ctx.fillStyle=color;
+    ctx.globalAlpha=routeOpacity(link,links.length,{busy:moving.length,highlight,focused,focus});
+    ctx.lineWidth=(highlight||focused?2.5:1.35)+Math.min(3,Math.log2(count));
+    ctx.setLineDash(link.ring&&!highlight?[]:mention?[3,5]:[7,4]);ctx.lineDashOffset=highlight?-highlight.p*44:0;
+    ctx.beginPath();ctx.moveTo(...point(0));
+    for(let i=1;i<=24;i++)ctx.lineTo(...point(i/24));
+    ctx.stroke();
+    const [x,y]=point(link.ring?1:.61),[tx,ty]=point(link.ring?1.01:.63);
+    ctx.translate(x,y);ctx.rotate(Math.atan2(ty-y,tx-x));
+    ctx.beginPath();ctx.moveTo(link.ring?0:6,0);ctx.lineTo(link.ring?-9:-4,-5);ctx.lineTo(link.ring?-9:-4,5);ctx.fill();ctx.restore();
+    if(count>1&&(!link.lane||dark)&&(!link.ring||link.label||focused)){
+      const [x,y]=link.label||point(.40);
+      ctx.fillStyle=dark?'#23444e':'#fff';ctx.beginPath();ctx.arc(x,y,10,0,Math.PI*2);ctx.fill();
+      ctx.fillStyle=dark?accent:ink;ctx.textAlign='center';ctx.font='bold 12px monospace';ctx.fillText(String(count),x,y+4,19);
+    }
+  }
+  for(const {link:active,p} of moving){
+    const t=Math.min(1,p/.8),q=t*t*(3-2*t);
+    if(t<1){
+      for(let i=1;i<=5;i++){
+        const [x,y]=active.point(Math.max(0,q-i*.032));
+        ctx.fillStyle=accent;ctx.fillRect(x,y,6-i,6-i);
+      }
+      const [x,y]=active.point(q);
+      ctx.save();
+      ctx.globalAlpha=Math.min(1,t*10,(1-t)*10);
+      parcel(ctx,mention,x,y,q);ctx.restore();
+    }
+    if(p>receiveAt&&p<1){
+      const [x,y]=active.lane?[active.lane.right,active.lane.y]:active.point(1),bounce=Math.sin(Math.PI*(p-receiveAt)/(1-receiveAt));
+      ctx.fillStyle=accent;
+      for(const side of [-1,1]){
+        const xx=x+side*(21+8*bounce),yy=y-22-10*bounce;
+        ctx.fillRect(xx-5,yy-1,11,3);ctx.fillRect(xx-1,yy-5,3,11);
+      }
+      ctx.fillStyle=dark?accent:ink;ctx.textAlign='center';ctx.font='bold 16px monospace';
+      ctx.fillText(mention?'!':'+',x,y-23-8*bounce);
+    }
+  }
+  ctx.restore();
+}
+
 function sizeCanvas(w,h){
-  const c=$('lines'),scale=Math.min(devicePixelRatio,2);c.width=w*scale;c.height=h*scale;c.style.width=w+'px';c.style.height=h+'px';
-  const ctx=c.getContext('2d');ctx.scale(scale,scale);return ctx;
+  const c=$('lines'),scale=Math.min(devicePixelRatio,2,Math.sqrt(2400000/(w*h)));
+  const width=Math.round(w*scale),height=Math.round(h*scale);
+  if(c.width!==width)c.width=width;
+  if(c.height!==height)c.height=height;
+  c.style.width=w+'px';c.style.height=h+'px';
+  const ctx=c.getContext('2d');ctx.setTransform(width/w,0,0,height/h,0,0);return ctx;
 }
-function drawNetwork(bees,rows,e){
-  const root=$('nodes');root.replaceChildren();
-  const w=$('stage').clientWidth;if(!w)return;
-  const {coords,height:h}=memberLayout(currentRoster(),w);$('stage').style.height=h+'px';
+const routesPerPage=5,laneHeight=84;
+let routeLayout='',routeMember='',routePage=0,routeDemo=false,workingRoutes=false;
+function crowdedRoutes(links,layout,people,w){
+  if(!links.length)return false;
+  if(links.length>6||people.size>7||w<500&&links.length>2)return true;
+  // Even a sparse map can run a long diagonal directly through a third card.
+  for(const link of links){
+    for(const id of people.keys()){
+      if(id===link.from||id===link.to)continue;
+      const [x,y]=layout.coords.get(id);
+      for(let i=1;i<20;i++){
+        const [u,v]=link.point(i/20);
+        if(Math.abs(x-u)<(id==='@plan'?78:65)&&Math.abs(y-v)<30)return true;
+      }
+    }
+  }
+  return false;
+}
+function routeRows(links,w,member='',requested=0){
+  const matching=links.filter(l=>!member||l.from===member||l.to===member).sort((a,b)=>b.index-a.index);
+  const pages=Math.max(1,Math.ceil(matching.length/routesPerPage)),page=Math.max(0,Math.min(requested,pages-1));
+  const card=Math.max(68,Math.min(152,Math.floor((w-100)/2))),pad=w<440?5:20;
+  const inset=pad+card/2,edge=pad+card+2;
+  const visible=matching.slice(page*routesPerPage,(page+1)*routesPerPage).map((link,i)=>{
+    const y=laneHeight*(i+.5)+4;
+    return {...link,lane:{card,left:inset,right:w-inset,y},point:t=>[edge+t*(w-2*edge),y]};
+  });
+  return {visible,total:matching.length,page,pages,height:Math.max(1,visible.length)*laneHeight};
+}
+function routeControls(bees,total,pages){
+  const filter=$('routeMember');
+  filter.replaceChildren(new Option('全部成员',''),...bees.map(t=>new Option(handle(t.id),t.id)));
+  filter.value=routeMember;
+  $('routeCount').textContent=total+' 条路线'+(pages>1?' · '+(routePage+1)+' / '+pages:'');
+  $('routePrev').hidden=$('routeNext').hidden=pages===1;
+  $('routePrev').disabled=routePage===0;$('routeNext').disabled=routePage+1>=pages;
+}
+function routeNode(t,x,y,key,b,width){
+  const node=keyed(button('',()=>choose(t),'netNode'+(b.active?' working':b.hold&&b.hold!=='unknown'?' onHold':'')+(selected===t.id?' picked':'')),key);
+  if(t.id==='@plan')node.classList.add('queenNode');
+  if(width)node.style.width=width+'px';
+  node.dataset.id=t.id;node.style.left=x+'px';node.style.top=y+'px';
+  const name=t.id==='@plan'&&width<137?'蜂后':handle(t.id).slice(1);
+  node.append(portrait(roleOf(t)),badge(t),element('span','',name));
+  if(b.active||b.hold&&b.hold!=='unknown')node.append(element('small','workBadge',b.label));
+  node.title=handle(t.id)+' · '+b.label+' · '+t.title;node.setAttribute('aria-label',node.title);
+  return node;
+}
+function routeButton(l,hitRadius=11){
+  const hit=keyed(button('',()=>inspectEdge(l.from,l.to),'edgeHit'),'edge:'+l.from+'>'+l.to);
+  hit.title=handle(l.from)+' → '+handle(l.to)+' · 查看 '+l.count+' 条相关留言';
+  if(l.indices.length<l.count)hit.title+=' · 已确认送达 '+l.indices.length+' 条';
+  hit.setAttribute('aria-label',hit.title);
+  if(l.lane){
+    hit.classList.add('laneHit');hit.style.top=(l.lane.y-4-laneHeight/2)+'px';
+    hit.append(element('span','laneCount',l.count+' 次'));
+  }else{
+    const upper=[],lower=[];
+    for(let i=0;i<=20;i++){
+      const t=i/20,[x,y]=l.point(t),[u,v]=l.point(t+.01),angle=Math.atan2(v-y,u-x);
+      const side=k=>(x-k*Math.sin(angle))+'px '+(y+k*Math.cos(angle))+'px';
+      upper.push(side(hitRadius));lower.unshift(side(-hitRadius));
+    }
+    hit.style.clipPath='polygon('+upper.concat(lower).join(',')+')';
+  }
+  return hit;
+}
+const routeDuration=2250;
+// The last 28% is the receiving gesture. Give each recipient one gesture
+// at a time, including flights retained from a previous poll.
+const receiveAt=.72,arrivalGap=Math.round(routeDuration*(1-receiveAt))+30;
+// The edge count is cumulative. Only newly appended timeline positions fly.
+// Rebind by endpoints after paging or layout changes, preserving elapsed time.
+function routeFlights(previous,links,last,now){
+  const flights=[],incoming=[],nextArrival=new Map();
+  for(const f of previous){
+    if(f.start+routeDuration<=now)continue;
+    const link=links.find(l=>l.from===f.link.from&&l.to===f.link.to);
+    if(!link)continue;
+    flights.push({...f,link});
+    nextArrival.set(link.to,Math.max(nextArrival.get(link.to)??0,f.start+arrivalGap));
+  }
+  for(const link of links)for(const index of link.indices){
+    if(index>last)incoming.push({link,index});
+  }
+  incoming.sort((a,b)=>a.index-b.index);
+  for(const [i,{link,index}] of incoming.entries()){
+    const start=Math.max(now+i*85,nextArrival.get(link.to)??0);
+    flights.push({link,index,start});
+    nextArrival.set(link.to,start+arrivalGap);
+  }
+  return flights;
+}
+// Multiple routes can share an endpoint in a sparse map.
+function routeHighlights(){
+  const previous=new Map();
+  function update(name,nodes){
+    const before=previous.get(name)||new Set();
+    for(const node of before)if(!nodes.has(node))node.classList.remove(name);
+    for(const node of nodes)if(!before.has(node))node.classList.add(name);
+    previous.set(name,nodes);
+  }
+  return moving=>{
+    const linked=new Set(),sending=new Set(),receiving=new Set();
+    for(const {link,p} of moving){
+      linked.add(link.source);linked.add(link.target);
+      if(p<.25)sending.add(link.source);
+      if(p>receiveAt&&p<1)receiving.add(link.target);
+    }
+    update('linked',linked);update('sending',sending);update('receiving',receiving);
+  };
+}
+function drawNetwork(bees,rows,people){
+  const root=$('nodes'),w=$('stage').clientWidth;if(!w)return;
+  const mode=graphMode,ids=currentRoster();
+  const lanes=routeLayout?routeLayout==='rows':w<500&&ids.length>4;
+  const layout=lanes?memberLayout(ids,w):ringLayout(ids,w);
+  $('view').classList.toggle('ring',!lanes);
+  for(const [key,pressed] of [['rowsMode',lanes],['ringMode',!lanes]]){
+    $(key).setAttribute('aria-pressed',String(pressed));
+    $(key).classList.toggle('current',pressed);
+  }
+  const lookup=new Map(bees.map(t=>[t.id,t])),nodes=new Map();
+  if(!lookup.has(routeMember))routeMember='';
+  const routes=deliveryLinks(rows,mode,layout,lookup);
+  const all=workingRoutes?routes.filter(l=>people.get(l.from).active||people.get(l.to).active):routes;
+
+  const last=frame(),live=cursor===null,now=performance.now();
+  if(playing||cursor!==null&&scene?.last!==last)routePage=0;
+  const page=lanes?routeRows(all,w,routeMember,routePage):null;
+  routePage=page?.page??0;
+  const links=page?.visible??all.filter(l=>!routeMember||l.from===routeMember||l.to===routeMember);
+  routeControls(bees,page?.total??links.length,page?.pages??1);
+  if(!lanes)ringLinks(links,layout);
+  const h=page?.height??layout.height;
+  const newestIndex=links.reduce((max,l)=>Math.max(max,l.index),-1);
+  $('workingRoutes').setAttribute('aria-pressed',String(workingRoutes));
+  $('routeDemo').hidden=!live||syncLost();
+  const playable=links.filter(l=>l.indices.length);
+  $('routeDemo').disabled=!playable.length&&!routeDemo;
+  $('routeDemo').setAttribute('aria-pressed',String(routeDemo));
+  $('routeDemo').textContent=routeDemo?'停止演示':'演示旧路线';
+  const online=state.connection==='ready'&&!$('connection').dataset.offline;
+  const demo=routeDemo,still=reducedMotion();
+  const sameMode=scene?.mode===mode&&scene.live===live&&scene.demo===demo&&scene.online===online;
+  const same=sameMode&&(live?scene.newestIndex===newestIndex:scene.last===last);
+  const start=same?scene.start:now;
+  // Establish a baseline on first load, returning to live, and reconnecting.
+  const follow=live&&online&&sameMode&&!demo&&!still&&last>=scene.last;
+  const flights=follow?routeFlights(scene.flights,links,scene.last,now):[];
+  if(follow&&page?.pages>1){
+    const elsewhere=all.filter(l=>l.index>scene.last&&
+      (!routeMember||l.from===routeMember||l.to===routeMember)&&
+      !links.some(v=>v.from===l.from&&v.to===l.to)).length;
+    if(elsewhere)toast('其他页有 '+elsewhere+' 条路线更新');
+  }
+  stopFlight();
+  $('stage').style.height=h+'px';
+  $('view').classList.toggle('mention',mode==='mention');
   const ctx=sizeCanvas(w,h);
-  const lookup=new Map();
-  for(const t of bees){
-    const pos=coords.get(t.id);lookup.set(t.id,pos);
-    const node=keyed(button('',()=>choose(t),'netNode'+(t.id===e?.agent.id?' hot':'')+(selected===t.id?' picked':'')),'node:'+t.id);
-    node.dataset.id=t.id;node.style.left=pos[0]+'px';node.style.top=pos[1]+'px';
-    node.append(portrait(roleOf(t)),badge(t),element('span','',handle(t.id).slice(1)));
-    node.title=t.title;node.setAttribute('aria-label',handle(t.id)+'，'+t.title);root.append(node);
+  ctx.clearRect(0,0,w,h);
+  rebuild(root,()=>{
+    root.replaceChildren();
+    if(!lanes)for(const t of bees){
+      const [x,y]=layout.coords.get(t.id);
+      const node=routeNode(t,x,y,'node:'+t.id,people.get(t.id),layout.card);
+      if((routeMember||workingRoutes)&&routeMember!==t.id&&!people.get(t.id).active&&!links.some(l=>l.from===t.id||l.to===t.id))node.classList.add('unrelated');
+      nodes.set(t.id,node);
+    }
+    // Place short edges above long ones where they share an endpoint.
+    const span=l=>{
+      const [x,y]=l.point(0),[u,v]=l.point(1);
+      return Math.hypot(x-u,y-v);
+    };
+    for(const l of lanes?links:[...links].sort((a,b)=>span(b)-span(a))){
+      // A wide hit area on each spoke can completely mask its neighbour.
+      const hit=l.hit=routeButton(l,links.length>12?5:11);
+      root.append(hit);
+      if(lanes){
+        const {left,right,y,card}=l.lane;
+        l.source=routeNode(lookup.get(l.from),left,y,hit.dataset.key+':from',people.get(l.from),card);
+        l.target=routeNode(lookup.get(l.to),right,y,hit.dataset.key+':to',people.get(l.to),card);
+        root.append(l.source,l.target);
+      }else{
+        l.source=nodes.get(l.from);l.target=nodes.get(l.to);
+      }
+    }
+    for(const node of nodes.values())root.append(node);
+    if(!links.length)root.append(element('small','noEdges',workingRoutes?'所选范围内暂无工作成员相关路线':routeMember?'该成员在此时没有相关记录':mode==='mention'?'截至此刻暂无具名 @提及':'截至此刻暂无交接'));
+  });
+  // Animate recorded routes only. Pointer movement must not teleport a parcel.
+  const first=playable.findIndex(l=>l.index===newestIndex);
+  const event=!live&&newestIndex===last?playable[first]:null;
+  const duration=live?routeDuration:stepMs/playbackSpeed();
+  const highlight=routeHighlights();
+  let focus=null;
+  const s=scene={mode,start,last,live,newestIndex,flights,demo,online,still,draw(time){
+    const moving=[];
+    if(demo&&playable.length){
+      const cycle=Math.max(0,time-start)/duration;
+      moving.push({link:playable[(first+Math.floor(cycle))%playable.length],p:s.still ? .5:cycle%1});
+    }else if(event){
+      moving.push({link:event,p:s.still ? .5:Math.min(1,(time-start)/duration)});
+    }else{
+      s.flights=s.still?[]:s.flights.filter(f=>time<f.start+duration);
+      for(const f of s.flights)if(time>=f.start)moving.push({link:f.link,p:(time-f.start)/duration});
+    }
+    highlight(moving);
+    ctx.clearRect(0,0,w,h);
+    paintRoutes(ctx,links,mode,moving,false,focus);
+    return s.flights.length>0||!!moving.length&&(demo||moving[0].p<1);
+  }};
+  if(!lanes){
+    // Highlight without rebuilding the graph or starting another animation clock.
+    const select=node=>{
+      if(scene!==s||focus===node)return;
+      focus=node;s.draw(performance.now());
+    };
+    for(const node of root.querySelectorAll('.netNode,.edgeHit')){
+      node.onmouseenter=node.onfocus=()=>select(node);
+      node.onmouseleave=node.onblur=()=>select(null);
+    }
   }
-  const links=edges(rows,graphMode);
-  for(const l of links){
-    const a=lookup.get(l.from),b=lookup.get(l.to);if(!a||!b)continue;
-    arrow(ctx,a,b,l.count,'#8e968c');
-    const dx=b[0]-a[0],dy=b[1]-a[1];
-    const hit=keyed(button('',()=>inspectEdge(l.from,l.to),'edgeHit'),'edge:'+l.from+'>'+l.to);
-    hit.title=handle(l.from)+' → '+handle(l.to)+' · 查看 '+l.count+' 条相关留言';
-    hit.setAttribute('aria-label',hit.title);
-    const both=links.some(other=>other.from===l.to&&other.to===l.from);
-    const fraction=both ? 0.65 : 0.5;
-    hit.style.left=(a[0]+dx*fraction)+'px';hit.style.top=(a[1]+dy*fraction)+'px';
-    hit.style.width=Math.max(22,Math.hypot(dx,dy)*(both ? 0.3 : 0.8))+'px';
-    hit.style.transform='translate(-50%,-50%) rotate('+Math.atan2(dy,dx)+'rad)';
-    root.prepend(hit);
-  }
-  const moving=graphMode==='flow'?[...reviewTransfers,'assign','handoff'].includes(e?.kind):e?.kind==='mailQueued';
-  showFlight(moving && links.some(l=>l.from===e.from && l.to===e.agent.id)?e:null,frame());
-  if(!links.length)root.append(element('small','noEdges',graphMode==='mention'?'截至此刻暂无具名 @提及':'截至此刻暂无交接'));
+  animateScene(s,now);
 }
+
 function describe(e,bees){
   const name=id=>{if(id==='@user')return '你';const t=bees.find(t=>t.id===id);return t?(handle(t.id)+' '+t.title):'蜂后';};
   if(reviewTransfers.includes(e.kind)||e.kind==='mailQueued'||e.kind==='mailRead')return name(e.from)+' → '+name(e.agent.id)+'　'+e.message;
@@ -988,36 +1421,23 @@ function describe(e,bees){
   if(e.kind==='userMessage')return '你 → '+name(e.agent.id)+'　'+postText(e);
   return (e.kind==='assign'?'蜂后 → ':'')+name(e.agent.id)+'　'+e.message;
 }
-function showFlight(e,index){
-  const flightKey=[graphMode,index,e?.at,e?.kind].join('|');
-  if(lastFlight!==flightKey){lastFlight=flightKey;fly(e);}
-}
 function placeBees(){
-  if(view!=='map')return;
-  if(graphMode!=='hive'){drawNetwork(team(),posts(entries().slice(0,frame()+1)),entries()[frame()]);return;}
-  drawHive(team(),cursor===null?null:flightBeats(entries(),tracking).find(b=>b.last===frame()));
+  if(!state?.goal||$('graph').hidden)return;
+  const bees=team();
+  if(!showsHive()){drawNetwork(bees,posts(entries().slice(0,frame()+1)),new Map(currentStations(bees).map(b=>[b.id,b])));return;}
+  drawHive(bees,cursor===null?null:flightBeats(entries(),tracking).find(b=>b.last===frame()));
 }
-function fly(e){
-  const p=$('pollen');p.getAnimations().forEach(a=>a.cancel());p.hidden=true;
-  if(!e?.from||matchMedia('(prefers-reduced-motion: reduce)').matches)return;
-  const ns=[...$('nodes').children],a=ns.find(n=>n.dataset.id===e.from),b=ns.find(n=>n.dataset.id===e.agent.id);
-  if(!a||!b)return;
-  const x=parseFloat(a.style.left),y=parseFloat(a.style.top)-18,xx=parseFloat(b.style.left),yy=parseFloat(b.style.top)-18;
-  const at=(x,y)=>'translate('+x+'px,'+y+'px) translate(-50%,-50%)';
-  p.hidden=false;
-  const anim=p.animate([{transform:at(x,y),opacity:0},{transform:at(x*.8+xx*.2,y*.8+yy*.2-15),opacity:1,offset:.2},{transform:at(xx,yy),opacity:1}],{duration:stepMs*.85/playbackSpeed(),easing:'ease-in-out'});
-  anim.onfinish=()=>p.hidden=true;
-}
-
 function choose(t){openDetail(t.id);}
 
 // ── GIF export ───────────────────────────────────────────────────────────
 let exporting=false;
-function paintNetwork(ctx,art,people,ids,layout,links){
+function paintNetwork(ctx,art,people,ids,layout,links,mode,active,p){
   const coords=layout.coords;
-  for(const l of links)if(people.has(l.from)&&people.has(l.to))arrow(ctx,coords.get(l.from),coords.get(l.to),l.count,'#9da89c');
-  for(const t of people.values()){
-    const [x,y]=coords.get(t.id),role=roleOf(t);
+  paintRoutes(ctx,links,mode,active?[{link:active,p}]:[],true);
+  const positions=links[0]?.lane?links.flatMap(({from,to,lane})=>[[people.get(from),lane.left,lane.y],[people.get(to),lane.right,lane.y]]):
+    Array.from(people.values(),t=>[t,...coords.get(t.id)]);
+  for(const [t,x,y] of positions){
+    const role=roleOf(t);
     ctx.fillStyle='#28342f';ctx.fillRect(x-48,y-15,96,30);ctx.imageSmoothingEnabled=false;
     ctx.drawImage(art[role],x-46,y-12,25,24);
     ctx.fillStyle=ROLES[role][2];ctx.font='12px system-ui';ctx.fillText(shortText(ctx,handle(t.id),64),x-20,y+4);
@@ -1049,11 +1469,12 @@ async function exportReplay(){
   exporting=true;$('export').disabled=true;$('export').textContent='正在导出…';
   try{
     // Freeze inputs before the first await, including focus, dimensions and playback rate.
-    const events=entries().slice(),mode=graphMode,title=$('heading').textContent;
+    const events=entries().slice(),mode=showsHive()?'hive':graphMode,title=$('heading').textContent;
     const hive=mode==='hive',focus=hive?tracking:'',speed=playbackSpeed(),ids=rosterIds(events,[]);
     const w=hive?($('stage').clientWidth<452?420:790):580;
     const layout=hive?flightLayout(ids,w,ids.length-1):memberLayout(ids,w);
-    const h=layout.height+92,canvas=document.createElement('canvas');canvas.width=w;canvas.height=h;
+    const compact=!hive&&ids.length>7;
+    const h=(hive?layout.height:Math.max(routesPerPage*laneHeight,compact?0:layout.height))+92,canvas=document.createElement('canvas');canvas.width=w;canvas.height=h;
     const ctx=canvas.getContext('2d',{alpha:false,willReadFrequently:true}),people=new Map();
     const beats=hive?flightBeats(events,focus):replaySteps(events).map(i=>({first:i,last:i}));
     const stride=Math.max(1,Math.ceil(beats.length/100));
@@ -1064,19 +1485,25 @@ async function exportReplay(){
     for(const [step,{first,last}] of selected.entries()){
       while(i<=last){
         const e=events[i++];
-        if(e.kind==='removed')people.delete(e.agent.id);else people.set(e.agent.id,e.agent);
+        if(e.kind==='removed')people.delete(e.agent.id);else people.set(e.agent.id,recordedAgent(e));
       }
       const e=events[last],bees=[...people.values()];
       const workers=stations(bees,ids,replyIds(events,last),false);
       const paths=flightPaths(events,first,last,focus);
-      const links=hive?[]:edges(posts(events.slice(0,last+1)),mode);
-      const duration=stepMs/speed,frames=hive?Math.max(3,Math.min(paths.length?13:6,Math.round(duration/66))):1;
+      const all=hive?[]:deliveryLinks(posts(events.slice(0,last+1)),mode,layout,people);
+      const links=!hive&&(compact||crowdedRoutes(all,layout,people,w))
+        ?routeRows(all,w).visible:all;
+      const active=links.find(l=>l.index===last);
+      const duration=stepMs/speed,frames=hive||active?Math.max(3,Math.min(paths.length||active?13:6,Math.round(duration/66))):1;
       const label=(paths.length>1?paths.length+' 组同步 · ':'')+(eventLabel(e)||e.kind);
       for(let f=0;f<frames;f++){
         const p=(f+.5)/frames;
         ctx.fillStyle='#10252a';ctx.fillRect(0,0,w,h);
         if(hive)paintFlight(ctx,art,layout,workers,paths.map(l=>({...l,p})),(step+p)*stepMs/1000,focus);
-        else paintNetwork(ctx,art,people,ids,layout,links);
+        else if(compact&&!links.length){
+          ctx.fillStyle='#d7e9e3';ctx.font='14px system-ui';
+          ctx.fillText(mode==='mention'?'截至此刻暂无具名 @提及':'截至此刻暂无交接',24,40);
+        }else paintNetwork(ctx,art,people,ids,layout,links,mode,active,p);
         ctx.fillStyle='#ffce77';ctx.fillRect(0,h-92,w*(step+p)/selected.length,3);
         ctx.font='bold 16px system-ui';ctx.fillText(shortText(ctx,title,w-185),16,h-65);
         ctx.textAlign='right';ctx.fillText((focus?handle(focus)+'  ':'')+speed+'×  ·  '+(step+1)+' / '+selected.length,w-16,h-65,166);

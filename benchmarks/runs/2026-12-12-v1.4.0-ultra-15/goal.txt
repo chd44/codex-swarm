@@ -1,0 +1,23 @@
+CPython 3.14.7 标准库回归与交叉点验。Lib 目录中是本机同一发行版的未改动源码和测试副本，每个模块独立运行当前解释器自带的官方测试。
+蜂后请直接规划 15 只互相独立的只读工蜂。岗位编号就是下表首列的模块名，保留全名及顺序。它们首尾互发结果，所有人都兼任收发，不存在任务依赖。请只给一个 batches 批次，model=gpt-6.3-astra，effort=ultra，role=worker，instruction=null，ids 写齐这15个编号。common=null，handoffs 和 tasks 都是空数组。不要另派汇总或增援。只输出计划。
+每个岗位仅在自己的首次任务执行以下步骤。无需等待其他人。只读，禁止改文件、联网、安装、写入或重试测试。所有命令均在当前工作区运行。
+1. 首先单独执行一次 ./suite 自己的模块名 （替换为实际的全小写模块名），等它正常结束。如返回会话号则继续读取该会话，绝不重启。CPY 输出行给出唯一票号、模块名、测试总数、跳过数。没有 CPY 行就如实报告，禁止编造。
+2. 按下表只发一封，票号及数字来自刚才自己运行的 CPY 行。表中类型为进度的，在拿到结果后立刻发独立的一条中间进度消息（commentary），整条消息严格为单行纯文本「发送 @收件编号 交接 票号 本模块名 总数 跳过数」，不要在最终答复中重复。类型为普通的，只在初次任务的最终答复里另起一行写「@收件编号 交接 票号 本模块名 总数 跳过数」，开头是 @。替换成实际字段，空格分隔，不加括号、引号或标点。只要指定对方在表中，即使尚未出现在临时名单里也照发。
+3. 继续完成自己的源码核对。单独运行一次 ./probe/自己的模块名.py 验证本岗边界样例。阅读探针脚本，以及表中本岗实现和官方测试的对应片段，可用 rg、nl、sed 等只读命令。不得代跑其他人的测试或探针。最终答复用一行「结论 模块名 探针实际输出 实现行号 测试行号 中文解释」，行号填整数，指向表中两个文件最相关的行。若没有直接覆盖，可填最相关的测试行号并在解释中注明差异。解释要说明行为原因。该行不要包含 @。
+4. 每人会收到上一个岗位的一封信。在本轮收到的带 UUID 的工作留言，必须保留自己的任务，完成后在最终答复另起一行写「回执 系统给的完整UUID 已核 来信票号 来信模块名 实际通过数」。通过数按来信总数减去来信跳过数，填数字。若在独立回信轮次收到普通的工作留言，唯一任务是按该公式计算并直接回答「已核 来信票号 来信模块名 实际通过数」。独立回信不运行命令，不点名，不转发，不重复初次交付。只核对实际收到的信，绝不使用本岗票号代替来信票号。各行不加任何 Markdown、称呼和前后缀。
+岗位表各列为 模块名 | 收件编号 | 类型 | 实现文件 | 官方测试文件 | 核对点
+statistics | fractions | 进度 | Lib/statistics.py | Lib/test/test_statistics.py | quantiles 对单个样本的结果
+fractions | decimal | 进度 | Lib/fractions.py | Lib/test/test_fractions.py | Fraction.from_number 对字符串的处理
+decimal | heapq | 普通 | Lib/_pydecimal.py | Lib/test/test_decimal.py | quantize 的半偶舍入，查看 Python 参考实现
+heapq | bisect | 进度 | Lib/heapq.py | Lib/test/test_heapq.py | merge 按 key 合并，两个来源的键相等时谁先出现
+bisect | graphlib | 进度 | Lib/bisect.py | Lib/test/test_bisect.py | bisect_left 和 bisect_right 在相同 key 上的边界
+graphlib | collections | 普通 | Lib/graphlib.py | Lib/test/test_graphlib.py | 检测到依赖环后还能否领取独立节点
+collections | functools | 进度 | Lib/collections/__init__.py | Lib/test/test_collections.py | Counter 相等判断能否忽略显式 0 计数
+functools | typing | 进度 | Lib/functools.py | Lib/test/test_functools.py | lru_cache typed=True 是否递归区分元组内数值类型
+typing | copy | 普通 | Lib/typing.py | Lib/test/test_typing.py | get_type_hints 的 include_extras 如何影响 Annotated
+copy | dataclasses | 进度 | Lib/copy.py | Lib/test/test_copy.py | deepcopy 对自引用列表的处理
+dataclasses | enum | 进度 | Lib/dataclasses.py | Lib/test/test_dataclasses/__init__.py | replace 显式传入 init=False 字段
+enum | difflib | 普通 | Lib/enum.py | Lib/test/test_enum.py | Flag 的 KEEP 模式如何处理未定义的位
+difflib | textwrap | 进度 | Lib/difflib.py | Lib/test/test_difflib.py | SequenceMatcher 自动忽略高频元素的长度门槛
+textwrap | pprint | 进度 | Lib/textwrap.py | Lib/test/test_textwrap.py | dedent 是否把制表符与空格视作共同缩进
+pprint | statistics | 普通 | Lib/pprint.py | Lib/test/test_pprint.py | pformat 关闭 sort_dicts 后的键顺序

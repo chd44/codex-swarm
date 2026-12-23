@@ -1,3 +1,5 @@
+import {identity} from '../skills/codex-swarm/scripts/core-identity.mjs';
+import {Ledger} from '../skills/codex-swarm/scripts/runtime-ledger.mjs';
 import {hive} from './fixtures/panel-scripts.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
@@ -104,6 +106,7 @@ function runPython(code, args = [], env = {}) {
   return r;
 }
 
+import {admit} from '../skills/codex-swarm/scripts/task-contract.mjs';
 async function startFakeServer(tmpDir, stateObj) {
   const binDir = path.join(tmpDir, 'bin');
   const runDir = path.join(tmpDir, 'run');
@@ -118,11 +121,14 @@ rl.on('line', line => {
   else if (m.method === 'model/list') process.stdout.write(JSON.stringify({ id: m.id, result: { data: [{ id: 'm1', model: 'm1', displayName: 'M1', isDefault: true, supportedReasoningEfforts: [{ reasoningEffort: 'medium' }], defaultReasoningEffort: 'medium' }] } }) + '\\n');
 });
 `, { mode: 0o755 });
-  fs.writeFileSync(path.join(runDir, 'state.json'), JSON.stringify({
+  const state = {
     cwd: tmpDir, mode: 'read-only', goal: 'g', title: 't',
     planner: { id: '@plan', title: 'q', instruction: 'g', dependencies: [], model: 'm1', status: 'done', events: [], result: '', error: '' },
     tasks: [], paused: true, version: 1, ...stateObj,
-  }));
+  };
+  state.runtime=identity; Object.assign(state,admit(state,state.goal));
+  Ledger.initialize(state);
+  fs.writeFileSync(path.join(runDir, 'state.json'), JSON.stringify(state));
   const proc = spawn(process.execPath, [SERVER, runDir], {
     cwd: tmpDir,
     env: { ...process.env, PATH: binDir + path.delimiter + process.env.PATH },
@@ -981,7 +987,7 @@ mod = runpy.run_path(sys.argv[1])
 root = pathlib.Path(sys.argv[2])
 orig = root / 'ws_orig'
 moved = root / 'ws_moved'
-run = orig / 'work' / 'codex-swarm' / 'r1'
+run = orig / 'work' / 'codex-swarm' / '.development' / 'r1'
 run.mkdir(parents=True)
 (run / 'state.json').write_text(json.dumps(dict(cwd=str(orig), mode='read-only', goal='g1', tasks=[])))
 os.environ['CODEX_THREAD_ID'] = 'chat-mv'
@@ -1009,13 +1015,13 @@ import json, os, pathlib, runpy, sys
 from unittest.mock import patch
 mod = runpy.run_path(sys.argv[1])
 ws = pathlib.Path(sys.argv[2])
-run = ws / 'work' / 'codex-swarm' / 'r1'
+run = ws / 'work' / 'codex-swarm' / '.development' / 'r1'
 run.mkdir(parents=True)
-(run / 'state.json').write_text(json.dumps(dict(cwd=str(ws), mode='read-only', goal='g', tasks=[])))
+(run / 'state.json').write_text(json.dumps(dict(runtime=mod['IDENTITY'],cwd=str(ws), mode='read-only', goal='g', tasks=[])))
 (run / 'session.json').write_text(json.dumps(dict(url='http://127.0.0.1:9', token='t', pid=1)))
 os.environ['CODEX_THREAD_ID'] = 'chat-w'
 mod['bind_run'](mod['chat_link'](ws), run)
-rpc = lambda s, route, body=None: dict(connection='ready', messages=[], paused=False)
+rpc = lambda s, route, body=None: dict(panelIdentity=mod['IDENTITY'],connection='ready', messages=[], paused=False)
 with patch.object(sys, 'argv', ['swarm', '--workspace', str(ws), '--resume-chat', '--write', '--no-open']), patch.dict(mod['main'].__globals__, request=rpc):
     mod['main']()
 print('MODE:' + json.loads((run / 'state.json').read_text())['mode'])
@@ -1039,16 +1045,16 @@ import json, os, pathlib, runpy, sys
 from unittest.mock import patch
 mod = runpy.run_path(sys.argv[1])
 ws = pathlib.Path(sys.argv[2])
-run = ws / 'work' / 'codex-swarm' / 'r1'
+run = ws / 'work' / 'codex-swarm' / '.development' / 'r1'
 run.mkdir(parents=True)
-(run / 'state.json').write_text(json.dumps(dict(cwd=str(ws), mode='read-only', goal='', tasks=[], chatProfile={'model':'planner','effort':'high'})))
+(run / 'state.json').write_text(json.dumps(dict(runtime=mod['IDENTITY'],cwd=str(ws), mode='read-only', goal='', tasks=[], chatProfile={'model':'planner','effort':'high'})))
 (run / 'session.json').write_text(json.dumps(dict(url='http://127.0.0.1:9', token='t', pid=1)))
 os.environ['CODEX_THREAD_ID'] = 't1'
 os.environ['CODEX_HOME'] = str(ws)
 mod['bind_run'](mod['chat_link'](ws), run)
 bf = ws / 'b.txt'; bf.write_text('new goal')
 sent = []
-rpc = lambda s, route, body=None: dict(connection='ready', messages=[], paused=False) if route=='/state' else (sent.append(body) or dict(ok=True))
+rpc = lambda s, route, body=None: dict(panelIdentity=mod['IDENTITY'],connection='ready', messages=[], paused=False) if route=='/state' else (sent.append(body) or dict(ok=True))
 with patch.object(sys, 'argv', ['swarm', '--workspace', str(ws), '--resume-chat', '--begin-file', str(bf), '--no-open']), patch.dict(mod['main'].__globals__, request=rpc):
     mod['main']()
 print(json.dumps(sent))
@@ -1251,15 +1257,15 @@ import json, os, pathlib, runpy, sys
 from unittest.mock import patch
 mod = runpy.run_path(sys.argv[1])
 ws = pathlib.Path(sys.argv[2])
-run = ws / 'work' / 'codex-swarm' / 'r1'
+run = ws / 'work' / 'codex-swarm' / '.development' / 'r1'
 run.mkdir(parents=True)
-(run / 'state.json').write_text(json.dumps(dict(cwd=str(ws), mode='read-only', goal='g', tasks=[], planner=None, paused=False)))
+(run / 'state.json').write_text(json.dumps(dict(runtime=mod['IDENTITY'],cwd=str(ws), mode='read-only', goal='g', tasks=[], planner=None, paused=False)))
 (run / 'session.json').write_text(json.dumps(dict(url='http://127.0.0.1:9', token='t', pid=1)))
 os.environ['CODEX_THREAD_ID'] = 'chat-25'
 mod['bind_run'](mod['chat_link'](ws), run)
 f = ws / 'f.txt'; f.write_text('hi')
 sent = []
-rpc = lambda s, route, body=None: dict(connection='ready', messages=[], paused=False) if route=='/state' else (sent.append(body) or dict(id='m1', status='queued', paused=False))
+rpc = lambda s, route, body=None: dict(panelIdentity=mod['IDENTITY'],connection='ready', messages=[], paused=False) if route=='/state' else (sent.append(body) or dict(id='m1', status='queued', paused=False))
 with patch.object(sys, 'argv', ['swarm', '--workspace', str(ws), '--resume-chat', '--continue-file', str(f), '--to', '@plan', '--no-open']), patch.dict(mod['main'].__globals__, request=rpc):
     mod['main']()
 print('SENT_ID:' + sent[0]['id'])
@@ -1360,12 +1366,21 @@ test('server reopening an interrupted plan retains staged mail for review, never
 
 test('status on disk identifies the loaded version as soon as a panel session exists', async () => {
   await withTmpDir('swarm-version-', async dir => {
-    const server = await startFakeServer(dir, {swarmVersion: '0.0.0'});
+    const server = await startFakeServer(dir, {});
     try {
       const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8'));
       assert.equal(server.initialState.swarmVersion, pkg.version);
     } finally {
       await server.stop();
     }
+  });
+});
+
+test('an inconsistent recorded version cannot be overwritten by the loaded engine',async()=>{
+  await withTmpDir('swarm-mixed-',async dir=>{
+    await assert.rejects(startFakeServer(dir,{swarmVersion:'0.0.0'}),/server failed/);
+    const run=path.join(dir,'run');
+    assert.equal(JSON.parse(fs.readFileSync(path.join(run,'state.json'))).swarmVersion,'0.0.0');
+    assert.equal(fs.existsSync(path.join(run,'session.json')),false);
   });
 });

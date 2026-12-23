@@ -14,7 +14,7 @@ with tempfile.TemporaryDirectory() as tmp, patch.dict('os.environ',CODEX_HOME=tm
     try: main()
     except SystemExit as e: assert 'InterruptedError' in str(e)
     else: raise AssertionError('launcher should surface unavailable listener')
-    s=json.loads(next(pathlib.Path(tmp).glob('work/codex-swarm/*/state.json')).read_text())
+    s=json.loads(next(pathlib.Path(tmp).glob('work/codex-swarm/.development/*/state.json')).read_text())
     assert s['turnBudget']==5 and s['parallelLimit']==2 and s['maxReworks']==0
 `;
  const run=spawnSync('python3',['-c',program,script],{encoding:'utf8'});
@@ -58,7 +58,7 @@ test('saved status distinguishes the gap between a finished verdict and its revi
 import json,sys,subprocess,tempfile,os,hashlib
 from pathlib import Path
 with tempfile.TemporaryDirectory() as d:
-    root=Path(d);run=root/'work'/'codex-swarm'/'one';run.mkdir(parents=True)
+    root=Path(d);run=root/'work'/'codex-swarm'/'.development'/'one';run.mkdir(parents=True)
     os.environ['CODEX_THREAD_ID']='review-gap'
     (run.parent/('.chat-'+hashlib.sha256(b'review-gap').hexdigest())).write_text('one')
     for stage in ['checking','reworking','passed','blocked','applied']:
@@ -79,7 +79,7 @@ test('review reservations are visible separately from used turns in both status 
 import json,sys,subprocess,tempfile,os,hashlib
 from pathlib import Path
 with tempfile.TemporaryDirectory() as d:
-    root=Path(d);run=root/'work'/'codex-swarm'/'one';run.mkdir(parents=True)
+    root=Path(d);run=root/'work'/'codex-swarm'/'.development'/'one';run.mkdir(parents=True)
     os.environ['CODEX_THREAD_ID']='review-reserve'
     (run.parent/('.chat-'+hashlib.sha256(b'review-reserve').hexdigest())).write_text('one')
     shortage={'pending':2,'needed':2,'reserved':2,'minimum':9,'recipients':['b','c']}

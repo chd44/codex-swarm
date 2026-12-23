@@ -39,6 +39,20 @@ function waitInfo(t,{byId,blocked,pending:waitingFor},paused){
   return {kind:reasons[0].kind,reasons,text:reasons.map(r=>r.text).join('；')};
 }
 
+function recoveryAdvice(t,wait,delivery){
+  if(t.status==='failed')return '执行失败 · '+(t.error||'未取得完整结果')+'。先核对记录和文件，再选择续做或重跑。';
+  if(t.status==='stopped')return '执行已中断 · 请先检查已保存的输出与文件，再选择恢复方式。';
+  if(activeTask(t)&&t.stalled||delivery?.stalled)
+    return '疑似停滞 · 超过活动时限，仍可能在执行。先查看动态，必要时停止并等待结束，避免重复派工。';
+  if(wait){
+    if(t.waiting?.kind==='disconnected')return '等待重新连接 · 请检查后端连接，暂时不要重复派工。';
+    const blocked=['blocked','budget','discarded'].includes(wait.kind);
+    return (blocked?'等待处理':'正常等待')+' · '+wait.text+
+      (blocked?'。请先处理上面的阻塞原因。':wait.kind==='paused'?'。准备好后恢复调度。':'。无需重复派工。');
+  }
+  return '';
+}
+
 function dependents(tasks){
   const children=new Map(tasks.map(t=>[t.id,[]]));
   for(const t of tasks)for(const id of t.dependencies||[])children.get(id)?.push(t);
@@ -47,7 +61,7 @@ function dependents(tasks){
 
 // Propagate terminal blockers once, including across shared paths and old cycles.
 // The caller supplies readiness for either a recorded frame or live execution.
-function dependencyView(tasks,ready,propagate=true){
+function dependencyView(tasks,ready,propagate=true,accepts=()=>false){
   const byId=new Map(tasks.map(t=>[t.id,t]));
   const complete=new Set(tasks.filter(ready).map(t=>t.id));
   const blocked=new Set();
@@ -57,10 +71,10 @@ function dependencyView(tasks,ready,propagate=true){
     if(blocked.size){
       const children=dependents(tasks);
       for(const id of blocked)for(const child of children.get(id))
-        if(child.status==='queued')blocked.add(child.id);
+        if(child.status==='queued'&&!accepts(child,id))blocked.add(child.id);
     }
   }
-  return {byId,blocked,pending:t=>(t.dependencies||[]).filter(id=>!complete.has(id))};
+  return {byId,blocked,pending:t=>(t.dependencies||[]).filter(id=>!complete.has(id)&&!accepts(t,id))};
 }
 
 // Visit each edge once, including when the roster is in reverse order.
@@ -101,4 +115,4 @@ function retryImpact(tasks,target,mail){
   return {affected,reset,running,involved,delivering,superseded,retained};
 }
 
-if(typeof module!=='undefined')module.exports={waitInfo,dependencyView,activeTask,chainOf,reservedRechecks,dependencyOrder,retryImpact};
+if(typeof module!=='undefined')module.exports={recoveryAdvice,waitInfo,dependencyView,activeTask,chainOf,reservedRechecks,dependencyOrder,retryImpact};

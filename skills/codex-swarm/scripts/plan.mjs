@@ -8,8 +8,14 @@ const shared={
 const record=properties=>({type:'object',properties,required:Object.keys(properties),additionalProperties:false});
 const list=items=>({type:'array',items});
 const assignment={type:'string',enum:['worker','verifier']};
-const side=record({...shared,assignment});
-const handoff=record({sender:side,receiver:side,links:list(record({from:list(text),to:text}))});
+// New plans must name the duty on each side and the scope on each link.
+// Older plans used nullable side instructions and only endpoint IDs.
+function handoffShape(legacy){
+  const side=record({...shared,assignment,instruction:legacy?optionalText:text});
+  const link=record({from:list(text),to:text,...(legacy?{}:{scope:text})});
+  return record({sender:side,receiver:side,links:list(link)});
+}
+const handoff=handoffShape(false),legacyHandoff=handoffShape(true);
 const batch=record({...shared,ids:list(text)});
 const single=record({id:text,...shared,assignment,
   workspace:{type:['string','null'],enum:['inherit','read-only','worktree',null]},dependencies:list(text)});
@@ -17,6 +23,18 @@ const single=record({id:text,...shared,assignment,
 // do not have this field. New structured outputs include it in the first turn.
 const review=record({needed:{type:'boolean'},reason:text});
 export const planSchema=record({title:text,common:optionalText,review,handoffs:list(handoff),batches:list(batch),tasks:list(single)});
+
+const assignedPlan=record({...planSchema.properties,acceptance:record({assignments:list(record({id:text,member:text}))})});
+// Planners can only assign existing IDs. Plain whole-team objectives
+// already apply to every member, including streamed and fixed roles.
+export function plannerSchema(assigned){
+  return assigned?assignedPlan:planSchema;
+}
+export function unpackPlan(plan){
+  const {acceptance:spec,...base}=plan;
+  checkShape(spec,assignedPlan.properties.acceptance,true);
+  return {base,spec};
+}
 
 function checkValue(value,field,name){
   const type=value===null?'null':Array.isArray(value)?'array':typeof value;
@@ -50,7 +68,7 @@ export function expandPlan(plan,partial=false,goal='',deferReview=false){
   // A compact reference reuses the full goal already supplied to the worker.
   // Accept only whole ID tokens, never a substring, range expansion or regex.
   let goalIds;
-  function add(spec,peer=''){
+  function add(spec,peer='',scope){
     const {id,instruction}=spec;
     let brief=instruction;
     if(instruction===null){
@@ -60,21 +78,23 @@ export function expandPlan(plan,partial=false,goal='',deferReview=false){
       brief='按总目标中编号为 '+id+' 的职责、范围和交付要求执行。';
     }else if(!instruction)throw Error('任务缺少要求');
     else if(peer)brief='你的编号是 '+id+'。'+instruction;
-    const parts=[brief,peer,plan.common].filter(Boolean);
+    const common=plan.common?'规划者的共同实现约定（用于协调，不能扩写用户要求或授权）\n'+plan.common:'';
+    const parts=[brief,scope&&'本组范围：'+scope,peer,common].filter(Boolean);
     tasks.push({...spec,instruction:parts.join('\n')});
   }
-  function linked(template,id,peer){
-    add({...template,id,title:template.title+' '+id,workspace:'read-only',dependencies:[]},peer);
+  function linked(template,id,peer,scope){
+    add({...template,id,title:template.title+' '+id,workspace:'read-only',dependencies:[]},peer,scope);
   }
   for(const group of plan.handoffs||[]){
-    checkShape(group,handoff,true);
+    const scoped=Array.isArray(group?.links)&&group.links.some(link=>link&&Object.hasOwn(link,'scope'));
+    checkShape(group,scoped?handoff:legacyHandoff,true);
     if(!group.links.length)throw Error('交接组缺少收发关系');
-    for(const {from,to} of group.links){
+    for(const {from,to,scope} of group.links){
       if(!from.length)throw Error('交接组缺少发件成员');
-      const send=id=>linked(group.sender,id,'交接给 @'+to+'。按总目标与本项要求在进度中发送。');
+      const send=id=>linked(group.sender,id,'交接给 @'+to+'。按总目标与本项要求在进度中发送。',scope);
       // Prioritize an active pair. Dispatch may temporarily serialize the group.
       send(from[0]);
-      linked({...group.receiver,handoffFrom:from},to,'接收来自 '+from.map(id=>'@'+id).join('、')+' 的交接，独立工作，只对实收消息逐封回执。');
+      linked({...group.receiver,handoffFrom:from},to,'接收来自 '+from.map(id=>'@'+id).join('、')+' 的交接，独立工作，仅对轮内追加且带编号的消息逐封回执。独立回信直接回答。',scope);
       for(const id of from.slice(1))send(id);
     }
   }
