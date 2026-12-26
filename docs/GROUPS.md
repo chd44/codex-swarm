@@ -1,4 +1,14 @@
-# 固定只读名单的分组调度（v2.3.3）
+# Grouped read-only work / 固定只读分组 · v2.3.3
+
+[Two warehouses / 两仓示例](DEMOS.md#handoff) · [Check a quote / 逐题复核](DEMOS.md#evidence) · [Restart cases / 中断处理](DEMOS.md#restart)
+
+A fixed read-only roster can contain up to 50 roles, including reviewers. An ordinary plan supports up to 20. Set concurrency separately. Ready groups take turns filling free slots. The scheduler skips roles with pending dependencies. A dependency delivers the upstream report without granting separate mail or tool permissions.
+
+The [example](demos/warehouse.mjs) uses two groups and five roles. For a live grouped CLI run, supply a complete `--fixed-plan` and `--task-contract` with `--strategy swarm --needs-review --workspace-only`, plus explicit `--max-parallel` and `--turn-budget` values. Reserve turns for the required communications. Each worker needs a primary question. A reviewer must check the aggregation step too.
+
+For multiple answers from one worker, match each registered question to a complete answer. Physical lines start at 1 and include blank lines. A correct line cannot make a partial quote valid. After an interruption, an unknown submission stays on hold. Local usage reports cannot determine final billing.
+
+## 分工、名额与交接
 
 分组只改变派工顺序。用户已指定的只读分工可在原有固定计划 JSON 中加入 groups 数组。每一组有唯一 id 和非空 members，成员按岗位编号登记，组内派发顺序按原 tasks 顺序。每个执行者和独立复核者必须恰好出现一次。汇总者仍是普通执行岗，使用原有 dependencies 接收上游结果，必须另有独立复核。
 
@@ -12,7 +22,7 @@
 
 每组最多先获得一个名额后轮到下一组。等待依赖的岗位暂时跳过，实际名额由原调度器统一核算。暂停、重试、运行中的回信和降载规则仍生效。最近取得名额的组会随运行记录保存。单个固定只读分组计划最多 50 岗。未分组的普通任务与写入任务仍最多 20 岗。岗位数与并发上限分开设置。
 
-当前仅验证了离线场景。模拟执行和复核回复不代表正式模型的正确性、费用或同时在线人数。日常版本未切换。
+[五岗离线示例](DEMOS.md#reproduce-v233)使用两个并发名额。两个组的执行岗先开始，汇总岗收到两份报告后才执行。
 
 ## 交接和重试 · build121
 
@@ -22,7 +32,7 @@
 
 暂停和调低并发限制不终止已提交任务。重开时对结果未知的请求保持停止，避免重复提交，依赖它的组继续等待。未提交且符合原恢复条件的空会话才重新排队。其他就绪组可正常使用可用名额。
 
-本阶段仅完成本地开发和离线验证。5、10、20、50 均是模拟名单人数，并非真实并发承诺。
+[分组回归](../tests/grouped-roster.test.mjs)覆盖 5、10、20、50 岗的模拟名单。岗位总数不能用来推断真实并发、模型质量或费用。
 
 ## v2.3.1 · 接回在途的只读结果
 

@@ -1,6 +1,8 @@
 # Review code before applying it · 合回前验收
 
-**[v1.9.4](https://github.com/chd44/codex-swarm/releases/tag/v1.9.4)**　[English](#workflow) · [中文](#使用方法) · [Eight-worker run / 八蜂实测](#eight-bees)
+**[v2.3.3](https://github.com/chd44/codex-swarm/releases/tag/v2.3.3)**　[English](#workflow) · [中文](#使用方法) · [Eight-worker run / 八蜂实测](#eight-bees)
+
+[Try per-question checks / 体验逐题复核](DEMOS.md#evidence) · [Source lines and handoffs / 引文行号与交接](GROUPS.md)
 
 ## 怎样验收
 

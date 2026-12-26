@@ -1,4 +1,120 @@
-# Codex Swarm · Replay gallery / 回放图集
+# Codex Swarm · v2.3.3 demos / 新版演示
+
+[English](../README.md) · [简体中文](../README.zh-CN.md) · [Dashboard / 看板](PANEL.md#screenshots) · [Earlier recordings / 历史实录](#pagination)
+
+<a id="offline"></a>
+
+## Try it offline / 离线体验
+
+**[Download the bilingual demo / 下载双语 HTML](https://github.com/chd44/codex-swarm/raw/refs/heads/main/docs/demos/codex-swarm-v2.3.3.html)** · [View source / 查看源码](demos/codex-swarm-v2.3.3.html)
+
+Open the saved HTML in a browser. If you see source code, use **Save link as** or **Download raw file** on the file page. Select a scene, scrub the timeline, or pick an answer to pause on the corresponding frame. Switch languages without losing your place. No network, account or model calls are required.
+
+用浏览器打开下载的 HTML。若浏览器直接显示源码，可右键「链接另存为」，或在文件页点 **Download raw file**。选一个场景，拖动时间条，或者直接选答案跳到判断结果。中英文切换会保留当前位置。全程离线，无需登录或消耗模型额度。
+
+| 12-second scenes / 每段 12 秒 | English | 中文 |
+| --- | --- | --- |
+| [Group handoff / 跨组交接](#handoff) | [GIF](media/v233-handoff-en.gif) | [动图](media/v233-handoff-zh.gif) |
+| [Evidence / 逐题复核](#evidence) | [GIF](media/v233-evidence-en.gif) | [动图](media/v233-evidence-zh.gif) |
+| [Restart / 中断恢复](#restart) | [GIF](media/v233-recovery-en.gif) | [动图](media/v233-recovery-zh.gif) |
+
+The animations use sample data and condensed timing. The first two illustrate the [offline warehouse example](demos/warehouse.mjs). The third compares independent recovery cases. For real dashboard layouts with the same sample data, see the [panel screenshots](PANEL.md#screenshots).
+
+三段动画均使用虚构数据，时间经过压缩。前两段对应[离线库存示例](demos/warehouse.mjs)，第三段比较三种独立的恢复情况。[看板截图](PANEL.md#screenshots)使用当前版本的界面和同一组示例数据。
+
+<a id="handoff"></a>
+
+## 01 · Two reports, one total / 两份报告，一次汇总
+
+![East reports 59 and West reports 38. A worker combines them into 97 and two reviewers check the reports.](media/v233-handoff-en.gif)
+
+**Five roles share two slots.** East and West start first. The total depends on both workers. Swarm includes the two results in the downstream assignment. No separate message is needed. The plan gives each group a reviewer.
+
+**5 个岗位共用 2 个名额。** 两仓先盘点。西组的汇总岗依赖两仓的报告，系统会自动把报告带入它的任务。无需额外发信。每组各有一名复核员。
+
+| Group / 组 | Worker / 执行 | Review / 复核 |
+| --- | --- | --- |
+| East / 东仓 | `east` reports capacity **84** and stock **59** / 报告库容和现货 | `east-check` checks both fields / 逐项确认 |
+| West / 西仓 | `west` reports **38**. `total` adds **59 + 38 = 97** / 盘点并跨组汇总 | `west-check` checks the West count and combined total / 检查西仓和总数 |
+
+The queen icon represents the fixed plan. It does not consume one of the five execution and review turns. [Scheduling rules](GROUPS.md)
+
+蜂后图标表示固定计划。示例的 5 轮执行与复核不另计规划轮次。[分组规则](GROUPS.md)
+
+<a id="evidence"></a>
+
+## 02 · Which line proves stock? / 哪一行能证明现货数？
+
+![An authentic quote from the wrong line fails. The complete stock field on line three matches.](media/v233-evidence-en.gif)
+
+The reviewer registers the questions before reading the report. East returned these three lines, including an empty second line.
+
+复核员先登记问题，再看东仓原答。两道题的回答顺序颠倒，中间还有一个空行。
+
+```text
+cap=84
+
+stock=59
+```
+
+| Evidence for stock / 现货引文 | Outcome / 结果 |
+| --- | --- |
+| `cap=84` · line 1 | Wrong field. A true statement about capacity cannot prove stock. / 库容答对了，题目却对错了。 |
+| `stock=59` · line 1 | Wrong line. The quote occurs on line 3. / 第 1 行没有这段原文。 |
+| `stock=5` · line 3 | Truncated value. / 少引了一位数字。 |
+| `stock=59` · line 3 | Correct field and complete quote. The reviewer still has to check the value. / 引文定位通过，数值仍需独立复算。 |
+
+<a id="restart"></a>
+
+## 03 · Did the request finish? / 断电后，请求完成了吗？
+
+![The local record determines whether to requeue, hold, or continue verification.](media/v233-recovery-en.gif)
+
+For a workspace-restricted read-only worker, inspect the local record before retrying. The three cases below are alternatives. A completed request never has to pass through all three.
+
+对限定工作区的只读执行岗，重跑前先检查本机记录。下表是三种不同情形，重启后按已有证据判断。
+
+| Local record / 本机记录 | Action / 处理 |
+| --- | --- |
+| Confirmed unsent / 确认从未发送 | An eligible unused reservation may return to the queue. / 符合条件的未使用预留可归队。 |
+| Sent with no final receipt / 已提交但无结束回执 | Hold the request and its dependants. Check the original service before retrying. / 请求与依赖它的任务等待核对。先查原服务，再决定是否重跑。 |
+| Verified final receipt and answer / 完整回执与答复均可核验 | Validate the original turn, task and permission scope, then resume eligible checks. / 核实原轮次、任务和权限范围，再继续符合条件的验收。 |
+
+A missing usage report cannot tell you whether a request was billed. Tool effects, writes and review decisions need separate confirmation. [Recovery details](GROUPS.md)
+
+没有用量回执时，仍然可能已计费。工具操作、写入和复核裁决需要单独核验。[恢复边界](GROUPS.md)
+
+<a id="reproduce-v233"></a>
+
+## Reproduce the checks / 离线复现
+
+Use Node.js 18+ from the current `main` checkout. The walkthrough was added after the v2.3.3 tag. The original release archives do not include the new demo files. No Codex login is required.
+
+使用 Node.js 18+，在当前 `main` 仓库根目录执行。演示在 v2.3.3 发布后补充，原安装包未包含新版演示文件。无需登录 Codex。
+
+```sh
+node docs/demos/warehouse.mjs
+node --test tests/grouped-roster.test.mjs tests/core-v2.test.mjs tests/reconcile.test.mjs tests/dispatch-journal.test.mjs
+```
+
+Expected warehouse output / 库存示例预期输出
+
+```text
+correct passed
+swapped blocked
+wrong-line blocked
+partial blocked
+```
+
+The demo checks dispatch order, handoff content, review outcomes and the final ledger with predefined replies. The tests exercise recovery with simulated requests. Neither result measures live model quality, latency or provider charges.
+
+示例用预设回复核验派工顺序、交接内容、复核结果与最终记录。测试用模拟请求验证中断恢复。两者都不能用于估计真实模型的质量、响应时间或扣费。
+
+---
+
+# Earlier versions / 历史版本
+
+The recordings below keep their original versions, methods and limitations. / 下方保留各版实录的原始版本号、制作方法与限制。
 
 <a id="pagination"></a>
 

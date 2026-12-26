@@ -1,53 +1,30 @@
 # Codex Swarm
 
-[Simplified Chinese](README.zh-CN.md) · [Quick start](#quick-start) · [Strategy guide](#choosing-a-strategy) · [Demos](docs/DEMOS.md) · [Changelog](CHANGELOG.md)
+[简体中文](README.zh-CN.md) · [Install](#quick-start) · [Try the demos](docs/DEMOS.md) · [Choose a strategy](#choosing-a-strategy) · [Changelog](CHANGELOG.md)
 
-**Give Codex a goal and review the changes before they land.** Codex Swarm keeps small tasks in your chat. For larger jobs, it can split the work across agents or have two independent reviewers check one fix.
+**Codex Swarm is a local skill that coordinates agents in one Codex chat.** Follow the bees on a pixel-art dashboard to see who owns each task, what they handed over and how it was checked. Small requests stay in your chat. For larger jobs, agents can work in parallel or independently test a single patch. You decide which changes reach your working copy.
 
-Follow the team in a local pixel-art dashboard. Each bee represents an agent. Select one to see its assignment, messages and code changes. You choose which reviewed patches to apply to your working copy.
+**[v2.3.3 · build132](https://github.com/chd44/codex-swarm/releases/tag/v2.3.3)** · [Skill ZIP](https://github.com/chd44/codex-swarm/releases/download/v2.3.3/codex-swarm-v2.3.3.zip) · [SHA-256](https://github.com/chd44/codex-swarm/releases/download/v2.3.3/SHA256SUMS.txt) · [Interactive demo ↓](https://github.com/chd44/codex-swarm/raw/refs/heads/main/docs/demos/codex-swarm-v2.3.3.html)
 
-**[v2.3.3 · build132](https://github.com/chd44/codex-swarm/releases/tag/v2.3.3)** · [Download the skill ZIP](https://github.com/chd44/codex-swarm/releases/download/v2.3.3/codex-swarm-v2.3.3.zip) · [Install](#quick-start) · [SHA-256 checksums](https://github.com/chd44/codex-swarm/releases/download/v2.3.3/SHA256SUMS.txt)
+## How many units can ship?
+
+East has **59** units on hand and room for 84. West has **38**. With five roles sharing two slots, both warehouses report first. A third worker receives both reports and adds **59 + 38 = 97**. Two reviewers check the source fields and the total.
+
+![Illustrated v2.3.3 handoff. East and West send their stock counts to a worker, then both groups finish independent checks.](docs/media/v233-handoff-en.gif)
+
+[Check a quote (GIF)](docs/media/v233-evidence-en.gif) · [Restart scenarios (GIF)](docs/media/v233-recovery-en.gif) · [Inspect the dashboard](docs/PANEL.md#screenshots) · [Run the example with Node](docs/DEMOS.md#reproduce-v233)
+
+The animation illustrates a local simulation. The [example](docs/demos/warehouse.mjs) runs the v2.3.3 scheduler and review checks with fixed replies. Open the downloaded HTML in a browser to try different answers without signing in or spending model credits.
 
 ## What's new in v2.3.3
 
-- **Review several answers from one worker.** A reviewer can cite the physical line in the original answer. When a worker handles several questions, Swarm checks the label or question ID against the citation, even when the answers arrive in a different order.
-- **Hand work across groups.** A fixed read-only roster can split work into groups. Downstream roles receive their assigned reports automatically. Each reviewer registers the questions before receiving the reports.
-- **Resume with local evidence.** Worker sessions are temporary. Swarm uses local receipts to recover eligible read-only work and holds uncertain submissions for review. A missing usage record cannot establish whether a request was billed.
-- **Reduce repeated context.** Similar read-only assignments share a compact task description. Each worker retains its own instructions. Actual cache reuse varies.
-
-[Grouped schedules, recovery and citations](docs/GROUPS.md) · [Review guide](docs/REVIEW.md)
-
-## Who works on your request?
-
-| Ask Codex to… | What happens |
+| Question | How to check it |
 | --- | --- |
-| Rewrite a login error message | **Direct** · The current chat edits and checks the copy without starting a team. |
-| Fix duplicate charges after a reconnect | **One writer, two independent checks** · A fresh session tries to break the fix. Another runs the project's regression tests on the same snapshot. |
-| Build two storage adapters for the same API | **Parallel development** · If both adapters can be built independently and enough slots are available, the coordinator (the queen) gives each writer a separate Git worktree. Reviewers can test both changes together. |
+| [When does the next group start?](docs/DEMOS.md#handoff) | Each worker declares the reports it needs. Unrelated groups can use free slots while a dependency is pending. A fixed, read-only grouped plan can have up to 50 roles. Concurrency is set separately. |
+| [Can a real quote support the wrong answer?](docs/DEMOS.md#evidence) | Yes. The reviewer registers the questions before seeing the report. Swarm checks the label, quoted value and, when supplied, the physical line. Swarm rejects a truncated value even on the correct line. |
+| [What happens after a restart?](docs/DEMOS.md#restart) | Eligible read-only work can resume from a complete local receipt. An uncertain submission stays on hold. A missing usage report cannot establish whether the provider charged you. |
 
-Try a read-only run to see how one agent checks another's findings. Live runs use your Codex account quota.
-
-```text
-$codex-swarm Find one edge case this project is likely to miss. Have another agent verify it independently. Include file locations and reproduction steps. Keep the project read-only.
-```
-
-## Recorded demo from v1.9.4 · Why is there a second page?
-
-With ten results per page, a search that returns exactly ten results should show one page. The original code showed two.
-
-One agent fixed the bug in a separate Git worktree. A second checked 14,900 inputs against an exact integer calculation. A third reran the existing tests. **All 8 tests passed, up from 5.** Both reviewers checked the same revision, and the original working copy stayed untouched.
-
-![v1.9.4 animated replay of the writer sending code to two reviewers and receiving both approvals](docs/media/v194-en.gif)
-
-[Download the bilingual walkthrough](https://github.com/chd44/codex-swarm/releases/download/v1.9.4/codex-swarm-1.9.4.html) · [Reproduce the run](docs/DEMOS.md#pagination) · [Review rules](docs/REVIEW.md)
-
-The dashboard uses Chinese labels. See the [English guide to panel controls and commands](docs/PANEL.md) for screenshots and exact wording.
-
-## When a task stalls
-
-- **Can the browser start?** One worker checks the shared browser setup before others in the group begin.
-- **Can the next task proceed?** A worker reporting blocked or partial work holds up dependent tasks. Follow-up messages stay separate from formal review decisions.
-- **What will a retry reset?** Open **Choose model and retry** to preview affected tasks, cleared results and estimated extra turns. Cancel to leave the run unchanged.
+Each worker gets its own instructions. Swarm condenses repeated text when it can preserve the original requirements. Cache reuse varies. See [group scheduling and recovery](docs/GROUPS.md) and [independent review](docs/REVIEW.md).
 
 ## Quick start
 
@@ -94,11 +71,33 @@ python3 ~/.agents/skills/codex-swarm/scripts/swarm.py --version
 
 If you installed elsewhere, use that skill’s directory. Open a new chat. If the skill is missing, restart Codex and check for duplicate copies. Run `node --version`, `python3 --version`, `codex login status` and `codex app-server --help` in the same environment. On Windows, run all steps inside WSL.
 
+**Preview a plan without spending quota.** After installing the ZIP, run this from the project directory. Two independent, substantial tasks should select `swarm`. This command starts no workers.
+
+```sh
+python3 ~/.agents/skills/codex-swarm/scripts/swarm.py --explain-route --parallel-units 2 --heavy-units 2 --needs-review
+```
+
 **Try it in Codex.** Type `$`, select **Codex Swarm** and describe your goal. For a first run, try the [read-only example](#who-works-on-your-request). Open the watch link to follow assignments and replies.
 
 You can also use [Antigravity or the CLI](#ways-to-run).
 
-The following terminal examples run from a source checkout. For a standalone installation, use the installed skill’s `scripts/swarm.py` path instead.
+## Who works on your request?
+
+| Ask Codex to… | What happens |
+| --- | --- |
+| Rewrite a login error message | **Direct** · The current chat edits and checks the copy without starting a team. |
+| Fix duplicate charges after a reconnect | **One writer, two independent checks** · A fresh session tries to break the fix. Another runs the project's regression tests on the same snapshot. |
+| Build two storage adapters for the same API | **Parallel development** · If both adapters can be built independently and enough slots are available, the coordinator (the queen) gives each writer a separate Git worktree. Reviewers can test both changes together. |
+
+Try a read-only run to see how one agent checks another's findings. Live runs use your Codex account quota.
+
+```text
+$codex-swarm Find one edge case this project is likely to miss. Have another agent verify it independently. Include file locations and reproduction steps. Keep the project read-only.
+```
+
+### From the terminal
+
+These commands use model quota and run from a source checkout. For a standalone installation, use the installed skill’s `scripts/swarm.py` path instead.
 
 **Read-only tour.** Two members inspect the checkout and a third collects their findings.
 
@@ -175,7 +174,7 @@ One writer starts at Git HEAD. Two fresh sessions check the same snapshot in ord
 
 ## Follow a handoff
 
-Open **Hive and replay** to follow the writer and both reviewers. Return to **Overview** to check the snapshot, then open **Diff** on the writer. [Walkthrough and earlier runs](docs/DEMOS.md)
+Open **Hive and replay** to follow the writer and both reviewers. Return to **Overview** to check the snapshot, then open **Diff** on the writer. [v2.3.3 examples](docs/DEMOS.md#offline) · [Recorded pagination fix from v1.9.4](docs/DEMOS.md#pagination)
 
 ## Dispatch during planning
 
@@ -189,6 +188,12 @@ Open **Hive and replay** to follow the writer and both reviewers. Return to **Ov
 - Writes and dependent tasks wait for the complete plan. Clients without a streaming final answer fall back to full-plan validation. The panel indicates when the roster is still growing.
 - Early reads count toward usage. An interrupted or inconsistent plan stops pending work and keeps earlier deliveries in the timeline. Let active reads finish or stop them before explicitly retrying the queen. Replanning can consume additional turns.
 
+## When a task stalls
+
+- **Can the browser start?** One worker checks the shared browser setup before others in the group begin.
+- **Can the next task proceed?** A worker reporting blocked or partial work holds up dependent tasks. Follow-up messages stay separate from formal review decisions.
+- **What will a retry reset?** Open **Choose model and retry** to preview affected tasks, cleared results and estimated extra turns. Cancel to leave the run unchanged.
+
 ## Message delivery and recovery
 
 Workers report blocked, partial or failed work and requests for help on the first line of their response. Resolve the issue before retrying. A pilot checks shared browser prerequisites before matching workers start. Review verdicts remain separate from later replies. Resend rejected coordinator mail after recovery. Check evidence before repeating an unacknowledged request. Live coordinator follow-ups omit unchanged summaries and reload them on session restore.
@@ -199,7 +204,7 @@ Workers report blocked, partial or failed work and requests for help on the firs
 
 ## Automatic dispatch and replay
 
-- The queen sizes the team around independent work, up to 20 workers. For a release check, workers can review install instructions, packaging and test coverage in parallel. High-risk conclusions get priority for an independent check using a different method. A single check can use one worker. There are no preset staffing tiers. Additional workers can cost more and take longer. Actual concurrency depends on dependencies, the account and the service.
+- Free planning supports up to 20 roles. A fixed read-only grouped plan can have up to 50 roles with a separate concurrency limit. For a release check, workers can review install instructions, packaging and test coverage in parallel. High-risk conclusions get priority for an independent check using a different method. A single check can use one worker. There are no preset staffing tiers. Additional workers can cost more and take longer. Actual concurrency depends on dependencies, the account and the service.
 - Read-only workers and separate Git checkouts can run in parallel. Writers and replies sharing one directory take turns. Outside Git, ordinary worktree requests use the shared directory. A writer with snapshot verification requires a Git commit and stops before falling back to shared writes.
 - A worker may end its delivery with a [request for a read-only helper](docs/PANEL.md#worker-messages). The queen can approve one extra read-only verifier for each original worker. Its downstream tasks wait for the review. Verifiers added this way cannot request another helper.
 - Use **Usage limits** in the manager or start a run with `--max-parallel N` or `--turn-budget N`. Blank fields restore automatic dispatch. Every attempt to launch a worker, rerun, helper or independent reply counts as a turn. Initial planning and steering an active turn are excluded. The limit counts turns. Billing depends on your Codex account. Lowering a limit leaves existing work running.
@@ -246,10 +251,13 @@ The source installer preserves existing installations. To upgrade a linked check
 
 ### Operating a run
 
-- Add members by short ID or dispatch a batch by goal or count. The planner supports up to 20 workers. The queen chooses the team size for each goal.
+- Add members by short ID or dispatch a batch on an ordinary run. Fixed grouped rosters stay locked after launch.
 - A new hive inherits the invoking Codex chat’s indexed model and reasoning effort when available. The panel shows “Use the default Swarm model” when the chat model is missing or unavailable. If only its effort is missing or unsupported, the queen keeps the model and uses its default effort. The queen assigns a supported model and effort per task. You can override both when editing or retrying a member. For the fallback model, `--default-model ID` overrides `CODEX_SWARM_DEFAULT_MODEL`. An unavailable preference falls back to the reported default, then the first available model. A completed member can switch models for future replies.
 - For a verifier to read the writer’s files, use [snapshot review](docs/REVIEW.md). Uncommitted work in the main checkout and ignored files are excluded. Discard a worktree only when you can delete its remaining files.
 - `python3 scripts/swarm.py --status RUN_DIRECTORY` reads saved state. `--resume RUN_DIRECTORY` reopens the run. Closing the service retains state and worktrees. A stall warning appears after 180 seconds without activity by default. `--stall-seconds` changes the threshold for a new run.
+
+<details>
+<summary>Advanced reference · storage, diagnostics, usage and backend sleep</summary>
 
 ### Workspace storage (v1.8.0)
 
@@ -298,6 +306,8 @@ Visible manager and watch pages renew their own panel. Hidden tabs and the open 
 
 **Upgrading and recovery.** New runs select a service by channel and engine identity. Existing runs keep their working directories and permissions. Find a run with `--history` and inspect it with `--open-history ID`. Use the original version and channel to continue work. Dispatch stops if the launcher cannot verify the original engine. Keep the old installation, runtime snapshots and unapplied worktrees.
 
+</details>
+
 ## Local data and permissions
 
 The launcher keeps its private listener registration under `$CODEX_HOME/codex-swarm/panel-shared/`. Keep those credentials and each run’s `session.json` private. Use a Codex CLI login saved under that home. The shared listener starts with a limited system environment. Project-specific shell variables, including API keys supplied only in the terminal, are not forwarded. Each hive uses its own launch path and chat ID. Select tool versions before starting a hive. The queen, workers and restored conversations use non-login shells so login profiles do not reorder the search path. Hives with write access to the same folder can still edit the same files.
@@ -321,7 +331,7 @@ Unit tests use disposable Git repositories and simulated Codex events. The CI ma
 
 ## Roadmap
 
-These next steps are proposed in priority order.
+These ideas have no scheduled release.
 
 | Target | Work | Acceptance criteria |
 | --- | --- | --- |

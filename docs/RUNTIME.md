@@ -1,4 +1,6 @@
-# build81 本机运行隔离
+# Runtime isolation / 本机运行隔离 · v2.3.3
+
+Keep the original installation and project history when upgrading. A release ZIP and a Git checkout use different runtime channels. An entry in history is not a guarantee that a different version can resume it. [Installation](../README.md#quick-start) · [中断恢复](DEMOS.md#restart)
 
 开发目录默认使用 development。只有显式以 scripts/package_release.py 的 --release-channel 选项构建的发布包标记为 release。CODEX_SWARM_TEST=1 将任一入口限制到 test。三者的运行目录和聊天绑定分别位于项目 work/codex-swarm 下的同名隐藏子目录。旧根目录可查历史，不自动重绑或迁移。
 

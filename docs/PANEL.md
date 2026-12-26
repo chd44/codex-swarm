@@ -2,7 +2,7 @@
 
 [Back to the English guide](../README.md) · [简体中文](../README.zh-CN.md)
 
-The v1.9.4 dashboard uses Chinese labels. Match the English descriptions in the guide to the controls below.
+The v2.3.3 dashboard uses Chinese labels. Match the English descriptions in the guide to the controls below.
 
 | English guide | Dashboard |
 | --- | --- |
@@ -69,6 +69,24 @@ Workers can start a report with `[环境受阻]` (blocked by the environment), `
 The live graph spaces arrivals at the same recipient without delaying message delivery. Dense historical paths fade until hovered or focused. Dark green nodes show who is working and the badge names the activity.
 
 ## Screenshots
+
+### v2.3.3 · Two warehouses / 两仓盘点
+
+These are screenshots of the v2.3.3 dashboard with an offline [sample plan](demos/warehouse.mjs). The connection indicator and replies come from the fixture. The fixed planner appears alongside five assigned roles. Only two roles can run at once.
+
+截图来自 v2.3.3 看板。连接状态和回复由[本地模拟](demos/warehouse.mjs)提供。看板成员包括固定分工的蜂后和 5 个岗位，同时最多执行 2 个岗位。
+
+**Overview / 总览** · The hive shows who received work. The list shows which checks passed. / 蜂巢显示派工，右侧成员列表显示复核结果。
+
+![v2.3.3 overview with two groups and a two-slot limit](media/v233-overview.png)
+
+**Review details / 复核详情** · Select the East reviewer. The two entries link stock and capacity to separate answers from the same worker. / 选择东仓复核员，查看同一工蜂的现货和库容分别对应哪条证据。
+
+![v2.3.3 reviewer matches stock=59 and cap=84 to separate questions](media/v233-review.png)
+
+[Try the interactive example / 打开交互示例](DEMOS.md#offline)
+
+### v1.9.4 · Historical pagination review / 历史分页验收
 
 ![Review overview](media/v194-overview.png)
 ![Retry impact](media/v194-retry.png)
