@@ -13,6 +13,7 @@ function projection(s){
   }
   const tasks=s.tasks||[],audit=s.projectAudit;
   const recovery={
+    ...(s.drain?{serviceInterruptions:s.drain.count}:{}),
     restored:tasks.reduce((sum,t)=>sum+(t.restorations?.length||0),0),
     reworks:tasks.reduce((sum,t)=>sum+(t.reworkCount||0),0),
     disputes:audit?.history?.filter(row=>row.conflict).length||0,
@@ -21,6 +22,8 @@ function projection(s){
     retryRecorded:!!s.timeline?.some(item=>item.kind==='retry')
   };
   put('run',{core:coreId,goal:s.contractVersion,recovery,
+    ...(s.drain?{drain:digest(s.drain)}:{}),
+    ...(s.fixedPlan?.groups?{lastDispatchGroup:s.lastDispatchGroup??null}:{}),
     ...(s.workspaceOnly?{workspaceOnly:true,profiles:digest(s.workspaceReceipts||[])}:{}),plan:s.acceptance?.revision,paused:!!s.paused,
     turns:s.turnsUsed??0,limit:s.turnBudget??null,parallel:s.parallelLimit??null,
     outstanding:!!(s.pendingProgress?.length||s.unsent?.length),pending:digest([s.pendingProgress||[],s.unsent||[],s.cooldownUntil,s.recoveryLimit,s.maxReworks,s.usage,s.operationLog])});
@@ -28,7 +31,7 @@ function projection(s){
   for(const t of [s.planner,...s.tasks].filter(Boolean)){
     const live=['starting','running','stopping'].includes(t.status);
     put('member/'+t.id,{state:t.status,turn:t.turn??null,review:reviewStage(t),gate:t.acceptance?.stage??null,
-      ready:deliveryReady(t),stamp:digest([t.projectTrace,t.effectiveModel,t.continuation,t.primaryOperations,t.operationConflict,t.requestState,t.prepared,t.restorations,t.thread,t.dependencies,t.checkKind,t.reviewOf,t.phase,t.role,t.mailModel,t.mailThread,t.codeSources,t.reportSources,t.assignment,t.workspace,t.instruction,t.model,t.effort,
+      ready:deliveryReady(t),stamp:digest([...(t.unsubmittedThreads?[t.unsubmittedThreads]:[]),...(t.planningBaseline?[t.planningBaseline]:[]),t.projectTrace,t.effectiveModel,t.continuation,t.primaryOperations,t.operationConflict,t.requestState,t.prepared,t.restorations,t.thread,t.dependencies,t.checkKind,t.reviewOf,t.phase,t.role,t.mailModel,t.mailThread,t.codeSources,t.reportSources,t.assignment,t.workspace,t.instruction,t.model,t.effort,
         t.worktree?.base,t.worktree?.path,t.worktree?.appliedTree,...(t.worktree?.registry?[t.worktree.registry]:[]),t.recheckReserved,t.localRepair,t.evidenceRepair,
         live?null:t.result,t.snapshot,t.checkEvidence,t.verdict,t.acceptance])});
   }

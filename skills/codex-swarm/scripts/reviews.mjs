@@ -9,7 +9,7 @@ import {reviewConsumed,reviewStage,deliveryReady,matchesCommand} from './review-
 import fs from 'node:fs';
 import path from 'node:path';
 import {requiredDispatch} from './review-evidence.mjs';
-import {reviewVersion,verifyScope,linkedScope,independentQuestions,extractQuestions,projectClaims} from './acceptance.mjs';
+import {reviewVersion,verifyScope,linkedScope,independentQuestions,extractQuestions,projectClaims,byPassage,bindPassages} from './acceptance.mjs';
 import {makeSnapshot, jointSnapshot, reportStamp, checkJoint, snapshotCwd, worktreeDiff, reviewFileCount} from './worktrees.mjs';
 
 export function checkReworks(n){
@@ -397,9 +397,10 @@ export class Reviews {
     if(!Array.isArray(contextRefs)||conflicts.size||remaining.size)
       throw Error('请将本组原文完整分类。主问题与其余各类段号互斥。'+
         '未覆盖 '+JSON.stringify([...remaining])+'，重复、冲突或越组 '+JSON.stringify([...conflicts])+'。请按本组原文独立复查后整组提交。');
+    const blind=byPassage(this.s,t);
+    this.validateInputs(t);
+    const entries=extractQuestions(t,questions,blind);
     if(!snap.discovery.questions){
-      this.validateInputs(t);
-      const entries=extractQuestions(t,questions);
       const seen=new Map();
       for(const {ref,quote} of entries){
         if(seen.has(ref)){
@@ -416,7 +417,7 @@ export class Reviews {
         seen.set(ref,quote);
       }
     }
-    this.lockQuestions(t,questions);
+    this.lockQuestions(t,blind?bindPassages(this.s,t,entries):questions);
     this.splitDrafts.delete(snap);
   }
   lockQuestions(t,questions){

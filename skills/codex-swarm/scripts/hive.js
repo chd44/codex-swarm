@@ -122,8 +122,10 @@ function retryPreview(s,id){
     ['queued','delivering','delivered','handled','failed','superseded'].includes(m.status))?s.messages:null;
   if(!mail)cautions.push('缺少完整的留言状态，暂时无法核对投递。');
 
-  const impact=retryImpact(tasks,target,mail||[]);
+  const impact=retryImpact(tasks,target,mail||[],s.fixedPlan?.groups);
   if(!impact)return unknown('任务编号或依赖关系无法核对，请刷新后再看。');
+  const risk=retryRisk(s,plan?[target,...tasks]:impact.reset);
+  if(risk.length)cautions.push('原请求的结果和费用待核对，重新提交可能再次扣费。涉及 '+risk.map(i=>label(i===target.id?target:members.get(i))).join('、'));
   if(impact.delivering)blockers.push('请等相关成员处理完当前留言。');
   if(plan){
     if(tasks.length&&!planner.streaming)blockers.push('已有执行计划，不能直接重新分工。');
@@ -512,14 +514,18 @@ function sectionHead(text,count){
 }
 
 // ── Member card (overview and member list share it) ──────────────────────
-function displayStatus(b,status){
+function displayStatus(b,status,t){
+  const kind=cursor===null && t?.status==='queued' && t.waiting?.kind;
+  if(kind==='projectBlocked')return {tone:'bad',label:'项目复核受阻'};
+  if(kind==='projectClarify')return {tone:'wait',label:'待确认'};
+  if(kind==='projectReview')return {tone:'wait',label:'项目复核中'};
   const tone=b.active?'busy':b.stalled?'bad':b.hold?'wait':TONE[status]||'idle';
   const label=b.active||b.hold?b.label:statuses[status]||status;
   return {tone,label};
 }
 function memberCard(t,rows,full,roster,b){
   const live=cursor===null,status=roster.status.get(t.id);
-  const {tone,label}=displayStatus(b,status);
+  const {tone,label}=displayStatus(b,status,t);
   const stale=live&&syncLost();
   const card=element('div','member tone-'+tone);card.dataset.member=t.id;
   card.style.setProperty('--tint',ROLES[roleOf(t)][2]);
@@ -572,7 +578,7 @@ function comb(bees,roster,people){
   const workers=bees.filter(t=>t.id!=='@plan');
   for(const t of bees){
     const b=people.get(t.id),status=roster.status.get(t.id);
-    const {tone,label}=displayStatus(b,status);
+    const {tone,label}=displayStatus(b,status,t);
     if(t.id!=='@plan')tally[tone]++;
     const mark=memberMark(t.id);
     const cell=keyed(button('',()=>choose(t),'cell tone-'+tone+(selected===t.id?' chosen':'')),'cell:'+t.id);
@@ -1674,9 +1680,32 @@ function usageRow(id,task,member,total,key,open){
 }
 function drawUsage(){
   const root=$('usageReport'),u=state.usage;
+  const pending=(u?.cursors||[]).filter(c=>c.request?.state==='unknown');
+  const warning=()=>{
+    const checks=(u?.cursors||[]).filter(c=>c.request?.provider);
+    const conflicts=(u?.cursors||[]).filter(c=>c.request?.conflict);
+    if(conflicts.length)root.append(element('p','usageWarning','响应编号或用量冲突，请核对 '+conflicts.map(c=>c.id).join('、')));
+    if(checks.length){
+      const details=element('details','usageWarning');
+      details.append(element('summary','','已核对 '+checks.length+' 个原请求。会话估算不代表实际扣费次数'));
+      const labels={unavailable:'未返回',completed:'已结束',failed:'失败',inProgress:'执行中',interrupted:'中断',
+        mismatch:'不匹配',ambiguous:'无法确定',invalid:'数据异常'};
+      for(const c of checks){
+        const {status,account}=c.request.provider;
+        const cost=account.status==='estimate'?'估算 '+account.creditsMicros/1e6+' 积分'+
+          (account.comparison==='different'?'，用量与本地不一致':''):'用量'+(labels[account.status]||'未知');
+        details.append(element('p','',c.id+' · 轮次'+(labels[status]||'未确认')+' · '+cost));
+      }
+      root.append(details);
+    }
+    if(!pending.length)return;
+    const empty=pending.filter(c=>c.waiting).length;
+    root.append(element('p','usageWarning','中断待核对 '+pending.length+' 轮，其中 '+empty+' 轮暂无用量，'+
+      (pending.length-empty)+' 轮仅有部分用量。重跑可能再次扣费。岗位 '+pending.map(c=>c.id).join('、')));
+  };
   if(!u?.total.totalTokens){
     root.replaceChildren(element('p','empty',u?.missing?'等待 Codex 回传用量。':'暂无用量记录。旧版任务无法补算。'));
-    return;
+    warning();return;
   }
   const total=u.total,key=priced(total)?usageMode:'totalTokens',cost=key==='credits';
   const open=new Set([...root.querySelectorAll('details[open]')].map(d=>d.dataset.key));
@@ -1693,6 +1722,7 @@ function drawUsage(){
     }
     toolbar.append(element('h2','','用量概览'),toggle);
     root.append(toolbar,usageSummary(u,key,open));
+    warning();
     if(u.legacy)root.append(element('p','usageWarning','旧记录缺少用量，仅汇总升级后收到的数据。'));
     if(u.missing)root.append(element('p','usageWarning',u.missing+' 轮尚未收到用量，当前合计可能偏低。'));
     if(total.unpricedTokens)root.append(element('p','usageWarning',tokenNumber.format(total.unpricedTokens)+' 个 Token 缺少单价，积分和积分占比仅计算有单价的部分。'));

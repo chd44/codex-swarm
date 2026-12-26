@@ -6,15 +6,16 @@
 
 Follow the team in a local pixel-art dashboard. Each bee represents an agent. Select one to see its assignment, messages and code changes. You choose which reviewed patches to apply to your working copy.
 
-**[v2.2.0 · build112](https://github.com/chd44/codex-swarm/releases/tag/v2.2.0)** · [Download the skill ZIP](https://github.com/chd44/codex-swarm/releases/download/v2.2.0/codex-swarm-v2.2.0.zip) · [Install](#quick-start) · [SHA-256 checksums](https://github.com/chd44/codex-swarm/releases/download/v2.2.0/SHA256SUMS.txt)
+**[v2.3.3 · build132](https://github.com/chd44/codex-swarm/releases/tag/v2.3.3)** · [Download the skill ZIP](https://github.com/chd44/codex-swarm/releases/download/v2.3.3/codex-swarm-v2.3.3.zip) · [Install](#quick-start) · [SHA-256 checksums](https://github.com/chd44/codex-swarm/releases/download/v2.3.3/SHA256SUMS.txt)
 
-## What changed in v2.2?
+## What's new in v2.3.3
 
-Suppose two agents work on import and export. The import test fails. With [project review](docs/PROJECT-REVIEW.md) configured for repairs, Swarm can send the failure back to the responsible writer, keep the export work and repeat only the affected checks. The run records whether it passed on the first attempt or after a repair.
+- **Review several answers from one worker.** A reviewer can cite the physical line in the original answer. When a worker handles several questions, Swarm checks the label or question ID against the citation, even when the answers arrive in a different order.
+- **Hand work across groups.** A fixed read-only roster can split work into groups. Downstream roles receive their assigned reports automatically. Each reviewer registers the questions before receiving the reports.
+- **Resume with local evidence.** Worker sessions are temporary. Swarm uses local receipts to recover eligible read-only work and holds uncertain submissions for review. A missing usage record cannot establish whether a request was billed.
+- **Reduce repeated context.** Similar read-only assignments share a compact task description. Each worker retains its own instructions. Actual cache reuse varies.
 
-- **Recovery after a disconnect.** Swarm can requeue eligible read-only work within budget when it can confirm the request was never sent. Uncertain delivery stops automatic resubmission.
-- **Source checks.** Mark text that must be copied exactly. Final reviewers can trace numeric rankings and totals back to rows in the original CSV or TSV files.
-- **Workspace access.** Start a new run with [`--workspace-only`](#limit-a-new-run-to-its-workspace) to restrict which files its tools can access.
+[Grouped schedules, recovery and citations](docs/GROUPS.md) · [Review guide](docs/REVIEW.md)
 
 ## Who works on your request?
 
@@ -54,34 +55,34 @@ You need macOS, Linux or WSL, Node.js 18+, Python 3.10+ and a signed-in Codex CL
 
 **Use the release ZIP for everyday work.** Before upgrading, [check the current installation](#ways-to-run), back up the previous skill outside the discovery directory and keep the project’s `work/codex-swarm/` history. Finish active runs with their original version. Choose one installation method to avoid duplicate entries.
 
-1. Download the [v2.2.0 skill ZIP](https://github.com/chd44/codex-swarm/releases/download/v2.2.0/codex-swarm-v2.2.0.zip) and [SHA256SUMS.txt](https://github.com/chd44/codex-swarm/releases/download/v2.2.0/SHA256SUMS.txt). In the download directory, compare the output of the command below with the ZIP entry in the checksum file.
+1. Download the [v2.3.3 skill ZIP](https://github.com/chd44/codex-swarm/releases/download/v2.3.3/codex-swarm-v2.3.3.zip) and [SHA256SUMS.txt](https://github.com/chd44/codex-swarm/releases/download/v2.3.3/SHA256SUMS.txt). In the download directory, compare the output of the command below with the ZIP entry in the checksum file.
 2. Extract the single `codex-swarm` folder into `~/.agents/skills/`. Check that `~/.agents/skills/codex-swarm/SKILL.md` exists.
 3. Check the version below, then open a new Codex chat and type `$codex-swarm`.
 
 ```sh
-shasum -a 256 codex-swarm-v2.2.0.zip
+shasum -a 256 codex-swarm-v2.3.3.zip
 ```
 
-The [full distribution](https://github.com/chd44/codex-swarm/releases/download/v2.2.0/codex-swarm-v2.2.0.tar.gz) also uses the release channel. For the full source and tests, extract it, enter `codex-swarm-v2.2.0`, run `python3 install.py codex` and keep that directory in place.
+The [full distribution](https://github.com/chd44/codex-swarm/releases/download/v2.3.3/codex-swarm-v2.3.3.tar.gz) also uses the release channel. For the full source and tests, extract it, enter `codex-swarm-v2.3.3`, run `python3 install.py codex` and keep that directory in place.
 
 <details>
-<summary>Install v2.2.0 from the Git tag (development channel)</summary>
+<summary>Install v2.3.3 from the Git tag (development channel)</summary>
 
 The skill installer and a Git clone both use the repository source. The development and release channels keep separate histories and chat bindings. See [runtime isolation](docs/RUNTIME.md).
 
-> Use $skill-installer to install https://github.com/chd44/codex-swarm/tree/v2.2.0/skills/codex-swarm
+> Use $skill-installer to install https://github.com/chd44/codex-swarm/tree/v2.3.3/skills/codex-swarm
 
 Alternatively, run the commands below. Keep the checkout in place because the installer links to it.
 
 ```sh
-git clone --depth 1 --branch v2.2.0 https://github.com/chd44/codex-swarm.git
+git clone --depth 1 --branch v2.3.3 https://github.com/chd44/codex-swarm.git
 cd codex-swarm
 python3 install.py codex
 ```
 
 </details>
 
-**Check your installation.** Run the command that matches your install method. It should print `codex-swarm 2.2.0` without starting any workers. This checks the launcher version. An open panel may still be running an older compatible version.
+**Check your installation.** Run the command that matches your install method. It should print `codex-swarm 2.3.3` without starting any workers. This checks the launcher version. An open panel may still be running an older compatible version.
 
 ```sh
 # Skill installer, using its default destination

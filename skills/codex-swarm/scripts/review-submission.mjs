@@ -16,6 +16,42 @@ function primaryAnswer(row,items){
   const body=row.pieces[0].text;
   if(typeof body==='string'&&body.trim())return body;
 }
+// Check the actual excerpt before expanding a line reference. Containment
+// alone would let "5" stand for "54", or part of an identifier for its value.
+export function wholeExcerpt(text,quote){
+  if(typeof quote!=='string'||!quote.trim())return false;
+  const start=text.indexOf(quote),end=start+quote.length;
+  if(start<0)return false;
+  if(text===quote)return true;
+  // Check just the two cuts. A number may be inside a sentence without
+  // spaces. Keep its sign, decimal/group separators, exponent and suffix.
+  const numbers=/[+−-]?\p{N}+(?:[.,/]\p{N}+)*(?:[eE][+-]?\p{N}+)?[%％‰]?/gu;
+  const identifiers=/[\p{L}\p{M}\p{N}_]+(?:[.-][\p{L}\p{M}\p{N}_]+)*/gu;
+  for(const pattern of [numbers,identifiers]){
+    for(const {index:i,0:value} of text.matchAll(pattern)){
+      if(i>=end)break;
+      if(i+value.length<=start||i>=start&&i+value.length<=end)continue;
+      // Chinese text need not be whitespace-delimited. Never allow a cut
+      // within the digit run, a combining sequence or a Latin identifier.
+      if(pattern===numbers)return false;
+      for(const cut of [start,end]){
+        if(cut<=i||cut>=i+value.length)continue;
+        if(!/\p{Script=Han}$/u.test(text.slice(0,cut))&&!/^\p{Script=Han}/u.test(text.slice(cut)))return false;
+        if(/\p{N}$/u.test(text.slice(0,cut))||/^\p{M}/u.test(text.slice(cut)))return false;
+      }
+    }
+  }
+  return true;
+}
+export function multipleQuestions(row,items){
+  return !!row.pieces&&items.some(x=>x.member===row.member&&x.number!==row.number);
+}
+function lineSource(row,items,discovering=false){
+  if(!discovering&&!row.claim&&!multipleQuestions(row,items))return;
+  if(!row.turn||row.path||row.pieces?.length!==1||row.pieces[0].mailId)return;
+  const text=row.pieces[0].text;
+  if(typeof text==='string'&&/[\r\n\u2028\u2029]/u.test(text))return text;
+}
 function format(row,items){
   if(row.path?.endsWith('.txt'))return 'lines';
   if(primaryAnswer(row,items))return 'primary';
@@ -67,10 +103,15 @@ function schemaFor(t,quoted){
   // Before independent disclosure the number of claims is unknown. Permit
   // a specific quote without revealing which passages may need splitting.
   if(formats.includes('primary')&&!formats.includes('evidence'))formats.push('evidence');
+  // Discovery can split a primary answer later. Do not reveal which
+  // members have multiple requirements before that independent reading.
+  const discovery=t.checkEvidence?.discovery;
+  if(discovery&&items?.some(row=>lineSource(row,items,!discovery.questions)))formats.push('answerLine');
   const variants=formats.map(kind=>record({
     key:text,requirement:nullable({type:'integer'}),
     ...(t.checkEvidence?.requirePremise?{missingPremise:nullable(text)}:{}),...outcome,
-    ...(kind==='primary'?{source:choice('primary')}:proof(kind==='lines'))
+    ...(kind==='primary'?{source:choice('primary')}:proof(kind==='lines')),
+    ...(kind==='answerLine'?{answerLine:{type:'integer',description:'通过时可定位无回执的多行主答，行号从 1 开始，含空行。同岗多问须引用对应标签的完整行。'}}:{})
   }));
   const checks=t.checkEvidence?.discovery?{items:list(variants.length===1?variants[0]:{anyOf:variants})}:items?{items:record(Object.fromEntries(items.map(({key,path})=>
     [key,record({...outcome,...proof(path?.endsWith('.txt'))})])))}:{};
@@ -102,7 +143,7 @@ export function submissionPrompt(t){
       '退回时 repair 通常填 null。仅有命名或格式问题、能独立修正且有检查证据时，填写 type 和 owners（全部责任岗编号），勿发信催改。':'',
     t.checkEvidence?.discovery&&t.checkEvidence?.items?.some(r=>format(r,t.checkEvidence.items)==='primary')?
       '仅有一项本人主答且没有附带回执时，使用 source=primary，系统绑定该成员完整原答。原件摘录、分析和文件名只写入 reason 或 report。多问或多份交付仍需逐字摘录对应答案。':'',
-    t.checkEvidence?.items?.some(x=>x.question)?'逐问检查是否答齐、切题且有依据。无原件主答的引文栏 evidence 只放本人对应答案的连续原文，文件和行号、解释、算式及额外引号只能写入 reason。仅相关事实正确不够。漏答或答非所问用 return。要求 evidence 的无原件问题通过时必须逐字摘录该成员主任务正文或对应回执中的答案。禁止使用别人的答案。不同问题分别引用能区分答案的原文，不能重复使用同一段引文。':'',
+    t.checkEvidence?.items?.some(x=>x.question)?'逐问核对归属、结论、单位和依据。区分记录条数与数值之和。漏答或答非所问用 return。evidence 只放该成员主答或对应回执的连续原文，解释和计算写入 reason。每项引文须能区分答案，表格优先引用含序号和原值的完整一行。':'',
     t.checkEvidence?.items?'逐项核对附带原件。items 按每个 key 分别填 kind 和 reason。文字项的 lines 只选紧随本组的 txt 原件中直接佐证或反驳观察的非空行号（行首数字，从 1 起，至少一个），由系统取原文。图片项的 evidence 写具体可见细节。无依据不通过，证据不足用 blocked。编号相同也要逐条判断。decision 仅评价通信、后续回复及未列入逐项核验的交付；逐项结果由系统合并。通信退回需填本人原文及对应范围。':
     t.checkEvidence?.facts?'只对内容退回。finding 指明责任成员 member、范围 scope、内容问题 type、该成员在该范围下的逐字原文 quote、原要求 expected 和具体偏差 actual。主任务合并正文与确认回执。不得因系统核验的顺序或编号退回，不能把后续答复补入主任务。':
     scoped(t)?'退回时 finding 填本人核实的责任成员 member、验收范围 scope、原要求 requirement 和实际证据 actual。对主任务先合看该成员正文和主任务回执的答复，指出合并后仍不符之处。后续回信只验该信。':'',
@@ -178,6 +219,14 @@ export function readSubmission(t){
       !rows.has(key)||Object.hasOwn(rows.get(key),'lines')!==!!path?.endsWith('.txt')))return;
     for(const item of pinned){
       const row=rows.get(item.key);
+      if(Object.hasOwn(row,'answerLine')){
+        if(row.kind!=='pass')return;
+        const line=lineSource(item,pinned)?.split(/\r\n?|[\n\u2028\u2029]/u)[row.answerLine-1];
+        if(!line||!wholeExcerpt(line,row.evidence)||line.indexOf(row.evidence)!==line.lastIndexOf(row.evidence))return;
+        // Expand a split claim on a table as before. Independent questions
+        // retain the actual quote for the subsequent key and line check.
+        if(item.claim&&!multipleQuestions(item,pinned))row.evidence=line;
+      }
       if(row.source==='primary'){
         const body=primaryAnswer(item,pinned);
         if(!body)return;

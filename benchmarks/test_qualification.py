@@ -8,10 +8,24 @@ from unittest.mock import patch
 import qualification as q
 
 
-BUILD = json.loads((Path(__file__).resolve().parents[1] / "skills/codex-swarm/package.json").read_text())["engineBuild"]
+CURRENT_BUILD = json.loads((Path(__file__).resolve().parents[1] / "skills/codex-swarm/package.json").read_text())["engineBuild"]
+
+
+# This historical reader explicitly accepts the build112 format only.
+BUILD = 112
 
 
 class BatchReader(TestCase):
+    def test_reject_other_judge_versions(self):
+        with TemporaryDirectory() as path:
+            root = Path(path)
+            self.batch(root)
+            index = q.load(root/'sealed.json')
+            index['build'] = CURRENT_BUILD if CURRENT_BUILD != BUILD else BUILD + 1
+            (root/'sealed.json').write_text(json.dumps(index))
+            with self.assertRaisesRegex(ValueError,'original frozen judge'):
+                q.gate(root)
+
     def batch(self, root, repeat=False, duplicate=False):
         def put(file, value):
             file.write_text(json.dumps(value))

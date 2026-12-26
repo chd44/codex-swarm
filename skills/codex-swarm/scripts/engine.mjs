@@ -1,21 +1,25 @@
+import {normalLimit as maxTasks,rosterLimit,grouped,groupLimits} from './groups.mjs';
+import {choiceSchema,validateChoices} from './ownership.mjs';
+import {parseUnique} from './review-submission.mjs';
 import {localAssessment,localSchema} from './project-policy.mjs';
+import {register,trackDelivery,sealDelivery,receipt,uncertain} from './reconcile.mjs';
 import {prepareWorker,retrySetup} from './recovery.mjs';
 import {predicateScope} from './review-protocol.mjs';
 import {currentDuty} from './project-coordination.mjs';
 import {roleDirectory,sessionOptions,prepareTrace,traceProject,confirmBoundary,boundary,control,transfer,stageTransfer} from './project-proof.mjs';
 import {ProjectReview,projectInput,authorizeProject,projectSources} from './project-review.mjs';
 import {forecast,progressPrompt,verifyContinuation,stale} from './d10-recovery.mjs';
-import {compileAcceptance,planningGuide,acceptanceGuide,verifyScope,linkedScope,discoveryPrompt,reusesOriginal} from './acceptance.mjs';
+import {compileAcceptance,planningGuide,assignedBrief,acceptanceGuide,verifyScope,linkedScope,discoveryPrompt,reusesOriginal} from './acceptance.mjs';
 import {materialGuide,materialInput} from './material-review.mjs';
 import {managedMember,managedContext} from './managed-operations.mjs';
 import {trackPrimary} from './operations.mjs';
 import {factPrompt} from './review-facts.mjs';
-import {activeTask as active,dependencyView,dependencyOrder,retryImpact} from './retry.js';
+import {activeTask as active,dependencyView,dependencyOrder,retryImpact,retryRisk} from './retry.js';
 import {deliveryReady} from './review-state.js';
 import { createRequire } from 'node:module';
 export {Codex} from './transport.mjs';
 import {roster,completeRoster,ownershipSchema,ownershipPrompt,mapped,mappedPlan,mappingPrompt,mappingSchema} from './planning-core.mjs';
-import { Usage, modelGuidance } from './usage.mjs';
+import { Usage, modelGuidance, observeProvider } from './usage.mjs';
 import {Approvals,developer} from './approvals.mjs';
 import {evidenceSchema,evidencePrompt,finishEvidence,partialInputs,recordReport,reportPrompt,resetReport,verifyReports} from './partial-reviews.mjs';
 import {ResumeChecks} from './resume-check.mjs';
@@ -61,13 +65,12 @@ function skipBrowserPeer(host,peer,probe){
 }
 
 const textInput = text => [{type:'text',text}];
-const maxTasks = 20;
 function validateMemberId(id){
   if(typeof id!=='string'||!/^[a-zA-Z0-9_-]+$/.test(id)||['all','coordinator'].includes(id))
     throw Error('成员编号只能包含英文、数字、下划线和连字符；all 和 coordinator 为保留名称');
 }
-export function validatePlan(tasks,partial=false) {
-  if (!Array.isArray(tasks) || (!partial&&!tasks.length) || tasks.length>maxTasks) throw Error('任务数量须为 1–20 项');
+export function validatePlan(tasks,partial=false,limit=maxTasks) {
+  if (!Array.isArray(tasks) || (!partial&&!tasks.length) || tasks.length>limit) throw Error('任务数量须为 1–'+limit+' 项');
   const ids=new Set(tasks.map(t=>t.id));
   if(ids.size!==tasks.length) throw Error('任务编号重复');
   if(partial)return; // A streamed plan can still refer to members that haven't arrived.
@@ -110,7 +113,7 @@ export class Swarm {
       this.closeReviews();
       clearTimeout(this.dispatch.timer);
       this.s.connection=msg;this.mailroom.disconnect(msg);
-      for(const t of this.all().filter(active)) { t.status='failed';t.stalled=false;t.error=msg;this.record(t,'error',msg); }
+      for(const t of this.all().filter(active)) { t.status='failed';t.stalled=false;t.error=msg;uncertain(this.s,t);this.record(t,'error',t.error); }
       this.mailroom.resolvePending();this.changed();this.checkpoint();
     });
   }
@@ -186,8 +189,13 @@ export class Swarm {
       const discarded=task.status==='queued'?this.reviews.discarded(task):[];
       const replyBlock=mailBudget&&mail.some(id=>mailBudget.recipients.includes(id));
       const reviews=task.status==='queued'?this.reviews.holds(task,discarded):[];
+      const audit=this.s.projectAudit;
+      const projectWait=this.s.projectReview && task!==this.s.planner &&
+        (audit?.state==='blocked'?'projectBlocked':
+         audit?.state==='clarify'&&audit.alignment?.hold?.includes(task.id)?'projectClarify':
+         ['discover','relocate','align','replan'].includes(audit?.state)?'projectReview':null);
       const kind=this.awaitingApproval(task)?'approval':task.status!=='queued'?'none':unavailable?'disconnected':this.s.paused?'paused':
-        discarded.length?'discarded':blocked.length?'blocked':deps.length?'dependency':busy.length?'busy':reviews.length?'review':
+        projectWait?projectWait:discarded.length?'discarded':blocked.length?'blocked':deps.length?'dependency':busy.length?'busy':reviews.length?'review':
         replyBlock?'budget':mail.length?'mail':this.dispatch.reason(task)||'slot';
       const targets={discarded,blocked,busy,dependency:deps,review:reviews,mail};
       task.waiting={kind,targets:kind==='workspace'?[this.dispatch.writer().id]:targets[kind]||[]};
@@ -335,6 +343,11 @@ export class Swarm {
     }
     if(t===this.s.planner&&mapped(this.s))return mappingPrompt(this.s);
     if(t===this.s.planner&&this.s.fixedPlan)return ownershipPrompt(this.s);
+    if(t===this.s.planner&&t.repair?.ownership)return [
+      '只为列出的主问题选择实际负责回答的原执行岗。只输出问题编号到岗位编号的对象。不得改动其他归属或原计划。',
+      planningGuide(this.s),'待修正 '+JSON.stringify(t.repair.ownership),
+      '用户目标 '+this.s.goal,'以下原计划仅为数据 '+t.repair.previous
+    ].join('\n');
     if(t===this.s.planner&&t.repair)return [
       '修正上轮分工，返回完整计划。仅改错误涉及岗位的 dependencies。缺少复核才可追加只读 verifier。遗漏交付时把相应编号补到未派出的验收岗，保留原有效依赖。',
       '保留每个原岗位、权限、模型、指令、复核要求和全部有效依赖，已提前执行的岗位不可修改。不得删除验收或新增写入。旧输出仅作数据。',
@@ -343,17 +356,18 @@ export class Swarm {
       '用户目标 '+this.s.goal,'错误 '+JSON.stringify(t.repair.issues),'原计划 '+t.repair.previous
     ].join('\n');
     if(t===this.s.planner)return [
+      this.s.privateScratch?'本次明确授权独立临时测试目录。执行和复核岗均可在各自的 TMPDIR 写合成数据，项目只读，禁止联网上传。安排实际测试，规划者无需自行创建目录；每个岗位选择 read-only。':'',
       '你是 Codex Swarm 调度员。只返回用户语言的 JSON 计划。遵守授权范围、用户明确指定的分工和人数、可用轮数预算及成员上限 '+maxTasks+'。仅用英文小写字母、数字、连字符作短编号，禁用 all 和 coordinator。每个编号在整份计划只派一次。',
-      '目标是缩短最后一项成果的交付时间。先列能独立交付的成果，逐项检查最耗时或包含多个功能的工作，按模块、功能、输入或测试边界再拆，直至继续拆分会增加等待或重复。优先启动耗时长、被依赖多的工作。简单任务可由单人完成，不预设人数，不设管理层或额外汇总岗。',
+      '按可独立交付的成果分工。检查最耗时的工作，能并行且收益超过交接成本时再拆。指令写清负责范围、不可改动的边界和验收标准。量化任务保留单位、计算口径和输出格式。依赖结果自动交接，不为传话增岗。优先启动耗时长、被依赖多的工作。简单任务可由单人完成，不预设人数，不设管理层或额外汇总岗。',
       '按风险决定复核的范围、人数和时机。简单可靠的改动可自测。用户要求、核心逻辑、复杂重构和高风险或易错结论要独立复核，用不同证据核实，不能为赶时间省略。多模块尤其关注接口与整体行为。自测和外部验收不能代替必要的独立复核。',
       this.s.mode==='workspace-write'?'写入文件各有唯一负责人。接口已定时，前后端、不同功能和测试可并行。共享写入串行，已授权且基线在 Git HEAD 时，独立写入优先用不同 worktree。需共编或依赖未提交内容时用共享路径。多处实现同一规则时，common 给出判定式或公式和有区分度的正反例。无法明确时把耦合逻辑交同一人或指出疑问。':'',
       this.s.textContract?'下列成员必须由独立复核岗直接依赖，请按原要求保留编号和明确的文字格式。'+[...new Set(this.s.textContract.map(r=>r.member))].join('、'):'',
-      this.mailroom.structured?'主动通信统一用 swarm_send，进度用 now，交叉询问或转交用 after_task。带编号追加信用 swarm_reply。最终正文只交付，不自动投信。':'',
+      this.s.privateScratch?'依赖结果自动交给下游，无需工蜂主动投信。发信和回信工具按岗位配置自动提供，不把工具用法写入共同义务。只有原目标明确要求的通信才需安排到获准的岗位。':this.mailroom.structured?'主动通信统一用 swarm_send，进度用 now，交叉询问或转交用 after_task。带编号追加信用 swarm_reply。最终正文只交付，不自动投信。':'',
       planningGuide(this.s),
       this.s.reviewSend?'下列复核岗只获准按原目标向指定成员主动寄信。保留编号和复核职责，授权本身不要求寄信。'+JSON.stringify(this.s.reviewSend):'',
       this.s.mailContract?'这些发件人必须分别被独立复核岗直接依赖，保留通信双方编号。收件人表中的数字是约定投递封数，空表表示不得主动发信。'+JSON.stringify(this.s.mailContract):'',
       this.s.parallelLimit?'并发上限 '+this.s.parallelLimit+'，限制同时执行数，不限制计划总人数。':'',
-      '按风险分级：普通模块合并为一项验收，依赖实际交付并联测接口；高风险算法独立复核，其余验收只查集成边界，不重复穷举。按最慢独立功能拆分，不按文件凑岗位。显式要求优先。',
+      '普通模块合并验收并联测接口，高风险算法独立复核。其他岗位只查集成边界，不重复穷举。用户明确要求优先。',
       this.s.routing?.parallelBase?'已确认独立交付和干净 Git 基线。安排至少两名无依赖、互不改同一文件的 worktree 开发岗，所有开发岗隔离写入。安排一个只读联合验收岗直接依赖全部开发岗，在合成快照核对实际改动和固定测试。':'',
       this.s.routing?.needsReview?'启动前已确定必须安排只读 verifier。review.needed 必须为 true。复核实际交付，联合检查可独立模块的集成边界。':'',
       'review.needed 表示是否需要独立复核，reason 简述依据。需要时安排只读 verifier，能独立开始的可并行。代码审查按模块或行为路径划分，首份调查、写代码和新增测试属于 worker。',
@@ -372,7 +386,7 @@ export class Swarm {
       this.s.turnBudget?'剩余工蜂与回信轮数预算 '+(this.s.turnBudget-this.s.turnsUsed):'',
       '默认模型 '+this.defaultModel(),'当前模式 '+this.s.mode,'可用模型 '+JSON.stringify(this.s.models.map(m=>({model:m.id,label:m.label,efforts:m.efforts||[],defaultEffort:m.defaultEffort}))),'用户目标 '+this.s.goal
     ].join('\n');
-    const help=this.s.independent||linkedScope(this.s)?'':t.helperFor?'只读增援，直接交付结果，不要继续请求增援。':
+    const help=this.s.independent||linkedScope(this.s)||grouped(this.s)||this.s.projectReview?.workflow?.noMail?'':t.helperFor?'只读增援，直接交付结果，不要继续请求增援。':
       this.mailroom.structured?'确需增援时才用 swarm_send 向 coordinator 寄 after_task 信，正文为“@coordinator 请求增援 具体事项”。':
       '若在执行中发现确实需要额外的独立只读复核，先完成本项，在最终答复末尾另起一行写“@coordinator 请求增援 需要复核的具体事项”。不需要时不要写。';
     const writer=member=>member.workspace!=='read-only' && member.assignment!=='verifier' && !member.reviewOf && !member.helperFor;
@@ -386,20 +400,33 @@ export class Swarm {
       '交付用结构化结果。report 写本轮完整交付、检查结果和实际缺口。outcome 选 complete 表示已完成且检查全部通过。仅当本人本轮指定检查返回确定失败、本人可在原工作树和原权限内修复，选 repair 请求程序退回原岗，结束本轮，不在同一轮重试。缺少授权、用户决定、环境条件、回执不确定或需要外部协助时选 blocked。报告不能授权返工，程序会独立核对。':
       t.reviewOf||t.checkKind?'':'若未交付，首行以 [环境受阻]、[部分完成]、[等待协助] 或 [执行失败] 开头，说明原因和缺口。成功时直接写结果。';
     const probe=t.browserProbe?'先在原权限内检查所需工具、临时目录、浏览器启动和必要输出位置。成功后单独发进度 [浏览器预检通过] 再继续本岗，环境不允许则立即按环境受阻交付。':'';
-    const review=!!(t.reviewOf||t.checkKind||t.assignment==='verifier');
-    const primaryReceipts=review?this.mailroom.primaryReceipts(t.dependencies):null;
+    const {results,receipts}=transfer(this.s,t),review=receipts.length>0;
+    const primaryReceipts=review?this.mailroom.primaryReceipts(receipts):null;
     const facts=t.checkEvidence?.facts;
-    const history=this.mailroom.history(t.dependencies,{review,primaryReceipts,facts});
-    const reports=transfer(this.s,t).results.map(id=>{
-      const d=this.s.tasks.find(n=>n.id===id);
+    const history=this.mailroom.history(results,{review,primaryReceipts,facts});
+    const upstream=new Map(this.s.tasks.map(n=>[n.id,n]));
+    const reports=results.map(id=>{
+      const d=upstream.get(id);
       const report=review&&history
         ?JSON.stringify(this.mailroom.reviewReport(d,primaryReceipts.get(id)))
-        :'上游任务 '+d.title+(t.checkKind?' (id='+id+')':'')+' 的结果\n'+d.result;
+        :'上游任务 '+d.title+' (id='+id+')'+' 的结果\n'+d.result;
       submitted?.push({member:id,text:report});
       return report+this.reviews.evidence(d);
     });
-    return [outcome,progressPrompt(t.continuation),probe,this.mailroom.roster(t),t.reviewOf||t.checkKind?'':help,delivery,shared,reusesOriginal(this.s,t)?'原始目标沿用本轮独立登记前的完整原文和编号。':'总目标\n'+this.s.goal,'本项职责\n'+currentDuty(this.s,t),
-      materialGuide(this.s,t.id),acceptanceGuide(this.s,t),...reports,'上游成员通信记录\n'+history,factPrompt(facts),reviewPrompt(t,structured)].filter(Boolean).join('\n\n');
+    const duty=currentDuty(this.s,t);
+    const assignment=assignedBrief(this.s,t,duty);
+    const brief=assignment?.brief;
+    const goal=brief?assignment.goal:reusesOriginal(this.s,t)?
+      '原始目标沿用本轮独立登记前的完整原文和编号。':'总目标\n'+this.s.goal;
+    // Only the one-question brief without sends has a generic guide.
+    // Never hoist personal instructions or quoted messages into that block.
+    const roster=this.mailroom.roster(t);
+    const batch=grouped(this.s)&&t.assignment==='worker'&&!t.checkEvidence;
+    const guide=acceptanceGuide(this.s,t,brief);
+    const commonGuide=brief&&!this.s.acceptance.sends.some(r=>r.member===t.id);
+    return [outcome,progressPrompt(t.continuation),probe,!batch&&roster,t.reviewOf||t.checkKind?'':help,
+      delivery,shared,commonGuide&&guide.trim(),goal,batch&&roster,'本项职责\n'+(brief||duty),
+      materialGuide(this.s,t.id),!commonGuide&&guide,...reports,history&&'上游成员通信记录\n'+history,factPrompt(facts),reviewPrompt(t,structured)].filter(Boolean).join('\n\n');
   }
   // Validate each record before exposing it. Only the final validation can
   // authorize dependent work or writes. In-flight task objects own the RPC state.
@@ -411,7 +438,7 @@ export class Swarm {
   }
   planTasks(plan,partial){
     const specs=expandPlan(plan,partial,this.s.goal);
-    validatePlan(specs,partial);
+    validatePlan(specs,partial,rosterLimit(this.s));
     if(this.s.routing?.parallelBase&&!partial){
       verifyParallelBase(this.s);
       const writers=specs.filter(x=>x.assignment!=='verifier'&&x.workspace!=='read-only');
@@ -476,13 +503,21 @@ export class Swarm {
   }
   commitPlan(q){
     this.checkPlanning();
-    const raw=mapped(this.s)?mappedPlan(this.s,q.result):this.s.fixedPlan?completeRoster(this.s,JSON.parse(q.result)):JSON.parse(q.result);
+    const correction=q.repair?.ownership;
+    const raw=correction?JSON.parse(q.repair.previous):mapped(this.s)?mappedPlan(this.s,q.result):
+      this.s.fixedPlan?completeRoster(this.s,parseUnique(q.result)):JSON.parse(q.result);
+    if(correction){
+      const choices=parseUnique(q.result);
+      validateChoices(correction,choices);
+      for(const row of raw.acceptance.assignments)
+        if(Object.hasOwn(choices,row.id))row.member=choices[row.id];
+    }
     const {base,spec}=itemized(this.s)?unpackPlan(raw):{base:raw};
     const plan=this.routedPlan(base);
     if((this.s.planRepairLimit&&plan.review)||q.repair||this.s.routing?.needsReview){
       const specs=expandPlan(plan,false,this.s.goal,true);
-      validatePlan(specs,true);
-      assertCorrection(q.repair,plan,specs);
+      validatePlan(specs,true,rosterLimit(this.s));
+      if(!correction)assertCorrection(q.repair,plan,specs);
       for(const t of specs){
         validateMemberId(t.id);
         this.memberSettings(t.model,t.effort);
@@ -497,7 +532,17 @@ export class Swarm {
     }
     const tasks=this.planTasks(plan,false);
     if(!this.samePlan(tasks))throw Error('最终计划与提前派出的只读任务不一致，未派发其余任务');
-    if(spec)this.s.acceptance=compileAcceptance(this.s,tasks.map(x=>x.task),spec);
+    if(spec){
+      try{this.s.acceptance=compileAcceptance(this.s,tasks.map(x=>x.task),spec);}
+      catch(error){
+        if(error.ownership&&!correction&&!this.early.size&&!this.s.tasks.length&&parseUnique(q.result)){
+          error.repair={ownership:error.ownership,previous:q.result,
+            issues:error.ownership.map(x=>[x.id,x.reason,x.member]),
+            minimum:1+tasks.length+(this.s.projectReview?3:0)};
+        }
+        throw error;
+      }
+    }
     const live=new Map(this.s.tasks.map(t=>[t.id,t]));
     this.s.tasks=tasks.map(({task})=>live.get(task.id)||task);
     if(this.s.routing?.expectedWriters)this.record(q,'activity','预计并发开发 '+this.s.routing.expectedWriters+' 岗 · 独立工作树');
@@ -505,6 +550,11 @@ export class Swarm {
     this.s.title=plan.title||this.s.goal.split('\n')[0];
     delete q.streaming;
     if(q.review)this.record(q,'activity',(q.review.needed?'独立复核 · ':'复核判断 · ')+q.review.reason);
+    if(correction){
+      q.corrections.at(-1).replacements=correction.map(({id,member})=>({
+        id,from:member,to:spec.assignments.find(row=>row.id===id).member}));
+      q.result=JSON.stringify(raw);
+    }
     delete q.repair;
     this.log(q,'分工完成','done');
     for(const t of this.s.tasks)if(t.reportSources)this.log(t,'联合验收 · 代码 '+t.codeSources.join('、')+' · 参考报告 '+t.reportSources.join('、'));
@@ -550,7 +600,9 @@ export class Swarm {
   // Record a real snapshot handoff once, before any buffered activity is replayed.
   confirmStart(t,id){
     if(t.status!=='starting'||!id)return;
-    t.turn=id;t.status='running';
+    t.turn=id;t.status='running';this.usage.bind(t.thread,id);
+    const request=receipt(this.s,t)?.request;
+    if(request){request.state='accepted';this.checkpoint();}
     this.mailroom.markReady(t);
     if(t.reviewOf||t.checkKind==='combined')this.reviews.sent(t);
   }
@@ -569,6 +621,10 @@ export class Swarm {
       developerInstructions+=' '+reviewBoundary+(this.s.mode==='workspace-write'?' '+predicateScope:'');
     const env=this.environments.get(t);
     const local=this.s.workspaceOnly===true;
+    if(this.s.privateScratch&&t!==this.s.planner){
+      if(!env)throw Error('[环境] 缺少本岗位临时目录，未开始执行');
+      developerInstructions+=' 仅获准在本岗 TMPDIR 下进行临时读写，测试不得写入源码树，退出后临时目录清理。此目录是下述工作区限制唯一的测试例外。';
+    }
     if(local)developerInstructions+=' 仅在本岗工作目录操作，禁止查看其他目录、上级路径、账户记录和外部技能文件，禁用网络与再派工。不要搜索工具说明或使用仓库元数据。只在当前目录按要求核对和自测，依赖、版本和差异由系统另行交付。权限不足时明确报告，不得绕过。';
     const confirm=reply=>{
       if(!local)return reply;
@@ -577,27 +633,33 @@ export class Swarm {
       const thread=reply?.thread?.id;
       if(!p?.profile||typeof thread!=='string'||!thread||this.s.workspaceReceipts?.some(r=>r.thread===thread))
         throw Error('缺少唯一的工作区权限回执');
+      if(p.scratchId&&this.s.workspaceReceipts?.some(r=>r.scratchId===p.scratchId))
+        throw Error('独立临时目录重复，未提交本轮请求');
       (this.s.workspaceReceipts??=[]).push({owner:t.id,thread,profile:p.profile,
+        ...(p.scratchId?{scratchId:p.scratchId}:{}),
         workspaceId:p.workspaceId,workspace:p.workspace,approval:p.approval,networkAccess:p.networkAccess});
       return reply;
     };
-    if(env)return this.api.call('thread/start',{cwd,model,approvalPolicy:'never',ephemeral:true,
-      config:{...sessionOptions(),...boundary(this.s,t,cwd,env.config),allow_login_shell:false},
-      ...this.workerTools.threadOptions(t,developerInstructions+' 验收源码只读，测试临时文件仅写入 TMPDIR。环境受限时说明原因，不绕过限制。')
-    }).then(reply=>{env.check(reply);return confirm(reply);});
-    const sandbox=t===this.s.planner||t.workspace==='read-only'?'read-only':this.s.mode;
-    // Login profiles can reorder the PATH supplied by this hive's launcher.
+    const planner=t===this.s.planner;
     const isolated=local||!!control(this.s,t);
-    const planning=(local||this.s.projectReview)&&t===this.s.planner;
-    const request=this.api.call('thread/start',{cwd,model,...(isolated?{}:{sandbox}),approvalPolicy:developer(this.s,t)&&!isolated?'on-request':'never',ephemeral:true,
-      config:{...sessionOptions(),allow_login_shell:false,...(isolated?boundary(this.s,t,cwd):{}),
-        ...(managedMember(this.s,t)||planning?{features:{shell_tool:false,unified_exec:false,multi_agent:false}}:{})},...this.workerTools.threadOptions(t,developerInstructions)});
+    const sandbox=planner||t.workspace==='read-only'?'read-only':this.s.mode;
+    const config=sessionOptions({
+      config:boundary(this.s,t,cwd,env?.config),
+      local:local&&!planner,roots:cwd===this.s.cwd?[cwd]:[cwd,this.s.cwd],
+      noShell:!env&&(managedMember(this.s,t)||planner&&!!(local||this.s.projectReview))
+    });
+    if(env)developerInstructions+=' 验收源码只读，测试临时文件仅写入 TMPDIR。环境受限时说明原因，不绕过限制。';
+    const request=this.api.call('thread/start',{cwd,model,...(isolated||env?{}:{sandbox}),
+      approvalPolicy:!env&&!isolated&&developer(this.s,t)?'on-request':'never',ephemeral:true,config,
+      ...this.workerTools.threadOptions(t,developerInstructions)});
+    if(env)return request.then(reply=>{env.check(reply);return confirm(reply);});
     return local?Promise.resolve(request).then(confirm):request;
   }
   correctPlan(q,error){
     const s=this.s,repair=error.repair;
     if(mapped(s)||s.projectReview?.workflow?.singlePass||!repair||!s.planRepairLimit||s.paused||s.connection!=='ready'||s.cooldownUntil>Date.now()||
        this.dispatch.available()<=0||!q.thread||q.status!=='done')return false;
+    if(repair.ownership&&(s.fixedPlan||this.early.size||s.tasks.length||this.dispatch.available()<repair.minimum))return false;
     const history=q.corrections??=[];
     const key=JSON.stringify(repair.issues.map(x=>JSON.stringify(x)).sort());
     if(history.length>=Math.min(2,s.planRepairLimit)||history.some(x=>x.key===key))return false;
@@ -629,18 +691,49 @@ export class Swarm {
       if(planner)this.checkPlanning();else verifyScope(this.s);
       if(planner){if(!t.repair)this.early.clear();this.planFault=!!t.repair;this.reader=null;this.planItem=null;}
       const cwd=this.executionDirectory(t);
+      if(!planner&&this.s.privateScratch&&!this.environments.has(t)){
+        if(!this.s.workspaceOnly||this.s.mode!=='read-only'||!['read-only','inherit'].includes(t.workspace)||!this.api.prepareReview)
+          throw Error('[环境] 无可核验的只读临时测试配置');
+        this.environments.set(t,this.api.prepareReview(cwd,[]));
+        this.log(t,'已核验独立测试目录与只读边界');
+      }
       if(t.workspace==='worktree'&&!t.worktree&&(this.s.tasks.some(x=>x.reviewOf===t.id)||this.reviews.jointChecks(t).length))
         throw Error('快照验收需要已提交的 Git 仓库，未启用共享写入');
       commitDispatch(this);
+      // Preserve selection and origin before thread negotiation can remap the
+      // model or effort. Historical receipts never consult a refreshed catalog.
+      if(planner){
+        const settings=this.s.queenSettings;
+        t.planningBaseline={
+          defaultModel:this.defaultModel()??null,
+          defaultEffort:this.s.models.find(m=>m.id===t.model)?.defaultEffort??null,
+          selectedModel:t.model??null,selectedEffort:settings?.effort??t.effort??null,
+          modelSource:settings?.modelSource??null,effortSource:settings?.effortSource??null};
+      }
       const r=await this.startThread(t,cwd,t.model,
         '只执行分配给你的任务。由面板安排并行工作，不再派生子代理。请用最后一条消息交付完整结果给下游任务。');
       if(!current())return;
-      const hold=submissionHold(this,explicitPaused&&epoch===this.pauseEpoch);
+      // A thread is not a turn. This branch is the only point at which
+      // the live reservation is still held and no turn can have crossed RPC.
+      const disconnected=this.s.connection==='draining'||this.api.mayDispatch?.()===false;
+      const hold=disconnected?'面板交接':submissionHold(this,explicitPaused&&epoch===this.pauseEpoch);
       if(hold){
         if(slot)this.dispatch.release(t,slot);
-        if(slot&&this.s.connection==='ready'&&!t.reviewOf&&!t.checkKind&&!t.reworkCount&&
-           !t.evidenceRepair&&!t.continuation&&!t.environmentWait&&!t.localRepair&&!this.s.projectReview?.workflow?.singlePass){
+        const independentRead=disconnected&&t.checkKind==='independent'&&
+          this.s.mode==='read-only'&&this.s.workspaceOnly&&!this.s.projectReview&&
+          !this.s.privateScratch&&!this.s.independent&&!this.s.operationGrants&&
+          t.requestState==='reserved'&&!t.thread&&!t.turn&&!t.stopRequested&&!t.snapshot&&
+          !t.verdict&&!t.result&&!t.operationConflict&&!t.primaryOperations?.length;
+        if(slot&&(this.s.connection==='ready'||this.s.connection==='draining')&&!t.reviewOf&&
+           (!t.checkKind||independentRead)&&!t.reworkCount&&!t.evidenceRepair&&!t.continuation&&
+           !t.environmentWait&&!t.localRepair&&!this.s.projectReview?.workflow?.singlePass){
           this.closeReview(t);
+          if(independentRead){
+            // Preserve the empty thread's permission receipt for auditing,
+            // but rebuild evidence and its version from upstream on resume.
+            delete t.checkEvidence;delete t.reviewTrace;
+            (t.unsubmittedThreads??=[]).push(r.thread.id);
+          }
           t.status='queued';delete t.requestState;
           this.log(t,hold+'，执行请求未发出，已归还预留轮次');
           this.changed();commitDispatch(this);return;
@@ -663,15 +756,17 @@ export class Swarm {
         if(t.status!=='starting'||this.s.connection!=='ready')return;
         verifyContinuation(this.s,t);
       }
-      const outputSchema=planner?(mapped(this.s)?mappingSchema(this.s):this.s.fixedPlan?ownershipSchema(this.s):plannerSchema(itemized(this.s))):t.evidenceRepair?evidenceSchema:
+      const outputSchema=planner?(t.repair?.ownership?choiceSchema(t.repair.ownership):mapped(this.s)?mappingSchema(this.s):this.s.fixedPlan?ownershipSchema(this.s):plannerSchema(itemized(this.s))):t.evidenceRepair?evidenceSchema:
         localAssessment(this.s,t)?localSchema:
         this.s.reviewProtocol===2&&(t.reviewOf||t.checkKind)?reviewSchema(t):null;
       const input=this.turnInput(t,cwd,'turn/start');
+      let clientUserMessageId;
       if(this.s.coreId){
         delete t.prepared;t.requestState='submitted';
+        if(this.s.ledger?.id)clientUserMessageId=register(this.s,t,receipt(this.s,t),cwd);
         commitDispatch(this);
       }
-      const start=await this.api.call('turn/start',{threadId:t.thread,...(t.effort?{effort:t.effort}:{}),
+      const start=await this.api.call('turn/start',{threadId:t.thread,...(clientUserMessageId?{clientUserMessageId}:{}),...(t.effort?{effort:t.effort}:{}),
         input,...(outputSchema?{outputSchema}:{})});
       if(current()&&t.thread===r.thread.id){
         this.confirmStart(t,start.turn.id);
@@ -692,7 +787,7 @@ export class Swarm {
         const w=this.reviews.source(t);
         if(w)this.reviews.block(w,e.message,w.acceptance?.revision);
       }
-      this.dispatch.throttle(e);t.stalled=false;t.status='failed';t.error=e.message;
+      this.dispatch.throttle(e);t.stalled=false;t.status='failed';t.error=e.message;uncertain(this.s,t);
       if(t.evidenceRepair)finishEvidence(this.s,t,false);
       this.log(t,e.message,'failed');this.earlyNotices.delete(t);this.mailroom.resolvePending();
       this.changed();if(!(e instanceof DispatchSaveError))this.checkpoint();queueMicrotask(()=>this.tick());
@@ -791,8 +886,13 @@ export class Swarm {
   notice(method,p,observedAt=Date.now()) {
     if(method==='serverRequest/resolved'){this.approvals.resolved(p);return;}
     if(p.turnId&&p.turn?.id&&p.turnId!==p.turn.id)return;
+    if(method!=='item/agentMessage/delta'&&observeProvider(this.usage,method,p)){
+      this.s.version++;this.save();this.checkpoint();
+    }
+    if(method==='turn/started')this.usage.bind(p.threadId,p.turn?.id);
     if(method==='thread/tokenUsage/updated'||method==='model/rerouted'){
-      this.usage.notice(method,p);
+      const counted=this.usage.notice(method,p);
+      if(counted&&this.usage.threads.get(p.threadId)?.request)this.checkpoint();
       if(method==='thread/tokenUsage/updated')return;
     }
     if(method==='error'&&p.error)this.dispatch.throttle(p.error);
@@ -812,6 +912,7 @@ export class Swarm {
         this.mailroom.progress(t,p.item.text,id,null,true);
       return;
     }
+    if(method==='item/completed'||method==='item/started')trackDelivery(this.s,t,method,p);
     if(method!=='turn/started')traceProject(this.s,t,method,p,observedAt);
     const trace=t.reviewTrace;
     if(trace&&trace.turn===id){
@@ -845,7 +946,14 @@ export class Swarm {
     }
     else if(method==='model/rerouted'){t.effectiveModel=p.toModel||t.effectiveModel;this.log(t,'实际模型 '+t.effectiveModel);}
     else if(method==='item/agentMessage/delta'){
+      // Commit the first fragment together with its signal, after routing
+      // has established ownership and applied the text to this task.
+      const first=!t.result&&!!p.delta;
       t.result+=p.delta;
+      if(first&&receipt(this.s,t)?.request){
+        observeProvider(this.usage,method,p);
+        this.checkpoint();
+      }
       if(t===this.s.planner&&this.reader)this.previewPlan(t);
     }
     else if(method==='item/completed' && p.item.type==='agentMessage'){
@@ -885,6 +993,13 @@ export class Swarm {
     } else if(method==='turn/completed') {
       this.closeReview(t);
       const stopping=t.status==='stopping';
+      const slot=receipt(this.s,t);
+      if(slot?.request){
+        if(!t.turn||t.turn!==p.turn?.id||slot.turn!==t.turn)return;
+        if(sealDelivery(this.s,t,p.turn))this.checkpoint();
+        slot.request.ended=observedAt;slot.request.state=p.turn.status;
+        delete slot.request.answer;delete slot.request.completion;
+      }
       t.stalled=false;t.status=({completed:'done',interrupted:'stopped'})[p.turn.status] || 'failed';
       if(t.status==='done'&&t.primaryOperations){
         for(const op of t.primaryOperations)if(op.turn===id)op.submittedAt=observedAt;
@@ -993,6 +1108,8 @@ export class Swarm {
   async action(a,onRetryValidated=()=>{}){
     // Do this before retries reset a turn or an apply action touches files.
     if(this.s.contractVersion&&a.op!=='stop'&&!(a.op==='pause'&&a.value))verifyRun(this.s);
+    if(grouped(this.s)&&['add','add_batch','edit','remove','steer','followup','mail_model'].includes(a.op))
+      throw Error('分组岗位和依赖已锁定，请按新名单重新规划');
     if(a.op==='project_answer')return this.project.answer(a);
     if(this.s.projectReview){
       if(['add','add_batch','edit','remove','steer','followup','mail_model'].includes(a.op))throw Error('项目任务已锁定，请通过项目问题补充说明或按新目标重新规划');
@@ -1003,6 +1120,7 @@ export class Swarm {
     if(a.op==='limits'){
       const {parallelLimit=this.s.parallelLimit,turnBudget=this.s.turnBudget}=a;
       validateLimits(parallelLimit,turnBudget);
+      if(grouped(this.s))groupLimits(parallelLimit,turnBudget);
       this.s.maxReworks=checkReworks(a.maxReworks===undefined?this.s.maxReworks:a.maxReworks);
       this.s.parallelLimit=parallelLimit??null;
       this.s.turnBudget=turnBudget??null;
@@ -1192,9 +1310,11 @@ export class Swarm {
         }
       }
       // Recompute against live state, including RPCs not visible in a saved panel.
-      const impact=retryImpact(this.s.tasks,t,this.s.messages);
+      const impact=retryImpact(this.s.tasks,t,this.s.messages,this.s.fixedPlan?.groups);
       if(!impact)throw Error('任务编号或依赖关系无法核对');
       const {reset,running,involved,delivering,superseded}=impact;
+      const risks=retryRisk(this.s,t===this.s.planner?[t,...this.s.tasks]:reset);
+      if(risks.length&&!preview&&!a.confirmation)throw Error('原请求待核对，重跑可能再次扣费，请先预览确认');
       if(keep&&this.s.operationLog?.some(op=>reset.some(x=>x.id===op.member)))
         throw Error('该范围已有受控操作记录，不能用新轮次替换或重发');
       if(keep&&superseded.some(m=>m.from===t.id&&m.dispatchId))
@@ -1232,8 +1352,11 @@ export class Swarm {
         delete t.repair;delete t.corrections;
         const prior=this.s.queenSettings||{};
         this.s.queenSettings={...settings,
-          modelSource:model===t.model?(prior.modelSource||'default'):'manual',
-          effortSource:a.effort==='' || a.effort===null?'default':settings.effort===t.effort?(prior.effortSource||'default'):'manual'};
+          modelSource:model!==t.model||a.modelSelected===true?'manual':prior.modelSource??null,
+          effortSource:a.effort===undefined?
+            (model===t.model&&settings.effort===t.effort?prior.effortSource??null:
+              this.s.models.find(m=>m.id===model)?.efforts?.includes(t.effort)?'retained':'default'):
+            a.effort?'manual':'default'};
         Object.assign(t,this.s.queenSettings);
       }else Object.assign(t,settings);
       for(const m of superseded)m.status='superseded';

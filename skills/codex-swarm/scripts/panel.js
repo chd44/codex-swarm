@@ -537,6 +537,7 @@ function renderRetry(box){
   box.scrollTop=0;box.previewKey=key;
 }
 function openRetry(t,keep=false){
+  let modelSelected=false,effortSelected=false;
   if(state.viewOnly||cursor!==null)return;
   const proof=state.retryConfirmation?{version:state.version,keep}:null;
   dialog(keep?'保留进度继续':'重新运行任务',()=>{
@@ -547,6 +548,11 @@ function openRetry(t,keep=false){
       .then(()=>{if(box.proof===proof&&$('dialog').open)renderRetry(box);});
     renderRetry(box);
     modelSelect(t.model,t.effort);
+    if(t.id==='@plan'){
+      const fields=$('dialogForm').elements;
+      fields.namedItem('model').addEventListener('change',()=>{modelSelected=true;effortSelected=false;});
+      fields.namedItem('effort').addEventListener('change',()=>{effortSelected=true;});
+    }
     $('submit').textContent=keep?'确认保留进度继续':t.id==='@plan'?'确认重新分工':'确认重跑';
   },data=>{
     if(state.viewOnly||cursor!==null||!$('dialog').open)throw Error('请回到管理看板。');
@@ -558,7 +564,9 @@ function openRetry(t,keep=false){
       if(proof.sent)throw Error('已提交，请刷新核实结果后再操作');
       proof.sent=true;
     }
-    return action({op:'retry',id:t.id,model:data.model,effort:data.effort,
+    return action({op:'retry',id:t.id,model:data.model,
+      ...(t.id==='@plan'&&modelSelected?{modelSelected:true}:{}),
+      ...(t.id!=='@plan'||effortSelected||data.model!==t.model?{effort:data.effort}:{}),
       ...(proof?{keep,confirmation:proof.confirmation}:{})}).catch(e=>{
       throw Error(e.message+'。请核对最新状态，重新打开预览并重新确认。');
     });

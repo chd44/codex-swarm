@@ -1,3 +1,4 @@
+import {pendingCompletion} from './reconcile.mjs';
 import {stale} from './d10-recovery.mjs';
 import fs from 'node:fs';
 import {checkLedger} from './runtime-ledger.mjs';
@@ -7,6 +8,24 @@ import path from 'node:path';
 import {createRequire} from 'node:module';
 import {createHash} from 'node:crypto';
 import {Worker} from 'node:worker_threads';
+import {fork} from 'node:child_process';
+
+// Retain the same open lock description in the child. No replacement
+// listener may take ownership until all accepted work is checkpointed.
+function executor(env,data,fd){
+  const child=fork(new URL('./execution.mjs',import.meta.url),[],{
+    env,execArgv:[],serialization:'advanced',stdio:['ignore','ignore','ignore',fd,'ipc']
+  });
+  const waiting=[];
+  let listening=false;
+  child.postMessage=m=>listening?child.send(m,()=>{}):waiting.push(m);
+  child.once('message',()=>{
+    listening=true;
+    for(const m of waiting.splice(0))child.postMessage(m);
+  });
+  child.send({...data,owner:process.pid},()=>{});
+  return child;
+}
 import {atomic,checkLegacy,checkOwner,key,lock,hasPendingWork,needsExecution,needsPanel,owns,read,registration} from './run-state.mjs';
 
 const {version,panelProtocol:protocol,engineBuild=1}=createRequire(import.meta.url)('../package.json');
@@ -27,9 +46,13 @@ export class Panel {
       checkLegacy(dir,s);
       this.idleSeconds=s.idleSeconds??3600;
       this.cwd=s.cwd;
+      // Detached collection is limited to isolated reads. No background
+      // worktree, scratch, project, approval or managed side effects.
+      this.collect=s.mode==='read-only'&&s.workspaceOnly===true&&!s.privateScratch&&
+        !s.projectReview&&!s.independent&&!s.operationGrants;
       if(JSON.stringify(registration(dir))!==JSON.stringify(previous))throw Error('面板登记在启动时已变化');
       this.historyOnly=!matchesRuntime(s.runtime);
-      const start=!shared||(!context.browse&&needsExecution(s));
+      const start=!shared||(!context.browse&&(needsExecution(s)||!this.historyOnly&&pendingCompletion(s)));
       // Decide under the service lock. A stale chat link must never start queued work.
       if(context.browse && (!shared||!this.historyOnly&&hasPendingWork(s)))throw Error('此蜂巢尚有待执行工作，未自动恢复。请检查状态并明确要求继续。');
       if(start){
@@ -38,7 +61,7 @@ export class Panel {
         s.idleSeconds=this.idleSeconds;
         atomic(dir,'state.json',s);
       }
-      atomic(dir,'session.json',{url,pid:process.pid,token:this.token,shared,protocol,diagnostics:1});
+      atomic(dir,'session.json',{url,pid:process.pid,token:this.token,shared,protocol,diagnostics:1,...(this.collect?{collect:true}:{})});
       if(start)this.wake(false);
     }catch(e){
       this.release();
@@ -68,13 +91,13 @@ export class Panel {
     const env={...process.env,PATH:this.context.path,PWD:this.cwd};
     delete env.CODEX_THREAD_ID;
     if(this.context.thread)env.CODEX_THREAD_ID=this.context.thread;
-    const worker=new Worker(new URL('./execution.mjs',import.meta.url),{
-      workerData:{expected:identity,dir:this.dir,token:this.token,cold,shared:this.shared,local,operation},env
-    });
+    const data={expected:identity,dir:this.dir,token:this.token,cold,shared:this.shared,local,operation};
+    const worker=this.collect&&!local?executor(env,data,this.lock):
+      new Worker(new URL('./execution.mjs',import.meta.url),{workerData:data,env});
     const runner=this.runner={worker,pending:new Map(),sequence:0,local};
     if(operation!=='retry_preview')this.error=null;
     runner.exit=new Promise(resolve=>worker.once('exit',code=>{
-      if(code && !runner.error)runner.error='执行后端异常退出，请检查本次运行';
+      if(code!==0 && !runner.error)runner.error='执行后端异常退出，请检查本次运行';
       if(!cold||runner.ready)this.error=runner.error;
       this.runner=null;
       runner.unlock?.();

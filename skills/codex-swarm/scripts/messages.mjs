@@ -1,3 +1,4 @@
+import {grouped} from './groups.mjs';
 import {commitDispatch,DispatchSaveError,submissionHold} from './dispatch.mjs';
 import {managedContext,managedMember} from './managed-operations.mjs';
 import {intentFor,restoreDelivery} from './conversation.mjs';
@@ -5,11 +6,11 @@ import {replyContext,trackReplyCommand} from './reply-evidence.mjs';
 export {replyContext,replyEvidence,evidenceScope,draftCoverage} from './reply-evidence.mjs';
 import {replyOperations,envelope} from './evidence-core.mjs';
 export {replyOperations};
-import {copyTargets,textFailures} from './acceptance.mjs';
+import {textFailures} from './acceptance.mjs';
 export {textFailures,matchesText} from './acceptance.mjs';
 import {observations,coverageHits} from './material-review.mjs';
 import {auditOrder} from './review-facts.mjs';
-import {outboundLines,legacyEnvelopes,planDelivery,forwardIssue,reviewTargets,reviewer,manualTargets} from './outbox.mjs';
+import {copyTargets,outboundLines,legacyEnvelopes,planDelivery,forwardIssue,reviewTargets,reviewer,manualTargets} from './outbox.mjs';
 import {mailboxState} from './partial-reviews.mjs';
 import {chainOf,reservedRechecks} from './retry.js';
 import { randomUUID } from 'node:crypto';
@@ -68,9 +69,23 @@ export class Mailroom {
     return this.plan(t,turn,requests,parent||((to)=>this.inbound(t,turn,to)));
   }
   roster(t){
-    const roster='你是 '+address(t)+'。成员：'+this.host.all().map(n=>address(n)+'（'+n.title+'）').join('、');
-    if(this.host.s.projectReview?.workflow?.noMail)return roster+'。本项目禁止成员通信，依赖由引擎交接。';
-    const targets=this.structured?manualTargets(this.host.s,t):reviewTargets(this.host.s,t);
+    const s=this.host.s,targets=this.structured?manualTargets(s,t):reviewTargets(s,t);
+    const local=this.structured&&grouped(s)&&s.tasks.includes(t);
+    const next=local?s.tasks.filter(n=>n.dependencies.includes(t.id)):[];
+    const relevant=local&&targets?new Set([t.id,...t.dependencies,...next.map(n=>n.id),...targets]):null;
+    // A route describes delivery, never a grant to send mail. A free roster
+    // must still expose all possible peers, including the coordinator.
+    const peers=this.host.all().filter(n=>!relevant||relevant.has(n.id));
+    const label=n=>address(n)+(n.title===n.id?'':'（'+n.title+'）');
+    if(local&&targets?.size===0&&!s.forwardContract?.[t.id]&&!s.projectReview?.workflow?.noMail){
+      const upstream=peers.filter(n=>t.dependencies.includes(n.id));
+      return '无主动寄信权限。正文和引用不发信，独立回信直接回答。你是 '+label(t)+(upstream.length?'。上游 '+upstream.map(label).join('、'):'')+
+        (next.length?'。结果自动交接给 '+next.map(label).join('、'):'')+'。';
+    }
+    const roster='你是 '+address(t)+'。'+(local?'相关成员：':'成员：')+
+      peers.map(label).join('、')+
+      (next.length?'。结果自动交接给 '+next.map(address).join('、'):'');
+    if(s.projectReview?.workflow?.noMail)return roster+'。本项目禁止成员通信，依赖由引擎交接。';
     const forwards=this.host.s.forwardContract?.[t.id];
     if(this.structured)return roster+'。交付正文和引用不会发信。独立回信直接回答。'+
       (targets?.size===0?'': '仅在明确需要主动寄信时用 swarm_send 指定收件人，正文照原要求。')+
@@ -612,7 +627,7 @@ export class Mailroom {
     return {answer,confirmed,status,numbered,scope};
   }
   history(ids,{included=ids,review=false,primaryReceipts,facts}={}){
-    if(!ids.length)return '';
+    if(!ids.length||!this.mail.length)return '';
     const related=this.relatedChains(ids),seen=new Map(),lines=[];
     const remember=(id,text)=>{
       if(!text)return false;
@@ -737,6 +752,7 @@ export class Mailroom {
       const r=await this.host.api.call('turn/start',{threadId:thread,...(effort?{effort}:{}),input:[{type:'text',text:msg+managedContext(this.host.s,t,m)}]});
       if(this.jobs.get(t.id)!==job)return;
       this.acceptThread(job);job.turn=r.turn.id;m.turn=job.turn;
+      this.host.usage.bind(thread,job.turn);
       if(job.turn)m.deliveredAt??=Date.now();
       this.host.changed();
       this.replayEarly(job);

@@ -5,7 +5,11 @@ description: Decide whether to start a local Codex Swarm team, or reopen one. Us
 
 Resolve `scripts/swarm.py` relative to this skill directory. Use the user's intended workspace throughout. For navigation, recovery, follow-ups or a launch, first run `python3 <skill-directory>/scripts/swarm.py --workspace <workspace> --chat-status`. All flags below use that same launcher and workspace. Match the saved goal and members to the conversation. A binding alone does not authorize a new task.
 
+For a reviewed read-only test that explicitly allows isolated synthetic writes, use --private-scratch with --workspace-only --needs-review and a task contract. Each test and verification role gets a private temporary directory, never project write access. Do not request this for a no-writes task. A blocked project review prevents dispatch. Read its reason via --status before considering another run.
+
 When a new task limits file access to its workspace, include `--workspace-only` on the initial launch. It confines task tools to approved execution directories and the minimal system runtime. Use isolated Git worktrees for writing. A check may have a private temporary directory. If the service cannot confirm the profile, stop that start. Existing runs retain their original scope. A role-specific read list still requires project controls.
+
+For a read-only experiment that requires independently verifiable results, bind the original files and a reviewed workflow before launch. If the task authorizes sharing synthetic test inputs and outputs, declare explicit role controls, the workflow actors and traceCommands, and keep the test data synthetic. Use fixed IDs for an agreed roster. Otherwise report the evidence limit before running an experiment that requires those records. Private scratch grants temporary storage only. It never implies permission to disclose commands or outputs. Record observed before/after values, failures and rechecks separately. Keep automatic dependency handoff separate from optional messages.
 
 ## Decide before launch
 

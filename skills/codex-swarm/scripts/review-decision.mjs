@@ -1,3 +1,4 @@
+import {reviewFailure} from './project-policy.mjs';
 import {readSubmission} from './review-submission.mjs';
 import {legacyDecision} from './review-protocol.mjs';
 import {auditItems,itemSummary} from './material-review.mjs';
@@ -50,8 +51,15 @@ export function finishReview(reviews,t,confirmed,stopping,invalid){
   const {mailAudit,textAudit,factAudit,duties}=result;
   if(snap.triage&&result.evidence.some(e=>e.source==='commands'&&e.kind==='blocked'))delete t.reviewNotes;
   ({kind,reason,category}=result);
+  const failure=reviewFailure(reviews.s,t);
+  if(failure?.kind==='review-probe'){
+    kind='blocked';
+    category=category==='测试脚本'?'测试脚本':'待确认';
+    reason='复核补充检查未通过，尚不能据此认定交付错误。'+(reason||'');
+  }
   if(kind==='return'&&t.phase==='blind')t.counterexamples=[...snap.required];
   t.verdict={revision,kind,reason,turn:t.turn,execution:t.status,evidence:result.evidence};
+  if(failure)t.verdict.failedOperation={kind:failure.kind,number:failure.index+1};
   if(structured&&decision)t.verdict.submission={kind:decision.kind,reason:decision.reason,...(decision.basis?{basis:decision.basis}:{}),...(decision.finding?{finding:decision.finding}:{})};
   if(snap.graded){
     t.verdict.severity=kind==='return'?'defect':kind==='blocked'?'blocked':

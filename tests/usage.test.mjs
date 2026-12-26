@@ -97,3 +97,31 @@ test('separate development, blind, fixed checks, repair and rechecks in the same
   assert.equal(s.usage.total.totalTokens,91);
   assert.equal(s.usage.members.length,1);
 });
+
+test('restore a pending usage cursor, settle a late receipt once and ignore older totals',()=>{
+ const s={version:0},u=new Usage(s,()=>{});
+ u.start('pending','w',luna,'development');
+ const restored=structuredClone(s),v=new Usage(restored,()=>{});
+ v.notice(update,snapshot('pending',200,8,123,3));
+ assert.equal(restored.usage.missing,0);
+ assert.equal(restored.usage.total.totalTokens,208);
+ const state=structuredClone(restored),next=new Usage(state,()=>{});
+ next.notice(update,snapshot('pending',200,8,123,3));
+ next.notice(update,snapshot('pending',100,4,60,2));
+ next.notice(update,snapshot('pending',250,10,155,4));
+ assert.equal(state.usage.total.totalTokens,260);
+ assert.equal(state.usage.phases.development.totalTokens,260);
+ assert.equal(state.usage.members.length,1);
+ assert.equal(state.usage.missing,0);
+});
+test('a repeat snapshot for a previous turn cannot settle a newer pending turn',()=>{
+ const s={version:0},u=new Usage(s,()=>{});
+ u.start('reused','w',luna);u.bind('reused','one');
+ u.notice(update,{...snapshot('reused',10,2),turnId:'one'});
+ u.start('reused','w',luna);u.bind('reused','two');
+ const state=structuredClone(s),next=new Usage(state,()=>{});
+ next.notice(update,{...snapshot('reused',11,3),turnId:'one'});
+ assert.equal(state.usage.missing,1);
+ next.notice(update,{...snapshot('reused',20,5),turnId:'two'});
+ assert.equal(state.usage.missing,0);assert.equal(state.usage.total.totalTokens,25);
+});

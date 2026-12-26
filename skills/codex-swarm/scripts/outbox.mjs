@@ -1,7 +1,11 @@
+import {grouped} from './groups.mjs';
 // One envelope per operation and destination. The text adapter exists only
 // for saved runs and explicit legacy mode. Message content is opaque in v2.
-import {copyTargets} from './acceptance.mjs';
 import recipients from './mentions.cjs';
+
+export function copyTargets(s,member,origin){
+  return (s.acceptance?.copies||[]).filter(r=>r.member===member&&s.forwardContract?.[member]?.[r.to]===origin).map(r=>r.to);
+}
 
 export const reviewer=t=>t.assignment==='verifier'||t.checkKind||t.reviewOf||t.helperFor;
 // A copy grant belongs to the mailroom. Keep manual forward grants
@@ -14,7 +18,7 @@ export function manualTargets(s,t){
   }).map(([to])=>to));
 }
 export function reviewTargets(s,t){
-  if(!reviewer(t))return null;
+  if(!reviewer(t))return grouped(s)&&!Object.hasOwn(s.mailContract||{},t.id)?new Set():null;
   if(Object.hasOwn(s.mailContract||{},t.id))return new Set(Object.keys(s.mailContract[t.id]).filter(id=>s.mailContract[t.id][id]>0));
   if(Object.hasOwn(s.reviewSend||{},t.id))return new Set(s.reviewSend[t.id]);
   const peers=new Set(s.tasks.filter(peer=>peer.handoffFrom?.includes(t.id)).map(peer=>peer.id));
@@ -78,7 +82,7 @@ export function planDelivery(s,members,t,turn,requests,parent,requestedAt){
     const related=chain?[...s.messages,...envelopes].filter(m=>m.chain===chain):[];
     const deny=(kind,detail)=>issues.push({kind,detail,to,body,chain});
     if(to===t.id||!members.some(m=>m.id===to))deny('unknown','收件人不存在或指向自己，未投递');
-    else if(allowed&&!allowed.has(to))deny('extra','复核岗未获该收件人授权或已用完约定封数，未投递');
+    else if(allowed&&!allowed.has(to))deny('extra',reviewer(t)?'复核岗未获该收件人授权或已用完约定封数，未投递':'分组计划未登记这条通信路线，未投递');
     else if(limits&&!Object.hasOwn(limits,to))
       deny('extra','未获向 '+to+' 主动寄信的授权，未投递。独立答复自动送回，无需主动寄信。');
     else if(limits&&[...existing,...envelopes].filter(m=>m.to===to).length>=limits[to])

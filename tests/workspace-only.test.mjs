@@ -93,6 +93,7 @@ test('real dispatch and a fresh reply both bind their own scope before submittin
  api.call=async(method,p)=>{
   calls.push(method);
   if(method==='thread/start'){
+   assert.equal(p.config.features.apps,false);assert.equal(p.config.skills.include_instructions,false);
    const result=reply(p);result.thread.id='read'+(++threads);return result;
   }
   assert.equal(method,'turn/start');
@@ -106,4 +107,95 @@ test('real dispatch and a fresh reply both bind their own scope before submittin
  host.mailroom.dispatch();await new Promise(done=>setImmediate(done));
  assert.deepEqual(calls,['thread/start','turn/start','thread/start','turn/start']);
  assert.deepEqual(s.workspaceReceipts.map(x=>x.thread),['read1','read2']);
+});
+
+test('worker and independent reader omit external catalogs but keep local tools and disclosures',async ctx=>{
+ const {s,cwd,reader}=example(ctx);
+ const audit={id:'verify',workspace:'read-only',assignment:'verifier',dependencies:[reader.id],
+   checkKind:'independent',checkEvidence:{discovery:{},coverage:[]}};
+ Object.assign(s,{mode:'read-only',tasks:[reader,audit],mailProtocol:2,fixedPlan:{groups:[]}});
+ const api=new EventEmitter(),host=new Swarm(api,s,()=>{});
+ for(const t of s.tasks){
+  api.call=async(method,p)=>{
+   assert.equal(method,'thread/start');assert.equal(p.ephemeral,true);
+   assert.equal(p.config.skills.include_instructions,false);
+   assert.equal(p.config.web_search,'disabled');assert.equal(p.config.features.apps,false);
+   assert.equal(p.config.features.multi_agent,false);
+   assert.equal(p.config.features.shell_tool,undefined);
+   assert.equal(p.config.features.unified_exec,undefined);
+   assert.equal(p.config.memories.use_memories,false);
+   assert.equal(p.config.allow_login_shell,false);
+   assert.deepEqual(p.dynamicTools.map(x=>x.name),t===reader?['swarm_reply']:['swarm_requirements','swarm_reply']);
+   const res=reply(p);res.thread.id=t.id;return res;
+  };
+  await host.startThread(t,cwd,'model','scope');
+ }
+ assert.equal(s.workspaceReceipts.length,2);
+});
+
+test('local skills, worktree writes and temporary checks remain available without enabling external search',async ctx=>{
+ const {s,cwd,worker,writer,judge,env,snapshot,scratch}=example(ctx);
+ const api=new EventEmitter(),host=new Swarm(api,s,()=>{});
+ mkdirSync(join(worker,'.agents','skills'),{recursive:true});
+ mkdirSync(join(cwd,'.codex','skills'),{recursive:true});
+ host.environments.set(judge,{config:env,check(){}});
+ for(const [t,dir] of [[writer,worker],[judge,snapshot]]){
+  api.call=async(_,p)=>{
+   assert.equal(p.config.features.apps,false);assert.equal(p.config.web_search,'disabled');
+   assert.equal(p.config.skills?.include_instructions,undefined);
+   assert.equal(p.config.features.shell_tool,undefined);assert.equal(p.config.features.unified_exec,undefined);
+   if(t===judge)assert.equal(p.config.shell_environment_policy.set.TMPDIR,scratch);
+   const res=reply(p,true,t===writer?[worker]:[scratch]);res.thread.id=t.id;return res;
+  };
+  await host.startThread(t,dir,'model','scope');
+ }
+});
+
+test('planner and unrestricted worker do not inherit another role’s reductions',async ctx=>{
+ const {s,cwd,reader,planner}=example(ctx);
+ const api=new EventEmitter(),host=new Swarm(api,s,()=>{});
+ api.call=async(_,p)=>{
+  assert.equal(p.config.skills,undefined);assert.equal(p.config.web_search,undefined);
+  assert.equal(p.config.features?.apps,undefined);
+  assert.equal(p.config.features?.shell_tool,s.workspaceOnly?false:undefined);
+  return reply(p);
+ };
+ await host.startThread(planner,cwd,'model','plan');
+ delete s.workspaceOnly;
+ await host.startThread(reader,cwd,'model','work');
+});
+
+test('a command broker keeps its sole execution route and required correspondence',async ctx=>{
+ const {s,cwd,reader}=example(ctx);
+ Object.assign(s,{mode:'read-only',mailProtocol:2,mailContract:{reader:{audit:1}},
+   operationGrants:{commands:[]},taskContract:{items:[{member:'reader',command:'pwd'}]}});
+ const api=new EventEmitter(),host=new Swarm(api,s,()=>{});
+ api.call=async(_,p)=>{
+  assert.equal(p.config.features.shell_tool,false);
+  assert.equal(p.config.features.unified_exec,false);
+  assert.equal(p.config.features.apps,false);
+  assert.ok(p.dynamicTools.some(x=>x.name==='swarm_operation'));
+  assert.ok(p.dynamicTools.some(x=>x.name==='swarm_send'));
+  assert.ok(p.dynamicTools.some(x=>x.name==='swarm_reply'));
+  return reply(p);
+ };
+ await host.startThread(reader,cwd,'model','scope');
+});
+
+test('a project marker symlink retains discovery and a scratch config is not mutated',async ctx=>{
+ const {s,cwd,judge,snapshot,env,scratch}=example(ctx);
+ symlinkSync(join(snapshot,'unavailable'),join(snapshot,'.agents'));
+ env.features={unified_exec:true};
+ const copy=structuredClone(env);
+ const api=new EventEmitter(),host=new Swarm(api,s,()=>{});
+ host.environments.set(judge,{config:env,check(){}});
+ api.call=async(_,p)=>{
+  assert.equal(p.config.skills,undefined);
+  assert.equal(p.config.features.unified_exec,true);
+  assert.equal(p.config.features.multi_agent,false);
+  assert.equal(p.config.features.apps,false);
+  return reply(p,true,[scratch]);
+ };
+ await host.startThread(judge,snapshot,'model','scope');
+ assert.deepEqual(env,copy);
 });

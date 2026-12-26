@@ -63,6 +63,8 @@ test('three distinct threads, blind input, verified final, freshness and journal
   api.call=async(m,p)=>{
     if(m==='thread/start'){
       assert.equal(p.config.features.shell_tool,false);
+      assert.equal(p.config.skills.include_instructions,false);
+      assert.equal(p.config.features.apps,false);assert.equal(p.config.web_search,"disabled");
       return {thread:{id:'thread'+calls.length},model:'test'};
     }
     const value=[{...reading,checks:[{ref:'r1',source:'r1',type:'explicit',first:1,last:1,need:'compare',test:'compare source'}]},plan,verdict][calls.length];

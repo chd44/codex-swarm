@@ -17,7 +17,9 @@ function waitInfo(t,{byId,blocked,pending:waitingFor},paused){
     if(code===kind)reasons.unshift(reason);
     else reasons.push(reason);
   };
-  if(kind==='disconnected')add('schedule',[],'等待 Codex 重新连接');
+  const auditText={projectBlocked:'项目复核受阻，已停止派工。请查看项目复核原因',projectReview:'正在核对项目分工与执行环境',projectClarify:'等待本人回答项目复核问题'}[kind];
+  if(auditText)add(kind,[],auditText);
+  else if(kind==='disconnected')add('schedule',[],'等待 Codex 重新连接');
   else{
     const deps=waitingFor?.(t)||[];
     const broken=kind==='blocked'?targets:deps.filter(id=>blocked.has(id));
@@ -46,6 +48,7 @@ function recoveryAdvice(t,wait,delivery){
     return '疑似停滞 · 超过活动时限，仍可能在执行。先查看动态，必要时停止并等待结束，避免重复派工。';
   if(wait){
     if(t.waiting?.kind==='disconnected')return '等待重新连接 · 请检查后端连接，暂时不要重复派工。';
+    if(wait.kind==='projectBlocked'||wait.kind==='projectClarify')return wait.text;
     const blocked=['blocked','budget','discarded'].includes(wait.kind);
     return (blocked?'等待处理':'正常等待')+' · '+wait.text+
       (blocked?'。请先处理上面的阻塞原因。':wait.kind==='paused'?'。准备好后恢复调度。':'。无需重复派工。');
@@ -78,8 +81,7 @@ function dependencyView(tasks,ready,propagate=true,accepts=()=>false){
 }
 
 // Visit each edge once, including when the roster is in reverse order.
-function dependencyOrder(tasks){
-  const children=dependents(tasks);
+function dependencyOrder(tasks,children=dependents(tasks)){
   const remaining=new Map(),order=[];
   for(const t of tasks){
     remaining.set(t,t.dependencies.length);
@@ -92,11 +94,23 @@ function dependencyOrder(tasks){
   return children.size===tasks.length&&order.length===tasks.length?order:null;
 }
 
-function retryImpact(tasks,target,mail){
-  const plan=target.id==='@plan',order=plan?[]:dependencyOrder(tasks);
-  if(!order)return null;
+function retryImpact(tasks,target,mail,groups){
+  const plan=target.id==='@plan',children=plan?null:dependents(tasks);
+  if(!plan&&!dependencyOrder(tasks,children))return null;
   const affected=new Set([target.id]);
-  for(const t of order)if(t.dependencies.some(id=>affected.has(id)))affected.add(t.id);
+  // A letter accepted in a grouped primary turn is an input to its result.
+  // Add these edges only after validating the original dependency graph.
+  if(!plan&&Array.isArray(groups)){
+    const byId=new Map(tasks.map(t=>[t.id,t]));
+    for(const m of mail){
+      const recipient=byId.get(m.to);
+      if(!m.inline||!m.turn||recipient?.turn!==m.turn||m.status==='superseded')continue;
+      if(m.status==='handled'||m.status==='delivered'||m.accepted)
+        children.get(m.from)?.push(recipient);
+    }
+  }
+  // Mail can travel against the dependency order or form cycles.
+  if(!plan)for(const id of affected)for(const child of children.get(id)||[])affected.add(child.id);
   const reset=plan?[target]:tasks.filter(t=>affected.has(t.id));
   const running=reset.filter(activeTask);
 
@@ -115,4 +129,10 @@ function retryImpact(tasks,target,mail){
   return {affected,reset,running,involved,delivering,superseded,retained};
 }
 
-if(typeof module!=='undefined')module.exports={recoveryAdvice,waitInfo,dependencyView,activeTask,chainOf,reservedRechecks,dependencyOrder,retryImpact};
+// The same affected set drives warnings in the panel and the retry guard.
+function retryRisk(s,rows){
+  const unknown=new Map((s.usage?.cursors||[]).filter(c=>c.request?.state==='unknown').map(c=>[c.thread,c.id]));
+  return rows.filter(t=>t.thread&&unknown.get(t.thread)===t.id).map(t=>t.id);
+}
+
+if(typeof module!=='undefined')module.exports={retryRisk,recoveryAdvice,waitInfo,dependencyView,activeTask,chainOf,reservedRechecks,dependencyOrder,retryImpact};

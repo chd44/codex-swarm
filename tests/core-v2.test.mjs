@@ -430,3 +430,218 @@ test('a material gap on one independent subquestion blocks the combined answer',
   assert.equal(v.kind,'blocked');
   assert.deepEqual(v.items.map(x=>x.kind),['pass','blocked']);
 });
+
+test('a repeated cell needs an exact, unique row from the same original answer',async()=>{
+  const body='| 1 | Ari | north |\n| 2 | Ari | south |\n| 3 | Thursday |';
+  const check=line=>claims(body,['Ari','Thursday'],items=>{items[0].answerLine=line;});
+  assert.equal((await check(2)).kind,'pass');
+  for(const line of [0,3,8,1.1,'2'])assert.notEqual((await check(line)).kind,'pass');
+  assert.notEqual((await claims(body,['Ari','Thursday'])).kind,'pass');
+  for(const text of ['Ari Ari\nAri\nThursday','Ari\nAri\nThursday'])
+    assert.notEqual((await claims(text,['Ari','Thursday'],items=>{items[0].answerLine=1;})).kind,'pass');
+  assert.notEqual((await claims('Ari Thursday\nAri',['Ari','Thursday'],items=>{items[0].answerLine=1;})).kind,'pass');
+});
+
+test('the original repeated table text can be pinned by physical line without replacing the vote',async()=>{
+  const body='合计=726\r\n\r\n| 4 | 13 | 奇数，计入 | 13 |\r\n| 5 | 43 | 奇数，计入 | 56 |\r\n| 42 | 11 | 奇数，计入 | 683 |\r\n| 43 | 12 | 偶数，排除 | 683 |';
+  const excerpts=['奇数，计入','| 683 |'];
+  const bind=rows=>{rows[0].answerLine=3;rows[1].answerLine=6;};
+  const good=await claims(body,excerpts,bind);
+  assert.equal(good.kind,'pass',good.reason);
+  assert.equal(good.items[0].evidence,'| 4 | 13 | 奇数，计入 | 13 |');
+  assert.equal(good.items[1].evidence,'| 43 | 12 | 偶数，排除 | 683 |');
+  assert.notEqual((await claims(body,excerpts,rows=>{bind(rows);rows[0].answerLine=2;})).kind,'pass');
+  assert.notEqual((await claims(body,excerpts,rows=>{bind(rows);rows[1].kind='return';})).kind,'pass');
+  assert.notEqual((await claims(body,excerpts,(rows,w)=>{bind(rows);w.result=body+'changed';})).kind,'pass');
+});
+
+test('one ordered record binds each split vote to a complete value at its position',async()=>{
+  for(const [body,a,b] of [['54#RQFMTA','54','RQFMTA'],['036|AC-900','036','AC-900'],
+      ['-17.25;XY9','-17.25','XY9'],['+3,450.60% / ZX_12','+3,450.60%','ZX_12']]){
+    const ok=await claims(body,[a,b]);
+    assert.equal(ok.kind,'pass',ok.reason);
+    for(const excerpts of [[b,a],[a.slice(0,1),b],[a,b.slice(-1)],[a.slice(1),b]]){
+      assert.equal((await claims(body,excerpts)).kind,'blocked',JSON.stringify(excerpts));
+    }
+  }
+  for(const pair of [['54#','RQFMTA'],['54','#RQFMTA'],['54','RQFMTA']]){
+    assert.equal((await claims('54#RQFMTA',pair)).kind,'pass');
+    assert.equal((await claims('54#hidden#RQFMTA',pair)).kind,'blocked');
+  }
+});
+
+test('a partial word cannot be laundered through a line number or prose',async()=>{
+  for(const text of ['Ari on Thursday','Ari\nThursday']){
+    for(const half of [['Ar','Thursday'],['Ari','day']]){
+      assert.notEqual((await claims(text,half)).kind,'pass');
+      if(text.includes('\n'))assert.notEqual((await claims(text,half,items=>{
+        items[0].answerLine=1;items[1].answerLine=2;
+      })).kind,'pass');
+    }
+  }
+  assert.equal((await claims('Ari on Thursday',['Thursday','Ari'])).kind,'blocked');
+});
+
+test('a single registration and either lossless split refer to the same original work',async()=>{
+  for(const split of [null,' format',' #']){
+    const s=fixture(),goal='Give total format # code?';
+    s.taskContract=lockContract(goal,{items:[{id:'pair',kind:'question',member:'owner',quote:goal}]});
+    delete s.reviewSend;
+    const host=new Swarm(new EventEmitter(),s,()=>{});
+    await host.begin(goal);
+    const [w,t]=s.tasks;
+    Object.assign(w,{turn:'one',status:'done',result:'54#ABCDEF'});
+    host.reviews.prepare(t);
+    Object.assign(t,{turn:'two',status:'running'});
+    const at=split?goal.indexOf(split):0;
+    const quotes=split?[goal.slice(0,at),goal.slice(at).trim()]:[goal];
+    host.reviews.lockQuestions(t,quotes.map(quote=>({member:w.id,ref:'r1',quote})));
+    const items=t.checkEvidence.items.map(({key},i)=>({...pass,key,missingPremise:null,requirement:i+1,
+      ...(split?{evidence:['54','ABCDEF'][i]}:{source:'primary'})}));
+    t.result=JSON.stringify({report:'checked',decision:pass,coverage:{r1:pass},items});
+    t.status='done';host.reviews.finish(t,true,false);
+    assert.equal(t.verdict.kind,'pass',t.verdict.reason);
+    assert.deepEqual([...new Set(t.verdict.items.map(x=>x.contractId))],['pair']);
+  }
+});
+
+test('a complete quantity can touch Chinese prose but cannot lose its digits or unit',async()=>{
+  const full='累计54公斤，标签为AB12';
+  assert.equal((await claims(full,['54公斤','AB12'])).kind,'pass');
+  for(const pair of [['54','AB12'],['4公斤','AB12'],['54公斤','AB']])
+    assert.equal((await claims(full,pair)).kind,'blocked');
+  assert.equal((await claims('54\nAB12',['AB12','54'])).kind,'blocked');
+  assert.equal((await claims('54#AB12\nnote',['AB12','54'])).kind,'blocked');
+  assert.equal((await claims('1/2 on Thursday',['1','Thursday'])).kind,'blocked');
+  assert.equal((await claims('54kg on Thursday',['54','Thursday'])).kind,'blocked');
+});
+
+test('complete split citations may include their actual separator on either side',async()=>{
+  for(const sep of ['#','＃','|','｜',';','；',' / ','  |  ']){
+    const text='−57.5%'+sep+'MQTVKR';
+    for(const pair of [['−57.5%','MQTVKR'],['−57.5%',sep.trimStart()+'MQTVKR'],['−57.5%'+sep.trimEnd(),'MQTVKR']]){
+      const result=await claims(text,pair);
+      assert.equal(result.kind,'pass',text+' '+result.reason);
+      assert.deepEqual(result.items.map(x=>x.evidence),pair);
+    }
+  }
+  for(const code of ['57','183'])
+    assert.equal((await claims(code+'#MQTVKR',[code,'#MQTVKR'])).kind,'pass');
+});
+
+test('delimiter context never excuses overlap, missing signs, units, truncation or reversal',async()=>{
+  for(const pair of [['57kg','#MQTVKR'],['−57','#MQTVKR'],['−57kg','#MQT'],['−57kg#','#MQTVKR'],
+                     ['−57kg','|MQTVKR'],['−57kg','#'],['#MQTVKR','−57kg'],['−57kg#M','QTVKR']])
+    assert.equal((await claims('−57kg#MQTVKR',pair)).kind,'blocked',JSON.stringify(pair));
+  assert.equal((await claims('1/2#A',['2','A'])).kind,'blocked');
+  assert.equal((await claims('57##CODE',['57','#CODE'])).kind,'blocked');
+});
+
+async function separateQuestions(body,quotes,{titles=['First count, label: cat','第二个数量，标签为 cats'],change}={}){
+  const s=fixture(),goal=titles.map(x=>x+'。').join('\n');
+  s.taskContract=lockContract(goal,{items:titles.map((quote,i)=>({
+    id:'task'+i,kind:'question',member:'owner',quote,proof:'semantic'
+  }))});
+  delete s.reviewSend;
+  const host=new Swarm(new EventEmitter(),s,()=>{});
+  await host.begin(goal);
+  const [w,t]=s.tasks;
+  Object.assign(w,{turn:'one',status:'done',result:body});
+  host.reviews.prepare(t);Object.assign(t,{turn:'two',status:'running'});
+  const offer=JSON.stringify(reviewSchema(t)).includes('"answerLine"');
+  host.reviews.lockQuestions(t,titles.map((quote,i)=>({member:w.id,ref:'r'+(i+1),quote:quote+'。'})));
+  const items=quotes.map(([evidence,answerLine],i)=>({...pass,key:'o'+(i+1),missingPremise:null,requirement:i+1,evidence,answerLine}));
+  change?.(items,w,t);
+  t.result=JSON.stringify({report:'checked',decision:pass,coverage:{r1:pass,r2:pass},items});
+  t.status='done';host.reviews.finish(t,true,false);
+  return {...t.verdict,offer};
+}
+
+test('different obligations accept exact labelled lines in either order, including physical blank lines',async()=>{
+  for(const numbered of [true,false]){
+    const v=await separateQuestions('cats=5\r\n\r\ncat=5',[['cat=5',numbered?3:undefined],['cats=5',numbered?1:undefined]],{change:items=>items.reverse()});
+    assert.equal(v.offer,true);assert.equal(v.kind,'pass',v.reason);
+    assert.deepEqual(v.items.map(x=>x.evidence),['cat=5','cats=5']);
+    assert.deepEqual(v.items.map(x=>x.proof.line),[3,1]);
+  }
+});
+
+test('independent questions block swapped labels even if line, claim, reason or vote order is changed too',async()=>{
+  for(const change of [undefined,rows=>rows.reverse(),rows=>{rows[0].requirement=2;rows[1].requirement=1;},
+     rows=>{rows[0].reason='cats=54';rows[1].reason='cat=5';}]){
+    for(const withLines of [false,true]){
+      const v=await separateQuestions('cat=5\ncats=54',[['cats=54',withLines?2:undefined],['cat=5',withLines?1:undefined]],{change});
+      assert.equal(v.kind,'blocked',v.reason);
+    }
+  }
+});
+
+test('no laundering a partial value or duplicate label through an answer line',async()=>{
+  for(const [body,a,line] of [['cat=54\ncats=1','cat=5',1],['cat=54\ncats=1','cat',1],
+    ['cat=54\ncats=1','cat=54',2],['cat=54\ncats=1','cat=54',0],['cat=54\ncats=1','cat=54',3],
+    ['cat=54\ncats=1\ncat=3','cat=54',1],['cat=54\ncats=1\ncat=3','cat=54'],
+    ['cat=54\ncats=1\ncat=54','cat=54',1],['cat=54\ncats=1','54'],
+    ['cat=54\ncats=1','cat=54\ncats=1'],['cat=\ncats=1','cat=']]){
+    const v=await separateQuestions(body,[[a,line],['cats=1']]);
+    assert.equal(v.kind,'blocked',body+' '+a+' '+line);
+  }
+});
+
+test('a free answer needs a unique link to the locked question, never just a guessed position',async()=>{
+  const titles=['First count','Second count'];
+  assert.equal((await separateQuestions('40\n23',[['40',1],['23',2]],{titles})).kind,'blocked');
+  assert.equal((await separateQuestions('40\n23',[['23'],['40']],{titles})).kind,'blocked');
+  assert.equal((await separateQuestions('task1=23\ntask0=40',[['task0=40'],['task1=23']],{titles})).kind,'pass');
+  assert.equal((await separateQuestions('Second count: 23\nFirst count: 40',[['First count: 40',2],['Second count: 23',1]],{titles})).kind,'pass');
+});
+
+test('multi-question source identity and premise checks survive valid line numbers',async()=>{
+  for(const change of [(a,w)=>w.turn='later',(a,w)=>w.result='cat=2\ncats=1',
+     a=>a[0].missingPremise='unknown',a=>a[0].kind='return',a=>a[0].key='o2']){
+    const v=await separateQuestions('cat=54\ncats=1',[['cat=54',1],['cats=1',2]],{change});
+    assert.notEqual(v.kind,'pass');
+  }
+});
+
+test('a suffix in an earlier label cannot shadow the correct physical row',async()=>{
+  const titles=['总量，标签为 cat','最大值，标签为 bobcat'];
+  for(const n of [undefined,2]){
+    const v=await separateQuestions('bobcat=5\ncat=5',[['cat=5',n],['bobcat=5']],{titles});
+    assert.equal(v.kind,'pass',v.reason);
+  }
+  const dup=['问题一，标签为 cat','问题二，标签为 cat'];
+  assert.equal((await separateQuestions('cat=5\nbobcat=5',[['cat=5'],['bobcat=5']],{titles:dup})).kind,'blocked');
+});
+
+test('line numbers cannot replace or mix in a primary receipt',async()=>{
+  const {t}=await setup();
+  const item=t.checkEvidence.items[0];
+  item.pieces=[{text:'a\nb'},{text:'c',mailId:'receipt'}];
+  assert.ok(!JSON.stringify(reviewSchema(t)).includes('answerLine'));
+  item.pieces=[{text:'a\nb'}];
+  assert.ok(!JSON.stringify(reviewSchema(t)).includes('answerLine'));
+});
+
+test('same-line question citations split at a named neighbour, not at a numeric comma',async()=>{
+  const body='cat=1,234，cats=9';
+  const ok=await separateQuestions(body,[['cat=1,234'],['cats=9']]);
+  assert.equal(ok.kind,'pass',ok.reason);
+  for(const parts of [[['cat=1'],['cats=9']],[['cats=9'],['cat=1,234']],[['cat=1,234，cats=9'],['cats=9']]])
+    assert.equal((await separateQuestions(body,parts)).kind,'blocked');
+  assert.equal((await separateQuestions('cat=1；cat=7；cats=9',[['cat=1'],['cats=9']])).kind,'blocked');
+});
+
+test('an explicit label cannot be replaced with a different identifier',async()=>{
+  const titles=['East, label: east.net.','西边，标签为「西区」'];
+  const ok=await separateQuestions('西区：7\neast.net=8',[['east.net=8',2],['西区：7',1]],{titles});
+  assert.equal(ok.kind,'pass',ok.reason);
+  const v=await separateQuestions('task0=8\n西区：7',[['task0=8'],['西区：7']],{titles});
+  assert.equal(v.kind,'blocked');
+});
+
+test('a numbered multi-answer uses the locked number, not submission position',async()=>{
+  const titles=['First count','Second count'];
+  const body='#2=23\n#1=40';
+  assert.equal((await separateQuestions(body,[['#1=40'],['#2=23']],{titles})).kind,'pass');
+  assert.equal((await separateQuestions(body,[['#2=23'],['#1=40']],{titles})).kind,'blocked');
+});

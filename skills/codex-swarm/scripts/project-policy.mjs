@@ -117,6 +117,33 @@ function confirmEdits(s,t,r){
       '@'+t.id+' 第 '+(i+1)+' 项文件编辑未成功或回执不完整');
   });
 }
+// Classify the operation, not the quality of the product. A failed
+// counterexample can expose either a real defect or a faulty test input.
+export function reviewFailure(s,t){
+  const r=t.projectTrace;
+  if(!s.projectReview?.workflow?.traceCommands||t.assignment!=='verifier'||!t.turn||
+     r?.turn!==t.turn||!Array.isArray(r.outcomes))return;
+  const index=r.outcomes.findIndex(x=>x?.success===false);
+  if(index<0)return;
+  const checks=s.projectReview.controls?.find(c=>c.member===t.id)?.checks;
+  const ops=Array.isArray(r.actions)?r.actions.filter(x=>x?.fingerprint):[];
+  const unknown={kind:'proof',label:'复核操作依据不完整',index};
+  if(!checks||t.operationConflict||r.violation||!Number.isSafeInteger(r.end)||r.commands!==ops.length||
+     r.steps?.length!==ops.length||r.outcomes.length!==ops.length||!distinct(ops.map(x=>x.id))||
+     !r.outcomes.every((x,i)=>x?.local&&r.steps[i]?.id===ops[i].id&&Number.isInteger(r.steps[i].exit)&&
+       (x.success===true?r.steps[i].exit===0:x.success===false&&r.steps[i].exit>0&&r.steps[i].exit===x.diagnostic?.exit)))return unknown;
+  const failed=r.outcomes[index];
+  // A failed required check can itself mark a strict trace incomplete.
+  // Never use that trace as evidence for an extra probe or grant a retry.
+  if(ops[index].kind==='required check'&&checks.includes(failed.check))
+    return {kind:'required-check',label:'指定检查',index};
+  if(r.incomplete||ops[index].kind!=='other command'||failed.check!=null||
+     r.outcomes.some((x,i)=>i!==index&&!x.success)||
+     !checks.every(c=>r.executed?.includes(c)&&r.outcomes.some((x,i)=>
+       i<index&&x.check===c&&ops[i].kind==='required check'&&x.success)))return unknown;
+  return {kind:'review-probe',label:'复核补充检查',index};
+}
+
 export function confirmSteps(s,t){
   if(!s.projectReview?.workflow?.traceCommands)return;
   const r=t.projectTrace,ops=r?.actions?.filter(y=>y.fingerprint)??[];
@@ -126,7 +153,8 @@ export function confirmSteps(s,t){
   if(failed>=0){
     const x=r.outcomes[failed],code=x.diagnostic?.exit;
     const category=['命令不可用','权限不足','语法错误','断言失败','缺少模块','文件不存在','只读目录','执行异常','操作超时'].includes(x.category)?x.category:'原因待确认';
-    throw Error('@'+t.id+' 第 '+(failed+1)+' 项操作未通过 · '+(Number.isInteger(code)?'退出码 '+code:'退出状态未确认')+' · '+category);
+    const label=reviewFailure(s,t)?.label;
+    throw Error('@'+t.id+' 第 '+(failed+1)+' 项操作未通过 · '+(label?label+' · ':'')+(Number.isInteger(code)?'退出码 '+code:'退出状态未确认')+' · '+category);
   }
   confirmEdits(s,t,r);
   // If all the operation data is status-only, require a separately bound
@@ -276,6 +304,9 @@ export function fault(s,t){
   const trace=t.projectTrace;
   if(t.environmentWait)return {kind:'environment',action:'wait-for-probe'};
   if(trace?.violation||trace?.incomplete||t.operationConflict)return {kind:'proof',action:'stop'};
+  const failure=reviewFailure(s,t);
+  if(failure?.kind==='proof')return {kind:'proof',action:'stop'};
+  if(failure?.kind==='review-probe'&&!t.verdict?.correctedProbe)return {kind:'review-probe',action:'stop'};
   if(t.verdict?.kind==='return')return {kind:'delivery',action:'original-owner'};
   if(t.verdict?.correctedProbe)return {kind:'review-script',action:'independent-recheck'};
   if(t.verdict?.kind==='blocked')return {kind:'review-evidence',action:'stop'};

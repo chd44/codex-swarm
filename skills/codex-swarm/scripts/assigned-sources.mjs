@@ -69,3 +69,39 @@ export function assignedInput(s,t){
     '先独立核对原文的结构、字段边界和有效记录，再按实际格式计算，不要猜测或照抄上游结论。'+
     '需要执行核验命令时仅使用允许的工具，失败如实报告，不得以稍后的成功覆盖。\n'+JSON.stringify(data);
 }
+
+// Permission is supplied by the caller, never inferred from a message, a
+// quote, a model-generated plan, or a request to verify a command.
+const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
+const entries=s=>s.operationGrants?.commands||[];
+export const commandRules=s=>s.taskContract?.items?.filter(x=>x.command)||[];
+export const commandGrant=(s,id)=>entries(s).find(x=>x.id===id);
+export const managedMember=(s,t)=>!!s.operationGrants&&commandRules(s).some(x=>x.member===t.id);
+export function verifiedExecutable(grant,rule){
+  const file=grant.executable;
+  if(typeof file!=='string'||!['/usr/bin','/bin'].includes(path.dirname(file))||
+    path.resolve(file)!==file||path.basename(file)!==rule.command.split(' ')[0]||
+    !fs.statSync(file).isFile()||fs.statSync(file).uid!==0||hash(fs.readFileSync(file))!==grant.sha256)
+    throw Error('未绑定或已变化的可执行文件');
+  return file;
+}
+export function validateGrants(s){
+  if(s.operationGrants===undefined)return;
+  const grants=entries(s),allowed=commandRules(s),assigned=s.operationGrants?.scope==='assigned';
+  const keys=assigned?['scope','commands','inputs']:['commands','inputs'];
+  if(s.mode!=='read-only'||!Array.isArray(grants)||!assigned&&!allowed.length||grants.length!==allowed.length||
+    !Array.isArray(s.operationGrants.inputs)||Object.keys(s.operationGrants).some(k=>!keys.includes(k)))
+    throw Error('托管操作只适用于授权完整的只读任务');
+  for(const r of allowed){
+    const g=commandGrant(s,r.id);
+    if(!g||g.member!==r.member||g.command!==r.command||g.replyTo!==r.replyTo||
+       !Number.isSafeInteger(g.timeoutMs)||g.timeoutMs<1||g.timeoutMs>80000||g.timeoutMs<=(r.minimumMs||0))
+      throw Error('操作授权与契约不符 '+r.id);
+    verifiedExecutable(g,r);
+  }
+  if(assigned)return assignedSources(s);
+  for(const row of s.operationGrants.inputs){
+    if(!allowed.some(r=>r.member===row.member)||!s.goal.includes(row.file))throw Error('原件未绑定到操作岗位');
+    source(s,row);
+  }
+}

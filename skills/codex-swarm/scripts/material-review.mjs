@@ -1,5 +1,6 @@
+import {wholeExcerpt,multipleQuestions} from './review-submission.mjs';
 import {itemized} from './task-contract.mjs';
-import {fieldsFor,fieldProof} from './field-index.mjs';
+import {fieldsFor,fieldProof,answerBindings} from './field-index.mjs';
 import {settle} from './review-evidence.mjs';
 import {createHash} from 'node:crypto';
 import {readFileSync,realpathSync,statSync} from 'node:fs';
@@ -120,8 +121,11 @@ function originals(cwd,items){
 export function materialInput(cwd,items,disclosed=false){
   if(!items)return [];
   const input=[];
+  if(items.some(x=>multipleQuestions(x,items)))
+    input.push({type:'text',text:'同岗多问须引用本题完整答案，保留标签或题号。同一行有多题时只引对应部分。单份多行主答且无回执时可附 answerLine，按原文从 1 开始计入空行。无法唯一对应时报告受阻。'});
+  if(items.some(x=>x.claim))input.push({type:'text',text:'逐项判断，按原顺序引用单行并列值的完整字段，保留正负号和单位，优先只引字段本身。可带原文紧邻的分隔符，不截短或重叠。短语重复时请引用可唯一定位的整行。仅单份多行主答、无回执的子项通过时，也可在 evidence 之外填 answerLine（原答从 1 开始，含空行），系统会核实短语并绑定整行。'});
   for(const {key,member,question,method,claim} of items)if(question)
-    input.push({type:'text',text:JSON.stringify({key,member,必答问题:question,...(claim?{独立问题序号:claim,引用:'此子项用 evidence 引用对应的非重叠答案片段，分别判定'}:{}),核对方式:method==='field'?'直接字段，引用唯一字段行':method==='semantic'?'独立判断，在理由中说明引用如何支持结论':undefined})});
+    input.push({type:'text',text:JSON.stringify({key,member,必答问题:question,...(claim?{独立问题序号:claim}:{}),核对方式:method==='field'?'直接字段，引用唯一字段行':method==='semantic'?'独立判断，在理由中说明引用如何支持结论':undefined})});
   for(const {mime,bytes,items:group} of originals(cwd,items)){
     const rows=group.map(({key,id,member,observation,...row})=>({key,id,member,
       ...(disclosed?(row.number?{role:'主答',mapping:'独立清单序号'}:{role:'补充观察',requirement:null}):{}),
@@ -206,6 +210,43 @@ export function itemSummary(items){
   })].join('\n');
 }
 
+// Interpret compact records by position in the locked parent, never by
+// the order of submitted votes. Tables retain their explicit line anchors.
+function fieldMismatch(row,piece,items,used,start){
+  const text=piece.text.trim();
+  const sameParent=x=>x.member===row.member&&x.number===row.number;
+  const siblings=items.filter(sameParent);
+  const position=siblings.findIndex(x=>x.key===row.key);
+  const lines=text.split(/\r\n?|[\n\u2028\u2029]/u);
+  // Intervening line breaks separate independent rows. A line of ordered
+  // fields still has to match when a report includes an extra note or header.
+  if(row.claim&&used.some(span=>span.number===row.number&&start<span.start&&
+      !/[\r\n\u2028\u2029]/u.test(piece.text.slice(start,span.start))))return true;
+  if(items.some(x=>x.member===row.member&&!sameParent(x)))return false;
+  if(lines.length>1){
+    // Only simple, one-value-per-line records have a fixed line order.
+    return row.claim&&lines.length===siblings.length&&lines.every(x=>/^[\p{L}\p{N}_.+%-]+$/u.test(x))&&
+      lines[position]!==row.evidence;
+  }
+  // Locate boundaries in the original, never strip punctuation from the
+  // quote. Its actual span still participates in the overlap check.
+  const raw=piece.text;
+  const gaps=[...raw.matchAll(/[#＃|｜;；]|(?<=\s)\/(?=\s)/gu)];
+  if(!gaps.length)return false;
+  const fields=[...gaps,null].map((gap,i)=>{
+    const prev=gaps[i-1];
+    const from=prev?prev.index+1:0,to=gap?.index??raw.length;
+    const value=raw.slice(from,to);
+    return {lo:to-value.trimStart().length,hi:from+value.trimEnd().length,
+      left:prev?.index??0,right:gap?to+1:to};
+  });
+  if(fields.some(({lo,hi})=>/\s/u.test(raw.slice(lo,hi))))return false;
+  if(!row.claim)return row.evidence.trim()!==text;
+  if(fields.length!==siblings.length||position<0||fields.some(f=>f.lo>=f.hi))return true;
+  const {lo,hi,left,right}=fields[position],end=start+row.evidence.length;
+  return start<left||start>lo||end<hi||end>right;
+}
+
 export function auditItems(s,t,mailroom,answers){
   const pinned=t.checkEvidence.items;
   if(JSON.stringify(bindItems(s,t,mailroom))!==JSON.stringify(pinned))throw Error('材料或交付来源已变化');
@@ -231,6 +272,7 @@ export function auditItems(s,t,mailroom,answers){
     row.reason=winner.kind==='pass'?row.semantic.reason:winner.reason;
   }
   const sources=originals(s.cwd,rows);
+  const bindings=independentQuestions(s)?answerBindings(s.acceptance.questions,pinned):new Map();
   const cited=new Set(),spans=new Map();
   for(const row of rows)if(row.pieces){
     const key=JSON.stringify([row.member,row.evidence?.trim()]);
@@ -238,19 +280,31 @@ export function auditItems(s,t,mailroom,answers){
       const piece=row.pieces.find(p=>p.text?.includes(row.evidence));
       if(linkedScope(s)&&cited.has(key))record(row,{kind:'blocked',reason:'不同问题重复引用同一答案，请分别引用能区分问题的原文'});
       else if(!piece)record(row,{kind:'blocked',reason:'通过依据必须逐字来自本人主任务或确认回执'});
+      else if(bindings.has(row.key)){
+        const bound=bindings.get(row.key);
+        if(!bound)record(row,{kind:'blocked',reason:'同岗多题缺少唯一的题号或标签与完整答案行，请核实原答'});
+        else if(row.evidence.trim()!==bound.line||row.answerLine!=null&&row.answerLine!==bound.n)
+          record(row,{kind:'blocked',reason:'引文与本题标签或题号对应的原答行不符，请引用完整行',line:bound.n});
+        else record(row,{kind:'pass',reason:'原题与完整答案行对应',line:bound.n,mailId:bound.mailId});
+      }else if(!wholeExcerpt(piece.text,row.evidence))
+        record(row,{kind:'blocked',reason:'引文截断了原答中的值，请引用完整字段或原行'});
       else if(row.claim){
         // Ambiguity and overlapping citations cannot evidence different claims.
         const candidates=row.pieces.filter(p=>p.text?.includes(row.evidence));
         const a=piece.text.indexOf(row.evidence),b=a+row.evidence.length;
         const id=JSON.stringify([row.member,piece.mailId]);
         const used=spans.get(id)||[];
-        if(candidates.length!==1||piece.text.lastIndexOf(row.evidence)!==a||used.some(([l,r])=>a<r&&b>l))
-          record(row,{kind:'blocked',reason:'同一份交付的子项引用重叠或定位不唯一'});
+        if(candidates.length!==1||piece.text.lastIndexOf(row.evidence)!==a||used.some(span=>a<span.end&&b>span.start))
+          record(row,{kind:'blocked',reason:'同一份交付的子项引用重叠或定位不唯一，请引用含序号或上下文的不同完整行'});
+        else if(fieldMismatch(row,piece,pinned,used,a))
+          record(row,{kind:'blocked',reason:'子项顺序或字段与本人原答不符，请逐项引用对应的完整值'});
         else{
-          used.push([a,b]);spans.set(id,used);
+          used.push({number:row.number,start:a,end:b});spans.set(id,used);
           record(row,{kind:'pass',reason:'子项逐字引用可定位',mailId:piece.mailId,start:a,end:b});
         }
-      }else record(row,{kind:'pass',reason:'交付原文可追溯',mailId:piece.mailId});
+      }else if(fieldMismatch(row,piece,pinned,[],0))
+        record(row,{kind:'blocked',reason:'单项交付需核实完整记录'});
+      else record(row,{kind:'pass',reason:'交付原文可追溯',mailId:piece.mailId});
       cited.add(key);
     }
     row.observation=row.evidence;delete row.pieces;

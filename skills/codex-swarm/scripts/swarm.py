@@ -140,12 +140,12 @@ def existing_session(run, browse=False, protocol=1):
                  '（' + type(exc).__name__ + '）。')
 
 
-def wait_for_service_exit(run, name='service'):
+def wait_for_service_exit(run, name='service', *, collect=False):
     # The previous process may have unregistered while its backend drains.
     # The server takes the authoritative lifetime lock, including direct starts.
     import fcntl
     with (run / (name + '.lock')).open('a') as lock:
-        for _ in range(20):
+        for _ in range(3800 if collect else 20):
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 return
@@ -459,6 +459,9 @@ def diagnose(run, state):
             if m.get('status') in ('queued', 'delivering')]
     mail.extend({'from': m.get('from'), 'to': m.get('to'), 'status': 'pending'}
                 for m in state.get('pendingProgress', []))
+    if (state.get('projectAudit') or {}).get('state')=='blocked':
+        reason='项目复核受阻，已停止派工'
+        reviews.append(dict(id='@project',stage='blocked',waitingForLimits=False))
     return dict(source='saved', backend='unknown', panelVersion=None, panelCount=None,
                 recordVersion=state.get('swarmVersion'), turnsUsed=state.get('turnsUsed', 0),
                 paused=state.get('paused', False), tasks=tasks, mail=mail, reviews=reviews,
@@ -716,6 +719,7 @@ def main():
     parser.add_argument('--continue-file', type=Path, help='Send a follow-up silently (use --panel for links)')
     parser.add_argument('--to', help='Existing member for the follow-up (default: coordinator)')
     parser.add_argument('--begin-file', type=Path, help='Assign a goal to a resumed empty hive silently (use --panel for links)')
+    parser.add_argument('--private-scratch',action='store_true',help='Allow isolated temporary test data only for new reviewed read-only workspace jobs')
     parser.add_argument('--workspace-only', action='store_true', help='Restrict tools to the selected workspace, isolated worktrees and review snapshots for this new run')
     parser.add_argument('--write', action='store_true', help='Allow workers to edit the selected workspace')
     parser.add_argument('--default-model', help='Preferred available model for a new run (env: CODEX_SWARM_DEFAULT_MODEL)')
@@ -749,6 +753,9 @@ def main():
     parser.add_argument('--needs-review', action='store_true', help='Require an independent check')
     parser.add_argument('--explain-route', action='store_true', help='Preview the decision without creating a run')
     args = parser.parse_args()
+    if args.private_scratch and (args.write or not args.workspace_only or not args.needs_review or
+            not args.task_contract or not (args.goal or args.goal_file) or args.resume or args.operation_grants):
+        parser.error('--private-scratch 仅限新建的限定工作区只读复核，需任务契约且不可与托管操作混用')
     if args.project_review and (not args.needs_review or args.resume or not (args.goal or args.goal_file) or args.strategy not in ('auto','swarm')):
         parser.error('--project-review requires a new goal, --needs-review and --strategy auto or swarm')
     if args.operation_grants and (not args.task_contract or args.resume or args.write or not (args.goal or args.goal_file)):
@@ -933,6 +940,8 @@ def main():
                      reviewProtocol=2, mailProtocol=2, initialGoal=goal, goal='', tasks=[], planner=None, paused=False, version=1)
         if args.workspace_only:
             state['workspaceOnly'] = True
+        if args.private_scratch:
+            state['privateScratch'] = True
         if args.project_review:
             try:
                 state['projectReview'] = read_contract_json(args.project_review)
@@ -997,6 +1006,14 @@ def main():
             node = shutil.which('node')
             if not node or (not args.resume and not shutil.which('codex')):
                 sys.exit('需要 Node.js 和已登录的 Codex CLI')
+            # Wait outside the hub lock so other runs and the idle hub are
+            # unaffected while the original reader finishes submitted turns.
+            try:
+                collecting = read(run / 'session.json').get('collect')
+            except FileNotFoundError:
+                collecting = False
+            if collecting:
+                wait_for_service_exit(run, collect=True)
             session = attach(run, node, protocol, browse)
     if upgrade_unpaused:
         request(session, '/action', {'op':'pause','value':False})

@@ -1,3 +1,4 @@
+import {digest} from './evidence-core.mjs';
 // Standard-speed purchased credits per million tokens. Included plan limits
 // cannot be inferred from these prices. Keep the rate snapshot with each run.
 // https://developers.openai.com/codex/pricing/
@@ -41,37 +42,64 @@ function add(row,delta,price){
   row.credits=Math.round((row.credits+cost/1e6)*1e9)/1e9;
 }
 
-// The App Server sends cumulative thread snapshots, sometimes again after
-// completion. Ephemeral thread cursors never survive a backend restart.
-// Only rollups survive, independent of the mutable task list and mail queue.
+// Persist counters in the same atomic ledger snapshot as their rollups.
+// Reopening never treats an old cumulative total as a fresh increment.
 export class Usage {
   constructor(state,save){
     this.state=state;
     this.save=save;
-    this.threads=new Map();
+    this.threads=new Map((state.usage?.cursors||[]).map(entry=>[entry.thread,entry]));
     this.legacy=!state.usage && !!(state.planner?.thread||state.turnsUsed||state.timeline?.some(e=>e.kind==='start'));
   }
   start(thread,id,model,phase=null){
     if(!thread)return;
     const s=this.state;
     const u=s.usage??={total:empty(),members:[],missing:0,legacy:this.legacy};
-    const entry=this.threads.get(thread) || {id,last:zero()};
+    let entry=this.threads.get(thread);
+    if(!entry){
+      entry={thread,id,last:zero()};
+      this.threads.set(thread,entry);
+      (u.cursors??=[]).push(entry);
+    }
+    if(entry.id!==id)throw Error('该用量会话已属于其他岗位');
+    // Follow-up mail can reuse a settled primary thread. Keep its immutable
+    // submission evidence separate from the new turn's cumulative cursor.
+    if(entry.request){
+      if(!entry.request.ended)throw Error('原请求尚未核对，无法复用会话');
+      (entry.priorRequests??=[]).push({...entry.request,turn:entry.turn,waiting:entry.waiting});
+      delete entry.request;
+    }
     entry.phase=phase;entry.model=model;
-    entry.waiting=true;
-    this.threads.set(thread,entry);
+    entry.waiting=true;entry.turn=null;
     u.missing++;
     s.version++;this.save();
   }
+  bind(thread,turn){
+    const entry=this.threads.get(thread);
+    if(!entry||!turn||entry.turn)return;
+    entry.turn=turn;
+    const early=entry.earlyUsage;
+    delete entry.earlyUsage;
+    if(early?.turn===turn)this.notice('thread/tokenUsage/updated',{threadId:thread,turnId:turn,tokenUsage:{total:early.total}});
+  }
   notice(method,p){
     const entry=this.threads.get(p.threadId);
-    if(!entry)return;
+    if(!entry||entry.turn&&p.turnId&&entry.turn!==p.turnId)return;
     if(method==='model/rerouted' && p.toModel){entry.model=p.toModel;return;}
     if(method!=='thread/tokenUsage/updated')return;
+    if(entry.request&&!p.turnId)return;
     const next=p.tokenUsage?.total;
     if(!next || !fields.every(k=>Number.isSafeInteger(next[k]) && next[k]>=entry.last[k]))return;
     const delta=Object.fromEntries(fields.map(k=>[k,next[k]-entry.last[k]]));
     if(!delta.totalTokens || delta.cachedInputTokens>delta.inputTokens ||
        delta.reasoningOutputTokens>delta.outputTokens || delta.totalTokens!==delta.inputTokens+delta.outputTokens)return;
+    if(entry.request&&!entry.turn){
+      if(!entry.earlyUsage||entry.earlyUsage.total.totalTokens<next.totalTokens){
+        entry.earlyUsage={turn:p.turnId,total:Object.fromEntries(fields.map(k=>[k,next[k]]))};
+        this.state.version++;this.save();return true;
+      }
+      return;
+    }
     entry.last={...next};
     const u=this.state.usage;
     if(entry.waiting){entry.waiting=false;u.missing--;}
@@ -90,6 +118,29 @@ export class Usage {
       add(phases[entry.phase]??=empty(),delta,row.rates);
     }
     for(const target of [row,member,u.total])add(target,delta,row.rates);
-    this.state.version++;this.save();
+    this.state.version++;this.save();return true;
   }
+}
+
+// Optional response notifications from the configured client. Retain no
+// content or raw metadata. Several upstream calls may belong to one turn.
+export function observeProvider(usage,method,p){
+  const c=usage.threads.get(p.threadId),r=c?.request;
+  if(!r||!c.turn||c.turn!==p.turnId)return false;
+  if(method==='item/agentMessage/delta'&&!r.firstOutput&&p.delta){
+    r.firstOutput=Date.now();return true;
+  }
+  if(method==='error'&&p.willRetry===true){
+    r.retryNotices=(r.retryNotices||0)+1;return true;
+  }
+  if(method!=='rawResponse/completed'||typeof p.responseId!=='string'||!p.responseId)return false;
+  const id=digest(p.responseId),tokens=Number.isSafeInteger(p.usage?.totalTokens)&&p.usage.totalTokens>=0?p.usage.totalTokens:null;
+  for(const owner of usage.threads.values()){
+    const prior=owner.request?.responses?.find(row=>row.id===id);
+    if(!prior)continue;
+    if(owner===c&&prior.tokens===tokens)return false;
+    r.conflict=owner.request.conflict=true;return true;
+  }
+  (r.responses??=[]).push({id,tokens});
+  return true;
 }

@@ -4,15 +4,16 @@
 
 **在一个 Codex 聊天里完成分工、验收和代码审阅。** 给出目标，Codex 会先解释这次工作适合怎么做。组队后，你可以在本机像素蜂巢里点开每只工蜂，查看它收到了什么、改了哪些文件、谁验证过结果。隔离开发的改动由你决定是否合回。
 
-**[v2.2.0 正式版 · build112](https://github.com/chd44/codex-swarm/releases/tag/v2.2.0)** · [下载技能 ZIP](https://github.com/chd44/codex-swarm/releases/download/v2.2.0/codex-swarm-v2.2.0.zip) · [安装说明](#快速安装) · [SHA-256 校验值](https://github.com/chd44/codex-swarm/releases/download/v2.2.0/SHA256SUMS.txt)
+**[v2.3.3 正式版 · build132](https://github.com/chd44/codex-swarm/releases/tag/v2.3.3)** · [下载技能 ZIP](https://github.com/chd44/codex-swarm/releases/download/v2.3.3/codex-swarm-v2.3.3.zip) · [安装说明](#快速安装) · [SHA-256 校验值](https://github.com/chd44/codex-swarm/releases/download/v2.3.3/SHA256SUMS.txt)
 
-## v2.2 有哪些变化？
+## v2.3.3 有哪些变化？
 
-假设两位成员分别修改导入和导出功能，导入测试失败了。启用[项目审查](docs/PROJECT-REVIEW.md)并允许返工后，如果能确定责任人，蜂巢可以把问题退给原作者，保留导出成果，只重跑受影响的检查。记录会区分首次通过和修正后通过。
+- **同一工蜂可以回答多道题。** 复核员可引用原答行号。即使答案顺序改变，系统也会按原题标签或题号核对引文，无法唯一对应时暂停验收。
+- **固定只读任务支持跨组交接。** 下游按依赖关系自动收到指定报告。复核员先独立登记问题，再查看交付。
+- **中断后按本机记录恢复。** 工蜂使用临时会话。符合条件的只读任务可根据本机回执恢复，提交状态不明时暂停自动重发。缺少用量记录时无法确认是否扣费。
+- **减少重复说明。** 相似的只读任务共用精简题面，每个岗位保留自己的职责。实际缓存命中率会波动。
 
-- **断线恢复**。程序能确认只读任务尚未发出时，可以在预算内重新排队。送达状态不明时停止自动重发。
-- **原件核对**。可指定必须原样保留的文字。终审还能按文件和行号回查 CSV、TSV 数字的排序与合计。
-- **工作区范围**。新任务可用 [`--workspace-only`](#限定新任务的文件范围) 限制工具的文件访问范围。
+[分组调度、恢复和引文规则](docs/GROUPS.md) · [复核说明](docs/REVIEW.md)
 
 ## 给一个目标，看看谁来做
 
@@ -48,34 +49,34 @@ $codex-swarm 找出这个项目最容易漏测的一个边界条件。让另一�
 
 **日常使用推荐正式版 ZIP。** 升级前先[确认当前入口](#三种入口)，把旧技能备份到扫描目录外，保留项目的 `work/codex-swarm/`。正在运行的任务继续使用原版本。只选一种安装方式，避免重复加载。
 
-1. 下载 [v2.2.0 技能 ZIP](https://github.com/chd44/codex-swarm/releases/download/v2.2.0/codex-swarm-v2.2.0.zip) 和 [SHA256SUMS.txt](https://github.com/chd44/codex-swarm/releases/download/v2.2.0/SHA256SUMS.txt)。在下载目录里运行下方命令，核对 ZIP 对应行的校验值。
+1. 下载 [v2.3.3 技能 ZIP](https://github.com/chd44/codex-swarm/releases/download/v2.3.3/codex-swarm-v2.3.3.zip) 和 [SHA256SUMS.txt](https://github.com/chd44/codex-swarm/releases/download/v2.3.3/SHA256SUMS.txt)。在下载目录里运行下方命令，核对 ZIP 对应行的校验值。
 2. 把 ZIP 内的 `codex-swarm` 文件夹解压到 `~/.agents/skills/`。确认 `~/.agents/skills/codex-swarm/SKILL.md` 存在。
 3. 核对版本后新开一个 Codex 聊天，输入 `$codex-swarm`。
 
 ```sh
-shasum -a 256 codex-swarm-v2.2.0.zip
+shasum -a 256 codex-swarm-v2.3.3.zip
 ```
 
-[完整发行包](https://github.com/chd44/codex-swarm/releases/download/v2.2.0/codex-swarm-v2.2.0.tar.gz) 也使用正式通道。需要完整源码和测试时，解压后进入 `codex-swarm-v2.2.0`，运行 `python3 install.py codex` 并保留该目录。
+[完整发行包](https://github.com/chd44/codex-swarm/releases/download/v2.3.3/codex-swarm-v2.3.3.tar.gz) 也使用正式通道。需要完整源码和测试时，解压后进入 `codex-swarm-v2.3.3`，运行 `python3 install.py codex` 并保留该目录。
 
 <details>
-<summary>从 Git 标签安装 v2.2.0（开发通道）</summary>
+<summary>从 Git 标签安装 v2.3.3（开发通道）</summary>
 
 使用技能安装器或克隆标签会读取仓库源码。开发通道与正式通道的运行记录和聊天绑定分开保存，详见[版本隔离说明](docs/RUNTIME.md)。
 
-> 请用 $skill-installer 安装 https://github.com/chd44/codex-swarm/tree/v2.2.0/skills/codex-swarm
+> 请用 $skill-installer 安装 https://github.com/chd44/codex-swarm/tree/v2.3.3/skills/codex-swarm
 
 也可以在终端执行以下命令。安装器会链接到这份源码，请保留克隆目录。
 
 ```sh
-git clone --depth 1 --branch v2.2.0 https://github.com/chd44/codex-swarm.git
+git clone --depth 1 --branch v2.3.3 https://github.com/chd44/codex-swarm.git
 cd codex-swarm
 python3 install.py codex
 ```
 
 </details>
 
-**核对实际安装的版本。** 按安装方式选择下面一条命令，应输出 `codex-swarm 2.2.0`。查看版本不会启动工蜂。这里显示的是启动器版本，仍在运行的兼容看板可能显示旧版。
+**核对实际安装的版本。** 按安装方式选择下面一条命令，应输出 `codex-swarm 2.3.3`。查看版本不会启动工蜂。这里显示的是启动器版本，仍在运行的兼容看板可能显示旧版。
 
 ```sh
 # 技能安装器默认路径

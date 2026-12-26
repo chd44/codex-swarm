@@ -16,10 +16,10 @@ export function registration(dir,name='session.json'){
   try{return read(dir,name);}
   catch(e){if(e.code==='ENOENT')return null;throw e;}
 }
-export function owns(dir,token,name='session.json'){
+export function owns(dir,token,name='session.json',owner=process.pid){
   try{
     const entry=registration(dir,name);
-    return entry?.pid===process.pid && entry.token===token;
+    return entry?.pid===owner && entry.token===token;
   }catch{return false;}
 }
 export function atomic(dir,name,data){
@@ -187,7 +187,9 @@ export function diagnose(s,{shared,panelCount,local=false}){
   const seconds=s.idleSeconds??3600;
   const unverified=files.some(f=>f.count===null);
   const known=files.reduce((n,f)=>n+(f.count??0),0);
-  const reason=executionPending?s.paused?'调度已暂停，仍有未完成的工作':
+  const held=s.projectAudit?.state==='blocked';
+  if(held)reviews.push({id:'@project',stage:'blocked',reason:'项目整体复核未通过'});
+  const reason=held?'项目复核受阻，已停止派工':executionPending?s.paused?'调度已暂停，仍有未完成的工作':
     s.initialGoal?'等待启动初始任务':active?'成员仍在执行任务':
     mail.length?'通信尚未结束':reviews.length?'还有待处理的复核':'仍有任务等待调度':
     mail.length?'信件保留，等待收件人恢复，后台可休眠':
@@ -195,7 +197,7 @@ export function diagnose(s,{shared,panelCount,local=false}){
     unverified?'任务已结束，工作树状态待核对':
     (trouble?'有异常待核对，当前没有执行中的工作':'没有待办')+
       (seconds?'，连续无人查看 '+seconds+' 秒后自动关闭':'，未启用自动关闭');
-  const next=backend==='disconnected'?'执行连接异常。先核对保存记录和原看板，避免重复派工。':
+  const next=held?'请核对项目复核中的具体原因，等待不会自动放行。':backend==='disconnected'?'执行连接异常。先核对保存记录和原看板，避免重复派工。':
     trouble?'在成员详情查看异常或复核记录，确认进度后再处理。':
     s.paused&&executionPending?'确认剩余任务与轮次，准备好后再继续调度。':
     s.mailBudget?'请检查用量保护和回信所需轮次。':

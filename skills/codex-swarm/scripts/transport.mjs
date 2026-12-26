@@ -43,6 +43,13 @@ export class Codex extends EventEmitter {
   }
   call(method,params) {
     if (this.dead) return Promise.reject(new Error('Codex 未连接'));
+    if(this.mayDispatch&&['thread/start','thread/resume','turn/start','turn/steer'].includes(method)&&!this.mayDispatch())
+      return Promise.reject(new Error('原面板已断开，只接收已提交轮次'));
+    if(method==='thread/start'){
+      if(params?.ephemeral!==undefined&&params.ephemeral!==true)
+        return Promise.reject(new Error('蜂巢只允许临时会话，未建立聊天'));
+      params={...params,ephemeral:true};
+    }
     if(method==='thread/start'&&params?.dynamicTools?.length&&!this.toolCapability)
       return Promise.reject(new Error('连接尚未确认动态工具能力，未发送线程请求'));
     const id = ++this.sequence;

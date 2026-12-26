@@ -1,3 +1,4 @@
+import {byPassage} from './acceptance.mjs';
 import {control,recordRead,confirmDisclosure,inspectChanges,compareLines,lineAuthor} from './project-proof.mjs';
 import {projectSources} from './project-review.mjs';
 import {OperationBroker,managedMember} from './managed-operations.mjs';
@@ -21,14 +22,15 @@ const requirements=action('swarm_requirements','先按原文独立列出主任�
 });
 // The roster is public before discovery. Neither the number of questions
 // per owner nor their sources are drawn from the hidden plan.
-function registration(t){
+function registration(s,t){
   if(t.dependencies.length<2)return requirements;
   const entry={type:'array',minItems:1,items:{type:'object',properties:{ref:{type:'string'},quote:{type:'string'}},
     required:['ref','quote'],additionalProperties:false}};
-  return action(requirements.name,'独立登记本组所有执行岗的问题，每岗一份非空列表，一次提交整组。',{
+  const blind=byPassage(s,t);
+  return action(requirements.name,blind?'按原文顺序独立提交问题摘录，不填写执行岗编号。':'独立登记本组所有执行岗的问题，每岗一份非空列表，一次提交整组。',{
     communicationRefs:{type:'array',items:{type:'string'},description:'纯通信义务的原文段号，包括主动发信、转交、收信后的答复与格式。仍须核验，但不作为主任务答案。没有则填空数组。'},
     contextRefs:{type:'array',items:{type:'string'},description:'其余背景与限制段号，不含已登记的主问题和通信段号。'},
-    questions:{type:'object',properties:Object.fromEntries(t.dependencies.map(id=>[id,entry])),
+    questions:blind?entry:{type:'object',properties:Object.fromEntries(t.dependencies.map(id=>[id,entry])),
       required:[...t.dependencies],additionalProperties:false}
   });
 }
@@ -147,7 +149,7 @@ export class WorkerTools {
     }
     if(managedMember(s,t))list.push(operation);
     if(t.checkKind==='combined'&&t.snapshot?.comparison)list.push(baseline);
-    if(t.checkEvidence?.discovery)list.push(registration(t));
+    if(t.checkEvidence?.discovery)list.push(registration(s,t));
     if(!s.projectReview?.workflow?.noMail&&mailroom.structured&&(t!==s.planner||s.planner?.status==='done')){
       const targets=manualTargets(s,t);
       if(!targets||targets.size)list.push(send);
@@ -262,7 +264,7 @@ export class WorkerTools {
       let contentItems;
       try{
         const refs=classificationRefs(t,args);
-        this.host.reviews.registerQuestions(t,unpackQuestions(t,args.questions),refs);
+        this.host.reviews.registerQuestions(t,byPassage(this.host.s,t)?args.questions:unpackQuestions(t,args.questions),refs);
         contentItems=this.host.turnInput(t,this.host.s.cwd,'swarm_requirements').map(item=>item.type==='image'?
           {type:'inputImage',imageUrl:item.url}:{type:'inputText',text:item.text});
       }catch(e){return reply(false,e.message);}

@@ -1,7 +1,6 @@
 import {observeOperation} from './operations.mjs';
 import {recordedOperations} from './evidence-core.mjs';
-import {copyTargets} from './acceptance.mjs';
-import {forwardIssue} from './outbox.mjs';
+import {copyTargets,forwardIssue} from './outbox.mjs';
 export function replyEvidence(s,member){
   const files=s.materialContract?.[member]?.files;
   if(!s.taskContract?.items)return;

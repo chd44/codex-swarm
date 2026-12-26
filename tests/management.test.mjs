@@ -378,3 +378,30 @@ test('manual additions, batches and edits validate before read-only workspace fa
   }
   assert.deepEqual(s.tasks,[a]);assert.equal(a.instruction,'工作要求');
 });
+
+test('planning baseline comes from the chosen launch model before any response',async()=>{
+  const {s,h}=fixture({models:structuredClone(roleModels),defaultModel:'planner',goal:''});
+  await archivedTurn(h,'divide');
+  const q=s.planner;
+  assert.deepEqual(q.planningBaseline,{defaultModel:'planner',defaultEffort:'medium',
+    selectedModel:'planner',selectedEffort:'medium',modelSource:'default',effortSource:'default'});
+  s.models[1].defaultEffort='high';
+  assert.equal(q.planningBaseline.defaultEffort,'medium');
+});
+test('chat settings retain their origin even when equal to model defaults',async()=>{
+  const {s,h}=fixture({models:roleModels,chatProfile:{model:'basic',effort:'medium'},goal:''});
+  await archivedTurn(h,'divide');
+  assert.equal(s.planner.planningBaseline.effortSource,'chat');
+  assert.equal(s.planner.planningBaseline.modelSource,'chat');
+});
+test('explicit retry values do not acquire default origin by equality',async()=>{
+  const {s,h,act}=fixture({models:roleModels,goal:''});
+  await archivedTurn(h,'divide');
+  s.planner.status='failed';
+  await act('retry','@plan',{model:'basic',modelSelected:true,effort:'medium'});
+  assert.equal(s.planner.planningBaseline.effortSource,'manual');
+  assert.equal(s.planner.planningBaseline.modelSource,'manual');
+  s.planner.status='failed';
+  await act('retry','@plan',{effort:''});
+  assert.equal(s.planner.planningBaseline.effortSource,'default');
+});

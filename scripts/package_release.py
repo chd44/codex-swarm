@@ -31,7 +31,7 @@ def package(root, out, release_channel=False):
                 SKILL + 'scripts/usage.mjs', SKILL + 'scripts/panel-session.mjs', SKILL + 'scripts/execution.mjs',
                 SKILL + 'scripts/storage.mjs', SKILL + 'scripts/storage-ui.js', SKILL + 'scripts/storage.css'}
     required.update(SKILL+'scripts/'+name+'.mjs' for name in (
-        'project-review', 'project-policy', 'project-proof', 'project-coordination', 'd10-recovery', 'core-identity', 'evidence-core', 'transport', 'planning-core', 'runtime-ledger',
+        'project-review', 'project-policy', 'project-proof', 'project-coordination', 'd10-recovery', 'core-identity', 'evidence-core', 'transport', 'planning-core', 'ownership', 'groups', 'runtime-ledger',
         'recovery', 'review-decision', 'review-protocol', 'conversation', 'reply-evidence', 'operations', 'managed-operations'))
     names = sorted(tracked | required)
     for name in names:

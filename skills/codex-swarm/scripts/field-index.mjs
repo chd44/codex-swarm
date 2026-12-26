@@ -88,3 +88,62 @@ export function fieldProof(question,fields,answer,citations){
     return {kind:'return',reason:'交付与原件字段的完整值不符，请核对数值、文字和单位',line:n};
   return {kind:'pass',reason:'原件字段与交付一致',line:n};
 }
+
+// Prefer a literal label in the locked passage. Never substitute a task
+// number for a missing declared label or use a reviewer's explanation.
+function answerKeys(question,item){
+  const title=item.claim?item.question:question.quote||question.question;
+  const marker=/(?:标签\s*(?:为|是|[：:=])|\blabel(?:l?ed)?\b\s*(?:is\b|[:=])?)\s*/giu;
+  const declarations=[...title.matchAll(marker)];
+  if(!declarations.length)
+    return new Set([question.id,'#'+question.number,'必答项 '+question.number,title.replace(/[。！？?]$/u,'')].filter(Boolean));
+  if(declarations.length!==1)return new Set();
+  const [match]=declarations;
+  const tail=title.slice(match.index+match[0].length);
+  const label=/^[`"'「“]?([\p{L}\p{M}\p{N}_-]+(?:\.[\p{L}\p{M}\p{N}_-]+)*)[`"'」”]?(?=\s|[，,。；;！？!?]|\.$|$)/u.exec(tail);
+  return new Set(label?[label[1]]:[]);
+}
+
+// An answer line is a location, not a question identifier. Build this
+// index from pinned questions and deliveries before consulting any vote.
+export function answerBindings(questions,items){
+  const groups=new Map(),bindings=new Map();
+  for(const item of items)if(item.pieces&&item.number){
+    if(!groups.has(item.member))groups.set(item.member,[]);
+    groups.get(item.member).push(item);
+  }
+  for(const group of groups.values()){
+    if(new Set(group.map(item=>item.number)).size<2)continue;
+    const rows=group.map(item=>({item,keys:answerKeys(questions[item.number-1],item)}));
+    const labels=new Map(),fields=new Map();
+    for(const {keys} of rows)for(const key of keys)labels.set(key,(labels.get(key)||0)+1);
+    const names=[...labels.keys()].sort((a,b)=>b.length-a.length);
+    const head=text=>names.find(name=>text.startsWith(name)&&/^[\s=:：]/u.test(text.slice(name.length)));
+    for(const piece of group[0].pieces){
+      const lines=piece.text.split(/\r\n?|[\n\u2028\u2029]/u);
+      for(const [i,original] of lines.entries()){
+        // Only a known next header can end an inline answer. A comma
+        // inside a number or a clause is part of that answer.
+        const cuts=[...original.matchAll(/[,，;；、|｜]/gu)]
+          .filter(m=>head(original.slice(m.index+1).trimStart())).map(m=>m.index);
+        let start=0;
+        for(const end of [...cuts,original.length]){
+          const line=original.slice(start,end).trim();
+          start=end+1;
+          const key=head(line);
+          if(!key)continue;
+          const value=line.slice(key.length).trim().replace(/^[=:：]/u,'').trim();
+          if(!fields.has(key))fields.set(key,[]);
+          fields.get(key).push({line,value,n:i+1,mailId:piece.mailId});
+        }
+      }
+    }
+    for(const {item,keys} of rows){
+      const hits=[...keys].filter(key=>fields.has(key));
+      const key=hits[0],matches=fields.get(key);
+      const unique=hits.length===1&&labels.get(key)===1&&matches.length===1&&matches[0].value;
+      bindings.set(item.key,unique?matches[0]:null);
+    }
+  }
+  return bindings;
+}

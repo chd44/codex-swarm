@@ -1,3 +1,4 @@
+import {grouped,rotation} from './groups.mjs';
 import {partialInputs} from './partial-reviews.mjs';
 import {deliveryReady} from './review-state.js';
 import {activeTask,reservedRechecks} from './retry.js';
@@ -74,6 +75,7 @@ export class Dispatch {
   // Single-slot groups can collect all of their senders' progress first.
   // Re-evaluate on each tick; never add dependency edges or wait on stopped work.
   launchOrder(){
+    if(grouped(this.s))return rotation(this.s);
     const {tasks,parallelLimit,recoveryLimit}=this.s;
     if(parallelLimit!==1&&recoveryLimit!==1)return tasks;
     const byId=new Map(tasks.map(t=>[t.id,t]));
@@ -140,6 +142,11 @@ export class Dispatch {
       catch{return false;} // Retry through launch after the writer exits, logging failures there.
     }
     if(this.reason(t))return false;
+    if(grouped(this.s)){
+      const group=this.s.fixedPlan.groups.find(g=>g.members.includes(t.id));
+      if(!group)return false;
+      this.s.lastDispatchGroup=group.id;
+    }
     this.unclaimed.set(t,{recheck:!!t.recheckReserved});
     delete t.recheckReserved;
     this.s.turnsUsed++;

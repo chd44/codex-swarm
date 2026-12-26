@@ -1,30 +1,14 @@
+import {validateGroups} from './groups.mjs';
+import {ownerGuide} from './ownership.mjs';
 import {lockProject} from './project-review.mjs';
-import {validateGrants} from './managed-operations.mjs';
+import {validateGrants} from './assigned-sources.mjs';
 import {coreId} from './core-identity.mjs';
 import {pathToFileURL} from 'node:url';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 
-// These are addresses into the user's input, not guesses at its meaning.
-// Keep quoted literals intact, including punctuation inside them.
-export function sourceClauses(goal,{keepLists=false}={}){
-  const rows=[],end={'「':'」','『':'』','“':'”','"':'"','`':'`'};
-  let part='',quote='';
-  const flush=()=>{
-    const text=part.trim();part='';
-    if(text)rows.push({id:'r'+(rows.length+1),text});
-  };
-  for(const ch of goal){
-    part+=ch;
-    if(ch==='\n'){quote='';flush();}
-    else if(!quote&&part.endsWith('. '))flush();
-    else if(quote){if(ch===quote)quote='';}
-    else if(Object.hasOwn(end,ch))quote=end[ch];
-    else if(/[。！？!?；;]/u.test(ch)||!keepLists&&ch==="、")flush();
-  }
-  flush();
-  return rows;
-}
+import {sourceClauses} from './evidence-core.mjs';
+export {sourceClauses};
 
 // The caller extracts obligations before the planner sees the task. The
 // planner supplies only owners. No planner text is parsed as a requirement.
@@ -101,7 +85,7 @@ export const itemized=s=>!!s.taskContract&&s.taskContract.items?.[0]?.group!=='o
 function authority(s){
   return [s.mode,s.cwd,s.independent,s.routing?.needsReview,s.routing?.selected,
     s.mailContract,s.materialContract,s.forwardContract,s.reviewSend,s.orderContract,s.factProtocol,s.coreId,s.fixedPlan,s.operationGrants,s.projectReview,s.projectStamp,s.runtime,
-    ...(s.workspaceOnly===true?['workspace-only']:[])];
+    ...(s.workspaceOnly===true?['workspace-only']:[]),...(s.privateScratch===true?['private-scratch']:[])];
 }
 function wholeGoal(goal){
   const items=sourceClauses(goal).map(({id,text})=>({group:'objectives',id,quote:text,refs:[id]}));
@@ -109,6 +93,8 @@ function wholeGoal(goal){
   return {items,hints:[],revision:digest(goal,items,[])};
 }
 function validateWorkspaceScope(s){
+  if(Object.hasOwn(s,'privateScratch')&&(s.privateScratch!==true||s.mode!=='read-only'||s.workspaceOnly!==true||
+      !s.routing?.needsReview||!s.taskContract||s.operationGrants))throw Error('独立临时测试权限与原任务不符');
   if(Object.hasOwn(s,'workspaceOnly')&&s.workspaceOnly!==true)throw Error('工作区限定必须由新任务明确启用');
   if(!s.workspaceOnly&&s.workspaceReceipts!==undefined)throw Error('工作区限制与已登记回执不符');
 }
@@ -125,6 +111,7 @@ export function admit(s,goal){
   const protocols={mailProtocol:2,reviewProtocol:2,acceptanceProtocol:4};
   if(s.coreId&&s.coreId!==coreId)throw Error('引擎版本变化，不能继续执行');
   const state={...s,goal,taskContract,...protocols,coreId};
+  validateGroups(state);
   validateGrants(state);
   if(s.projectReview!==undefined)state.projectStamp=lockProject(state);
   const initialTextCount=s.initialTextCount??(s.textContract?.length||0);
@@ -185,7 +172,7 @@ export function contractGuide(s){
   const {items,hints}=checked(s);
   if(!itemized(s))return '本轮目标已锁定，按原始目标安排全部工作。不能改写验收条件。';
   return [
-    '任务契约已经锁定。只在 acceptance.assignments 中为每个 id 分配一次 member，不能增删、改写或降级。指定 member 的必须保留。每个执行岗至少一问，并由独立复核岗直接依赖。sends 由独立复核岗负责并依赖收件人。',
+    '任务契约已经锁定。只在 acceptance.assignments 中为每个 id 分配一次 member，不能增删、改写或降级。指定 member 的必须保留。'+ownerGuide,
     '必验项 '+JSON.stringify(items),
     hints.length?'推断仅供参考，不能作为硬性要求或授权 '+JSON.stringify(hints):''
   ].filter(Boolean).join('\n');

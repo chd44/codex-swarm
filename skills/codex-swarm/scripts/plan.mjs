@@ -1,4 +1,5 @@
 // The queen chooses the IDs and relationships. Never infer a team size from text.
+import {groupedLimit} from './groups.mjs';
 const text={type:'string'}, optionalText={type:['string','null']};
 const shared={
   title:text,instruction:optionalText,
@@ -170,7 +171,7 @@ export class PlanReader {
 // task body or a permission. Keep the task contracts fixed across attempts.
 export function planIssues(tasks,review,verifyWrites=false){
   const issues=[],ids=new Set(tasks.map(t=>t.id));
-  if(ids.size!==tasks.length||tasks.length>20||!review)return issues;
+  if(ids.size!==tasks.length||tasks.length>groupedLimit||!review)return issues;
   const edges=new Map(tasks.map(t=>[t.id,t.dependencies]));
   const visits=(id,target,seen)=>{
     if(id===target)return true;

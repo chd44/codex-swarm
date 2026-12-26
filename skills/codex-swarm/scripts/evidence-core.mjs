@@ -78,3 +78,24 @@ export function operationChecks(s,t){
         !ordered?'未确认指定操作先后顺序':'缺少可信的命令时长或未达到指定下限'};
   });
 }
+
+// These are addresses into the user's input, not guesses at its meaning.
+// Keep quoted literals intact, including punctuation inside them.
+export function sourceClauses(goal,{keepLists=false}={}){
+  const rows=[],end={'「':'」','『':'』','“':'”','"':'"','`':'`'};
+  let part='',quote='';
+  const flush=()=>{
+    const text=part.trim();part='';
+    if(text)rows.push({id:'r'+(rows.length+1),text});
+  };
+  for(const ch of goal){
+    part+=ch;
+    if(ch==='\n'){quote='';flush();}
+    else if(!quote&&part.endsWith('. '))flush();
+    else if(quote){if(ch===quote)quote='';}
+    else if(Object.hasOwn(end,ch))quote=end[ch];
+    else if(/[。！？!?；;]/u.test(ch)||!keepLists&&ch==="、")flush();
+  }
+  flush();
+  return rows;
+}

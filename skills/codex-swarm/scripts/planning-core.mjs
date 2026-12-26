@@ -1,5 +1,6 @@
 // Only caller-provided positions are eligible for local planning. A partial
 // roster asks the model for unassigned ownership, never new authority.
+import {eligible,ownerGuide,choiceSchema,validateChoices} from './ownership.mjs';
 import {itemized,sourceClauses} from './task-contract.mjs';
 import {parseUnique} from './review-submission.mjs';
 
@@ -23,24 +24,29 @@ export function roster(s){
   if(missing.length+owners.size!==s.taskContract.items.length)throw Error('未知分工项目');
   const members=plan.tasks.map(t=>t.id);
   for(const member of owners.values())if(!members.includes(member))throw Error('责任人不在岗位中');
+  const choices=[];
+  for(const item of s.taskContract.items){
+    const options=eligible(s,plan.tasks,item);
+    const owner=owners.get(item.id);
+    if(!options.length||owner&&!options.includes(owner))throw Error('责任归属无效 '+item.id+' '+(owner||'没有合格岗位'));
+    if(!owner)choices.push({id:item.id,options});
+  }
   const assignments=[...owners].map(([id,member])=>({id,member}));
-  return {missing,plan:{...plan,acceptance:{assignments}},members};
+  const {groups,...body}=plan; // group metadata remains bound in s.fixedPlan
+  return {missing,choices,plan:{...body,acceptance:{assignments}},members};
 }
 export function ownershipSchema(s){
-  const {missing,members}=roster(s);
-  return {type:'object',additionalProperties:false,required:missing,
-    properties:Object.fromEntries(missing.map(id=>[id,{type:'string',enum:members}]))};
+  return choiceSchema(roster(s).choices);
 }
 export function ownershipPrompt(s){
   const {plan,missing}=roster(s);
-  return '仅为未定责任项选择已有岗位编号，不改要求、权限或依赖。\n'+JSON.stringify({
+  return ownerGuide+'仅为未定责任项选择已有岗位编号，不改要求、权限或依赖。\n'+JSON.stringify({
     roles:plan.tasks.map(({id,instruction,assignment,dependencies})=>({id,instruction,assignment,dependencies})),
     items:s.taskContract.items.filter(r=>missing.includes(r.id))});
 }
 export function completeRoster(s,choices){
-  const {missing,plan,members}=roster(s);
-  if(!choices||typeof choices!=='object'||Array.isArray(choices)||Object.keys(choices).length!==missing.length||
-     missing.some(id=>!Object.hasOwn(choices,id)||!members.includes(choices[id])))throw Error('补充分工与未分配要求不一致');
+  const {missing,plan,choices:allowed}=roster(s);
+  validateChoices(allowed,choices);
   for(const id of missing)plan.acceptance.assignments.push({id,member:choices[id]});
   return plan;
 }

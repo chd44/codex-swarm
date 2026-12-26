@@ -1,3 +1,4 @@
+import {manualTargets} from './outbox.mjs';
 export {tableViews} from './table-views.mjs';
 import {matchLines,verifyLines,frozenCopies,confirmCopies} from './output-lines.mjs';
 import {attemptDetails,attemptRefs} from './project-attempts.mjs';
@@ -73,7 +74,7 @@ export function dutyMaterials(s,t){
 }
 export function obligations(s){
   const w=s.projectReview?.workflow;
-  if(!w)return [];
+  if(!w)return s.privateScratch?['roster','isolation','dependencyOrder','independentReview']:[];
   return ['roster','isolation','dependencyOrder','independentReview',
     ...(w.noMail?['noMail']:[]),...(w.parallel.length?['overlap']:[]),
     ...(w.singlePass?['stageSequence']:[]),...(correctionLimit(s)?['boundedRecovery']:[]),...(w.traceCommands?['successfulCommands']:[])];
@@ -96,6 +97,12 @@ export function capabilities(s){
     else if(t.reviewOf)handoffs.push({to:t.id,kind:'single',code:[t.reviewOf],reports:[]});
   }
   return {workflow:s.projectReview?.workflow,...(s.projectReview?.workflow?{materials:s.tasks.map(t=>dutyMaterials(s,t))}:{controls:s.projectReview?.controls}),mode:s.mode,base:s.routing?.parallelBase??null,writerCapacity:s.routing?.writerCapacity??null,
+    ...(s.privateScratch?{testStorage:{
+      evidence:s.projectReview?.workflow?.traceCommands?'bound-steps':'status-only',
+      receipt:'workspaceId 只标识只读输入目录。scratchId 是实际核准的独占临时目录标识。不同岗不得复用同一 scratchId。status-only 只核对运行状态，不提供原始命令及输出。bound-steps 仅按实际授权转交运行证据。',
+      roles:s.tasks.map(t=>t.id),policy:'每个执行和复核岗位启动前创建单独 TMPDIR，仅该目录可写，源码只读。仅供合成测试，退出清理。规划和项目审查不运行测试。禁止联网和岗位另派助手。原文若禁止临时写入仍然有效。',
+      enforcement:'固定探针验证临时写入和只读保护。实际线程必须返回对应隔离配置、唯一写入目录、禁网和禁止授权的回执，核对失败不会交付任务。能力不是已通过测试的证据。'
+    }}:{}),
     parallelLimit:s.parallelLimit??null,handoffs,...(textComparison?{textComparison}:{}),...(correction?{correction}:{}),
     ...(s.projectReview?.workflow&&s.mode==='workspace-write'?{reviewStorage:{
       index:'private temporary GIT_INDEX_FILE',objects:'private temporary GIT_OBJECT_DIRECTORY',
@@ -105,10 +112,18 @@ export function capabilities(s){
       construction:'仅同一基线且未合回的工作树差异。临时独立 Git 索引读取基线，在该索引上应用不相交的补丁，生成树对象并导出独立只读快照。不会合并分支、更新工作区或提交。',
       verification:'比较基线、联合树、各岗文件范围和差异摘要。复核及交付时重新验证。不能据此声明成员的执行已通过。'
     }}:{}),
-    ...(s.projectReview?.workflow?{obligations:obligations(s),transfers:s.tasks.map(t=>transfer(s,t))}:{}),
+    ...(s.projectReview?.workflow?{obligations:obligations(s),transfers:s.tasks.map(t=>transfer(s,t))}:s.privateScratch?{obligations:obligations(s)}:{}),
     dispatch:{actor:"engine",members:s.tasks.map(t=>({id:t.id,after:t.dependencies||[]})),
       reports:"每条依赖由引擎在下游启动时注入上游结果，不依赖工蜂发信或再派工。",
-      limits:"岗位禁止再派工和成员间通信不关闭引擎排程与依赖交付。若原文明示禁止引擎交接则必须保留冲突。"}};
+      ...(s.privateScratch?{communication:{
+        noMail:s.projectReview?.workflow?.noMail===true,
+        rules:'原文和岗位权限始终生效。以下仅列引擎侧主动发信的收件人限制，不构成发信要求或授权。空数组不能主动发信。依赖报告由引擎自动交付，非成员主动发送。禁止外部联网不影响本地依赖交接。',
+        allowedTargets:s.tasks.map(t=>{
+          const peers=s.projectReview?.workflow?.noMail?new Set():manualTargets(s,t);
+          return {member:t.id,targets:peers?[...peers]:'受原目标、工具和现有权限限制'};
+        })
+      }}:{}),
+      limits:"如果原要求限制成员通信，限制只适用于对应主体。若原文明示禁止引擎交接则必须保留冲突。"}};
 }
 
 // Raw command strings, outputs and paths must never enter durable telemetry.
@@ -677,10 +692,26 @@ export function roleDirectory(s,t,cwd,originals){
   if(!readView(s,t)||cwd!==s.cwd)return cwd;
   return readerDirectory(s,t,assignedReader(s,t)?copiesFor(s,t):originals(s));
 }
-// A temporary member should neither inherit private account memories nor
-// contribute project data to subsequent threads. No global config is edited.
-export function sessionOptions(){
-  return {memories:{use_memories:false,generate_memories:false}};
+// A restricted member cannot use external skills. Keep discovery if a
+// project may supply its own. Check only directory entries, never walk links.
+function localSkills(root){
+  try{
+    return ['.agents','.codex'].some(name=>fs.lstatSync(path.join(root,name),{throwIfNoEntry:false}));
+  }catch{return true;}
+}
+const memoryOptions=()=>({memories:{use_memories:false,generate_memories:false}});
+// These are per-thread overrides, not a permission boundary. In particular
+// a read-only task can still need a shell to check data or run tests.
+export function sessionOptions({config={},local=false,noShell=false,roots=[]}={}){
+  const options={...config,...memoryOptions(),allow_login_shell:false};
+  if(local||noShell)options.features={...config.features,multi_agent:false};
+  if(local){
+    options.features.apps=false;
+    options.web_search='disabled';
+    if(!roots.some(localSkills))options.skills={...config.skills,include_instructions:false};
+  }
+  if(noShell)Object.assign(options.features,{shell_tool:false,unified_exec:false});
+  return options;
 }
 // Pin the same system interpreter for preflight and the worker. Never
 // derive a directory grant from a project, task, PATH entry or virtualenv.
@@ -776,7 +807,7 @@ export function boundary(s,t,cwd,config={}){
     config={...config,shell_environment_policy:{...shell,set:{...shell.set,
       NODE_OPTIONS:'--preserve-symlinks-main --preserve-symlinks'}}};
   }
-  return {...config,...sessionOptions(),default_permissions:name,permissions:{[name]:{filesystem,network:{enabled:false}}},
+  return {...config,...memoryOptions(),default_permissions:name,permissions:{[name]:{filesystem,network:{enabled:false}}},
     features:{...config.features,multi_agent:false}};
 }
 // Presence is scoped to declared outputs only. Do not list directories,
@@ -806,6 +837,16 @@ export function confirmBoundary(s,t,cwd,reply,env){
   const expected=boundary(s,t,cwd,env?.config).default_permissions;
   if(reply.activePermissionProfile?.id!==expected||reply.activePermissionProfile.extends!=null)
     throw Error('服务未确认项目岗位权限配置');
+  if(s.privateScratch&&t!==s.planner){
+    // Only fingerprint a directory the provider actually returned. The
+    // profile name includes the role and cannot prove unique storage.
+    const tmp=env?.config?.shell_environment_policy?.set?.TMPDIR;
+    const p=reply.sandbox;
+    if(!tmp||p.type!=='workspaceWrite'||p.excludeTmpdirEnvVar!==true||p.excludeSlashTmp!==true||
+       p.writableRoots?.length!==1||p.writableRoots[0]!==tmp)
+      throw Error('独立临时目录与线程回执不符');
+    policy.scratchId=digest(tmp);
+  }
   const writer=s.projectReview?.workflow&&t.workspace==='worktree';
   const registry=writer?registryEvidence(s,t):undefined;
   const initialOutputs=writer?outputInventory(s,t,cwd):undefined;

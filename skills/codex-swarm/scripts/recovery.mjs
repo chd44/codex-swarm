@@ -1,7 +1,8 @@
+import {uncertain} from './reconcile.mjs';
 import {digest} from './evidence-core.mjs';
 import {checkLedger} from './runtime-ledger.mjs';
 import {verifyAssignedCopies} from './project-proof.mjs';
-import {validateGrants} from './managed-operations.mjs';
+import {validateGrants} from './assigned-sources.mjs';
 import {activeTask} from './retry.js';
 import {verifyAllOriginals} from './material-review.mjs';
 import {verifyParallelBase,checkJoint,snapshotCwd,worktreeDiff} from './worktrees.mjs';
@@ -90,6 +91,7 @@ export function recover(s){
       changes.push([t,'retry','服务重开，尚未发出执行请求，已恢复排队']);
     }else{
       t.status='stopped';t.error='上次会话已结束，无法确认副作用，未自动重放';
+      uncertain(s,t);
       changes.push([t,'stopped',t.error]);
     }
   }

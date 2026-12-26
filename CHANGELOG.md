@@ -1,5 +1,92 @@
 # Changelog / 更新记录
 
+## [v2.3.3 · build132](https://github.com/chd44/codex-swarm/releases/tag/v2.3.3) · 2026-12-26
+
+- Verify physical line numbers and question labels across multiple answers from the same worker. Reject misplaced or ambiguous evidence and allow adjacent separators on complete fields.
+- Schedule grouped read-only rosters, pass reports to downstream roles, and keep worker sessions temporary. Preserve local receipts when a run is interrupted and hold unresolved requests.
+- Reduce duplicated worker instructions and scope startup catalogs to the role and workspace.
+- 核验同岗多题的行号和标签，拦截错位、歧义和截断的引用，允许完整字段带上相邻分隔符。
+- 支持只读分组与跨组交接，使用临时会话和本机回执。中断后无法确认的请求保留待核对。
+- 减少重复任务说明，按岗位与工作区精简启动内容。
+
+## v2.3.2 · build131 · 引文边界与启动上下文候选 / Unreleased
+
+- Accept adjacent delimiters on complete, disjoint field citations. Keep repeated read-only batch tables stable and retain each worker’s original instruction.
+- 按原文位置核对带分隔符的完整字段，仍拒绝截断、错位和重叠。只读批次共用一致的题面排列，各岗保留本人原文和职责。
+
+## v2.3.2 · build130 · 复核与公共前缀候选 / Unreleased
+
+- Bind split citations to whole values and ordered fields. Check the original passages independently of claim count. Put shared batch instructions before per-role details.
+- 复核检查完整引文和紧凑记录的字段位置，登记按原要求核对。相同批次优先排列公共内容。保持独立读题与会话隔离。
+
+## v2.3.2 · build129 · 岗位启动精简 / Unreleased
+
+- Scope connector, search and automatic skill instructions to the member session. Keep planning, local tools, handoffs and independent review intact.
+- 限定工作区的成员按会话关闭应用连接与网页搜索，可能存在项目技能时保留自动技能目录。独立项目审查沿用无工具要求。全局配置不变。
+
+## v2.3.2 · build128 · 输入精简候选 / Unreleased
+
+- Share repeated wording across explicitly assigned read-only rows while retaining every value and the worker's verbatim line. Deduplicate handoff addresses and review configuration keys.
+- 固定分组的同类题面共用句式，逐行保留全部数值，本岗保留原文。精简无主动发信权限岗位的交接名单和复核配置表。验收依据、通信权限和调度保持原样。
+
+## v2.3.2 · build127 · 本地协作候选 / Unreleased
+
+- Use local receipts for recovery, limit grouped roster context to collaborators, identify direct reports by role ID, and verify repeated text against an explicit answer line.
+- 本地重开不再查询账户和远端历史。按直接协作关系展示分组岗位，交接按编号定位。主答重复短语可指定原答行，仍须通过原文、唯一性和重叠检查。
+
+## v2.3.2 · build126 · 未通过首测 / Unreleased
+
+- Check original turn status and thread-scoped usage independently on restart. Preserve ephemeral sessions, flag response conflicts and refuse automatic retries for unresolved submissions.
+- 中断后按原会话核对轮次和用量，只接回证据完整的只读工作结果。用量估算与结算分开，未知请求不自动重发。
+
+## v2.3.2 · build125 · 离线候选 / Unreleased
+
+- Enforce ephemeral Codex threads at the transport boundary. Recover completed text-only deliveries from local journal receipts without creating sidebar chats.
+- 强制临时会话，在运行目录保存原轮次的结束凭据。中途无结束凭据的请求不自动重发。
+
+## v2.3.2 · build124 · 真实首测受阻，已停用候选 / Unreleased
+
+- Persist primary request identity before transport, read verified historical answers on restart and flag unresolved usage without replaying unknown work.
+- 重开时核对原只读会话，明确展示未决请求和中途用量。未知请求不自动重发。
+
+## v2.3.1 · build123 · 离线修复 / Unreleased
+
+- Return a reserved isolated reviewer to the queue when the listener disappears before turn submission. Rebuild evidence on resume and preserve unused thread IDs.
+- 独立只读复核已经分配名额但尚未发送执行请求时，面板中断可归还名额并重新排队。保留空会话标识，恢复后按原始上游重新准备复核证据。build122 首测仍为受阻，未重新派工。
+
+## v2.3.1 · build122 · 本机候选 / Unreleased
+
+- Preserve the original isolated read-only execution during listener loss. Drain submitted turns under the same lock, then resume downstream work. Persist cumulative usage cursors with the run ledger.
+- 限定工作区的只读面板异常退出后，在途结果由原进程独立收取。重开按原预算接续，未确认结果不自动重发。累计用量按会话去重，缺失回执仍显示未知。
+
+## v2.3.0 · build121 · 离线开发 / Unreleased
+
+- Merge build120 with the fixed read-only grouped scheduler. Reject invalid routes and account for accepted main-turn messages in retry previews and execution.
+- 固定只读名单按组轮转。重跑同步处理已接收工作留言的下游岗位，保留无关组的结果。真实分档压力测试尚未执行。
+
+## v2.2.2 · build120 · 本机候选 / Unreleased
+
+- Record the planner's selection, defaults and origin before starting its thread. Bind the disclosure and review to that launch.
+- 复核员独立登记后可区分默认、聊天继承和手动同值。离线重启实验验证新进程加载的状态，历史任务不补写证据。
+
+## v2.2.2 · build119 · 离线候选 / Unreleased
+
+- Free multi-worker reviews register independent passages before binding the verified task owners. Preserve planner settings separately from worker evidence.
+- 自由分工的多岗复核先登记原文摘录，再核实责任归属。规划岗配置单列。保留 build118 首次失败，尚无本版真实盲测成绩。
+
+## v2.2.2 · build118 · 本机候选 / Unreleased
+
+- Join the v2.2.1 assignment and reviewer fixes with local private-scratch, scheduling, delivery and diagnostic fixes.
+- Verify distinct scratch receipts at dispatch and handoff. Expose the evidence level without granting command access.
+- 整合问题归属、局部纠错和复核异常处理，以及只读实验、引擎职责、通信边界和项目阻断诊断。临时目录逐岗核实，允许临时写入不会自动授权共享命令和输出。
+
+## v2.2.1 · build113 · 本地候选 / Unreleased
+
+- Primary questions belong to covered workers. An eligible planner can correct only rejected owner IDs before dispatch, within the current budget.
+- Distinguish prescribed checks, supplemental verifier failures and incomplete receipts. A failed first-pass probe remains blocked.
+- 主问题仅允许受独立复核的执行岗负责。普通模式在派工前可按预算局部修正错误归属，保留首次记录。
+- 区分指定检查、复核员补充检查和证据不全。严格首测失败保留原判，不自动归责作者。
+
 ## [v2.2.0 · build112](https://github.com/chd44/codex-swarm/releases/tag/v2.2.0) · 2026-12-23
 
 - Eligible read-only work can resume after an interrupted start. A request with uncertain delivery stays on hold.
