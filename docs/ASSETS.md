@@ -2,7 +2,7 @@
 
 | Paths | Source and preparation |
 | --- | --- |
-| `docs/media/v233-{handoff,evidence,recovery}-{en,zh}.gif` and `docs/demos/codex-swarm-v2.3.3.html` | Illustrated scenarios with this repository’s meadow and role sprites, wing animation from `flight.js`, and new captions and paths. The six 960 × 500 GIFs use timed frames from the bilingual offline demo. The timing and choices are illustrative. The HTML embeds its artwork and runs locally. |
+| `docs/media/v233-{handoff,evidence,recovery}-{en,zh}.gif` and `docs/demos/codex-swarm-v2.3.3.html` | Illustrated scenarios with this repository’s meadow and role sprites, wing animation from `flight.js`, and new captions and paths. The six 960 × 500 GIFs use timed frames from the bilingual offline demo. The timing and choices are illustrative. The HTML embeds its artwork and runs locally. The adjacent `codex-swarm-v2.3.3-demo.zip` contains exactly this HTML file. |
 | `docs/media/v233-overview.png` and `docs/media/v233-review.png` | The v2.3.3 panel rendered against the [simulated warehouse plan](demos/warehouse.mjs), using local placeholder paths and fixed labels. No customer task, account, live service or private transcript was used. |
 | `docs/media/v194-*` and `codex-swarm-1.9.4.html` | Local 1.9.4 panel, sanitized [pagination exercise](DEMOS.md#pagination), continuous GIFs and offline canvas animation with localized captions and adjusted flight paths. |
 | `skills/codex-swarm/scripts/art/{queen,scout,builder,verifier,scribe,worker}.png` | Six roles from an image atlas generated for this project with OpenAI image generation. The atlas was split into cells, color-quantized, and centered on transparent canvases. |

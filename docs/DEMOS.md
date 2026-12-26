@@ -6,11 +6,11 @@
 
 ## Try it offline / 离线体验
 
-**[Download the bilingual demo / 下载双语 HTML](https://github.com/chd44/codex-swarm/raw/refs/heads/main/docs/demos/codex-swarm-v2.3.3.html)** · [View source / 查看源码](demos/codex-swarm-v2.3.3.html)
+**[Bilingual demo ZIP / 下载双语演示 ZIP](https://github.com/chd44/codex-swarm/raw/refs/heads/main/docs/demos/codex-swarm-v2.3.3-demo.zip)** · [View source / 查看源码](demos/codex-swarm-v2.3.3.html)
 
-Open the saved HTML in a browser. If you see source code, use **Save link as** or **Download raw file** on the file page. Select a scene, scrub the timeline, or pick an answer to pause on the corresponding frame. Switch languages without losing your place. No network, account or model calls are required.
+Extract the demo ZIP and open the single HTML file in a browser. This ZIP contains only the player. The [skill installer](../README.md#quick-start) is separate. Select a scene, scrub the timeline, or pick an answer to pause on the corresponding frame. Switch languages without losing your place. No network, account or model calls are required.
 
-用浏览器打开下载的 HTML。若浏览器直接显示源码，可右键「链接另存为」，或在文件页点 **Download raw file**。选一个场景，拖动时间条，或者直接选答案跳到判断结果。中英文切换会保留当前位置。全程离线，无需登录或消耗模型额度。
+解压演示 ZIP，用浏览器打开里面唯一的 HTML 文件。要安装蜂巢，请另行下载[技能包](../README.zh-CN.md#快速安装)。选一个场景，拖动时间条，或者直接选答案跳到判断结果。中英文切换会保留当前位置。全程离线，无需登录或消耗模型额度。
 
 | 12-second scenes / 每段 12 秒 | English | 中文 |
 | --- | --- | --- |

@@ -4,7 +4,7 @@
 
 **Codex Swarm is a local skill that coordinates agents in one Codex chat.** Follow the bees on a pixel-art dashboard to see who owns each task, what they handed over and how it was checked. Small requests stay in your chat. For larger jobs, agents can work in parallel or independently test a single patch. You decide which changes reach your working copy.
 
-**[v2.3.3 · build132](https://github.com/chd44/codex-swarm/releases/tag/v2.3.3)** · [Skill ZIP](https://github.com/chd44/codex-swarm/releases/download/v2.3.3/codex-swarm-v2.3.3.zip) · [SHA-256](https://github.com/chd44/codex-swarm/releases/download/v2.3.3/SHA256SUMS.txt) · [Interactive demo ↓](https://github.com/chd44/codex-swarm/raw/refs/heads/main/docs/demos/codex-swarm-v2.3.3.html)
+**[v2.3.3 · build132](https://github.com/chd44/codex-swarm/releases/tag/v2.3.3)** · [Skill ZIP](https://github.com/chd44/codex-swarm/releases/download/v2.3.3/codex-swarm-v2.3.3.zip) · [SHA-256](https://github.com/chd44/codex-swarm/releases/download/v2.3.3/SHA256SUMS.txt) · [Offline demo ZIP](https://github.com/chd44/codex-swarm/raw/refs/heads/main/docs/demos/codex-swarm-v2.3.3-demo.zip)
 
 ## How many units can ship?
 
@@ -14,7 +14,7 @@ East has **59** units on hand and room for 84. West has **38**. With five roles 
 
 [Check a quote (GIF)](docs/media/v233-evidence-en.gif) · [Restart scenarios (GIF)](docs/media/v233-recovery-en.gif) · [Inspect the dashboard](docs/PANEL.md#screenshots) · [Run the example with Node](docs/DEMOS.md#reproduce-v233)
 
-The animation illustrates a local simulation. The [example](docs/demos/warehouse.mjs) runs the v2.3.3 scheduler and review checks with fixed replies. Open the downloaded HTML in a browser to try different answers without signing in or spending model credits.
+The animation illustrates a local simulation. The [example](docs/demos/warehouse.mjs) runs the v2.3.3 scheduler and review checks with fixed replies. Unzip the demo and open the HTML in a browser to try different answers without signing in or spending model credits.
 
 ## What's new in v2.3.3
 

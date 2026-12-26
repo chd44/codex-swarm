@@ -4,7 +4,7 @@
 
 **Codex Swarm 是一款本地协作技能。** 在一个 Codex 聊天里交代目标，在像素蜂巢里跟踪每个岗位的工作、交接和验收证据。 简单任务留在当前聊天。复杂任务可以并行分工，也可以由一人开发、两人独立检查。最后由你决定是否把改动合回工作区。
 
-**[v2.3.3 正式版 · build132](https://github.com/chd44/codex-swarm/releases/tag/v2.3.3)** · [下载技能 ZIP](https://github.com/chd44/codex-swarm/releases/download/v2.3.3/codex-swarm-v2.3.3.zip) · [校验文件](https://github.com/chd44/codex-swarm/releases/download/v2.3.3/SHA256SUMS.txt) · [下载离线交互演示](https://github.com/chd44/codex-swarm/raw/refs/heads/main/docs/demos/codex-swarm-v2.3.3.html)
+**[v2.3.3 正式版 · build132](https://github.com/chd44/codex-swarm/releases/tag/v2.3.3)** · [下载技能 ZIP](https://github.com/chd44/codex-swarm/releases/download/v2.3.3/codex-swarm-v2.3.3.zip) · [校验文件](https://github.com/chd44/codex-swarm/releases/download/v2.3.3/SHA256SUMS.txt) · [离线演示 ZIP](https://github.com/chd44/codex-swarm/raw/refs/heads/main/docs/demos/codex-swarm-v2.3.3-demo.zip)
 
 ## 两个仓库，今天能发多少件？
 
@@ -14,7 +14,7 @@
 
 [逐题复核动图](docs/media/v233-evidence-zh.gif) · [中断恢复动图](docs/media/v233-recovery-zh.gif) · [查看实际看板](docs/PANEL.md#screenshots) · [在本机复现](docs/DEMOS.md#reproduce-v233)
 
-动画演示的是一次本地模拟。[示例脚本](docs/demos/warehouse.mjs) 用预设回复运行 v2.3.3 的调度和复核代码。下载 HTML 后用浏览器打开，就能换一条引文或换一种中断情况，看看结果怎么变。无需登录，不消耗模型额度。
+动画演示的是一次本地模拟。[示例脚本](docs/demos/warehouse.mjs) 用预设回复运行 v2.3.3 的调度和复核代码。解压演示 ZIP，用浏览器打开其中的 HTML，就能换一条引文或换一种中断情况，看看结果怎么变。无需登录，不消耗模型额度。
 
 ## v2.3.3 有哪些变化？
 
