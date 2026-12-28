@@ -13,6 +13,7 @@ const element=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.clas
 const reducedMotion=()=>matchMedia('(prefers-reduced-motion: reduce)').matches;
 function problem(msg){$('error').textContent=msg;$('error').hidden=!msg;}
 function toast(msg){$('toast').textContent=msg;$('toast').hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('toast').hidden=true,2200);}
+let drawnVersion=null;
 let validator,refreshId=0,lastSyncAt=0;
 function syncLost(){return !!$('connection').dataset.offline||!['ready','idle'].includes(state.connection);}
 function syncMessage(){
@@ -21,6 +22,7 @@ function syncMessage(){
 }
 async function refresh(){
   const id=++refreshId,headers={Authorization:'Bearer '+token};
+  if(drawnVersion!==null)headers['X-Swarm-Rendered']=String(drawnVersion);
   if(validator)headers['If-None-Match']=validator;
   let response,cached,next;
   try{
@@ -41,7 +43,10 @@ async function refresh(){
   if(changed)state=next;
   delete $('connection').dataset.offline;
   if(!syncLost())lastSyncAt=Date.now();
-  if(changed||recovered)render();
+  if(changed||recovered||drawnVersion!==state.version){
+    render();
+    drawnVersion=state.version;
+  }
   if(!cached)validator=response.headers?.get('ETag');
 }
 function button(label,handler,cls=''){const b=element('button',cls,label);b.type='button';b.onclick=()=>Promise.resolve().then(handler).catch(e=>problem(e.message));return b;}

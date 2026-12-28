@@ -399,7 +399,8 @@ def initialize(args, workspace):
     run.mkdir(mode=0o700,parents=True)
     save(run/'state.json', dict(state=packet['state'], view=packet['view'], cursors={}))
     bind_run(chat_link(workspace), run)
-    return {'run':str(run),'routing':route,'tasks':[t['id'] for t in spec['tasks']]}
+    return {'run':str(run),'routing':route,'tasks':[t['id'] for t in spec['tasks']],
+            'panel':None if args.no_panel else 'codex'}
 
 def history(workspace):
     rows = []
@@ -425,8 +426,36 @@ def history(workspace):
     return sorted(rows,key=lambda r:r['id'],reverse=True)
 
 
-def panel(run):
-    require(checked(run)['state']['owner'] == THREAD, '仅蜂后可发布只读链接')
+def panel(run, status_only=False):
+    """Keep one server per run. The watch key exists only in this process and the viewer."""
+    require(THREAD and checked(run)['state']['owner']==THREAD, '仅蜂后可管理看板')
+    lock = run/'.viewer.lock'
+    info = run/'.viewer.json'
+    if status_only and not lock.exists():
+        return {'active':False}
+    flags = os.O_NOFOLLOW | os.O_RDWR | (0 if status_only else os.O_CREAT)
+    with os.fdopen(os.open(lock, flags, 0o600), 'r+') as control:
+        try:
+            fcntl.flock(control, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            # A second caller must never issue a second browser request.
+            for _ in range(15):
+                if info.is_file() and not info.is_symlink():
+                    data = read(info)
+                    return dict(active=True,reused=True,port=data['port'],rendered=data['rendered'])
+                time.sleep(.02)
+            return {'active':True,'reused':True,'rendered':None}
+        if status_only:
+            return {'active':False}
+        try:
+            return serve_panel(run, info)
+        finally:
+            info.unlink(missing_ok=True)
+
+
+def serve_panel(run, info):
+    last_seen = time.monotonic()
+    rendered = None
     token = 'view-'+secrets.token_hex(32)
     files = {'/':'panel.html','/mentions.js':'mentions.cjs','/flight.json':'art/flight.json'}
     for name in ('panel.css','panel.js','retry.js','review-view.js','flight.js','hive.js'):
@@ -437,6 +466,10 @@ def panel(run):
              '.css':'text/css','.png':'image/png','.json':'application/json'}
 
     class Reader(http.server.BaseHTTPRequestHandler):
+        def setup(self):
+            self.request.settimeout(2)
+            super().setup()
+
         def log_message(self, *args):
             pass
 
@@ -455,6 +488,7 @@ def panel(run):
             self.send(405,b'{"error":"view only"}')
 
         def do_GET(self):
+            nonlocal last_seen, rendered
             if self.headers.get('Host')!=self.server.authority:
                 return self.send(403,b'{}')
             if self.path in files:
@@ -463,14 +497,24 @@ def panel(run):
             if self.path!='/state' or not secrets.compare_digest(self.headers.get('Authorization',''),'Bearer '+token):
                 return self.send(403,b'{}')
             try:
-                self.send(200,json.dumps(transact(run)).encode())
+                view = transact(run)
+                last_seen = time.monotonic()
+                # The next authenticated poll echoes the last successfully drawn version.
+                seen = self.headers.get('X-Swarm-Rendered','')
+                if re.fullmatch(r'[0-9]{1,15}',seen) and int(seen)<=view['version'] and (rendered is None or int(seen)>rendered):
+                    rendered = int(seen)
+                    save(info,dict(port=server.server_port,rendered=rendered))
+                self.send(200,json.dumps(view).encode())
             except (OSError,ValueError,KeyError,TypeError,subprocess.SubprocessError):
                 self.send(503,b'{"error":"observation unavailable"}')
 
     with http.server.HTTPServer(('127.0.0.1',0),Reader) as server:
         server.authority = '127.0.0.1:'+str(server.server_port)
+        save(info,dict(port=server.server_port,rendered=None))
         print(json.dumps(dict(watch='http://'+server.authority+'/#'+token)),flush=True)
-        server.serve_forever()
+        server.timeout=1
+        while time.monotonic()-last_seen<90:
+            server.handle_request()
 
 
 def archived_status(run, workspace=None):
@@ -517,6 +561,8 @@ def main():
     for option in ['history','chat-status','diagnose','explain-route']:
         group.add_argument('--'+option,action='store_true')
     parser.add_argument('--command',help='one JSON operation from the current chat')
+    parser.add_argument('--no-panel',action='store_true',help='create this plan without requesting a Codex panel')
+    parser.add_argument('--panel-status',action='store_true',help='inspect this run’s viewer without starting it')
     parser.add_argument('--serve',action='store_true',help='serve the local read-only panel without launching any browser')
     parser.add_argument('--strategy',choices=['auto','direct','independent','swarm'])
     for option in ['max-parallel','parallel-units','heavy-units','turn-budget']:
@@ -526,7 +572,9 @@ def main():
     parser.add_argument('--regression',action='append')
     a=parser.parse_args()
     workspace=a.workspace.resolve(strict=True)
-    if (a.command or a.serve) and not a.run or a.serve and a.command:
+    if a.no_panel and not a.plan:
+        parser.error('--no-panel 仅用于创建计划')
+    if (a.command or a.serve or a.panel_status) and not a.run or sum(map(bool,(a.command,a.serve,a.panel_status)))>1:
         parser.error('请指定运行且不要混用派工和看板')
     if a.parallel_units is not None and a.parallel_units<1 or not 0<=(a.heavy_units or 0)<=(a.parallel_units or 1):
         parser.error('分组参数无效')
@@ -560,8 +608,8 @@ def main():
     run=run.absolute()
     if a.status and run.parent.name not in ('.native','.test'):
         return archived_status(run)
-    if a.serve:
-        return panel(run)
+    if a.serve or a.panel_status:
+        return panel(run,a.panel_status)
     if a.command:
         command=unique_json(a.command)
         if command['op']=='watch_cases':

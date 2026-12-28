@@ -25,7 +25,7 @@ def package(root, out, release_channel=False):
                 'tests/install.test.mjs', 'tests/entry.test.mjs', 'tests/fixtures/demo-state.mjs',
                 SKILL + 'SKILL.md', SKILL + 'package.json', SKILL + 'LICENSE', SKILL + 'agents/openai.yaml'}
     required.update(SKILL + 'scripts/' + name for name in (
-        'swarm.py', 'restricted.py', 'engine.mjs', 'guard.mjs', 'cases.mjs', 'gates.mjs',
+        'swarm.py', 'codex-panel.cjs', 'restricted.py', 'engine.mjs', 'guard.mjs', 'cases.mjs', 'gates.mjs',
         'core-identity.mjs', 'materials.mjs', 'resume.mjs', 'worktrees.mjs', 'messages.mjs',
         'usage.mjs', 'panel.html', 'panel.css', 'panel.js', 'hive.js', 'flight.js',
         'review-history.cjs', 'review-state.js', 'review-view.js', 'mentions.cjs', 'retry.js',

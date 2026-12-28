@@ -42,16 +42,16 @@ function view(){
 }
 function load(state){
   const elements=new Map([...script('panel.html').matchAll(/\bid="([^"]+)"/g)].map(m=>[m[1],new Element()]));
-  const requests=[];
+  const requests=[],drawn=[];
   const document={hidden:true,getElementById:id=>elements.get(id),createElement:t=>new Element(t),createTextNode:x=>x,
     createDocumentFragment:()=>new Element(),addEventListener(){},querySelectorAll:()=>[]};
   const ctx=hive({document,window:{addEventListener(){}},matchMedia:()=>({matches:true}),Option:Element,
     setTimeout(){},clearTimeout(){},requestAnimationFrame(){},cancelAnimationFrame(){},
     sessionStorage:{getItem:()=>''},location:{hash:''},CSS:{escape:x=>x},
-    fetch:async (url,config)=>{requests.push([url,config.method||'GET']);return {ok:true,status:200,json:async()=>state}}});
+    fetch:async (url,config)=>{drawn.push(config.headers['X-Swarm-Rendered']);requests.push([url,config.method||'GET']);return {ok:true,status:200,json:async()=>state}}});
   vm.runInContext(script('panel.js'),ctx);
   document.hidden=false;
-  return {ctx,requests,el:id=>elements.get(id)};
+  return {ctx,requests,drawn,el:id=>elements.get(id)};
 }
 test('load the view from a single GET and inspect each read-only section',async()=>{
   const state=view(),{ctx,requests,el}=load(state);
@@ -73,4 +73,11 @@ test('past frame cannot show future result in detail',async()=>{
 test('unexpected editable snapshot never accepted as watch data',async()=>{
   const {ctx}=load({...view(),viewOnly:false});
   await assert.rejects(ctx.refresh(),/管理权限/);
+});
+
+test('the next poll acknowledges only an already rendered version',async()=>{
+  const state=view(),{ctx,drawn}=load(state);
+  await ctx.refresh();
+  await ctx.refresh();
+  assert.deepEqual(drawn,[undefined,String(state.version)]);
 });

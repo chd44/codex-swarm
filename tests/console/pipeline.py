@@ -94,11 +94,28 @@ with tempfile.TemporaryDirectory(dir=D/'work',prefix='e2e ') as tmp:
                 r=conn.getresponse();return r.status,r.read()
             finally:conn.close()
         assert get('/state',token=False)[0]==403 and get('/action','POST')[0]==405 and get('/storage','POST')[0]==405
+        # Only the owning chat may discover an existing server. No watch secret is returned.
+        server_state=cli('--run',run,'--panel-status')
+        assert server_state['active'] and server_state['port']==url.port and server_state['rendered'] is None
+        again=cli('--run',run,'--serve')
+        assert again==server_state and again.get('reused') and url.fragment not in json.dumps(again)
+        assert cli('--run',run,'--panel-status',actor=str(uuid.uuid4()),fail=True)
+        assert cli('--run',run,'--serve',actor=str(uuid.uuid4()),fail=True)
         assert get('/')[1]==(src/'panel.html').read_bytes()
         status,b=get('/state')
         v=json.loads(b)
         assert status==200 and v['viewOnly'] and v['tasks'][0]['acceptance']['stage']=='applied'
         assert not any(x in b.decode() for x in [owner,w[1],writer[1],str(review),code])
+        conn=http.client.HTTPConnection('127.0.0.1',url.port,timeout=5)
+        try:
+            conn.request('GET','/state',headers={'Authorization':'Bearer '+url.fragment,'X-Swarm-Rendered':str(v['version'])})
+            rr=conn.getresponse()
+            assert rr.status==200
+            rr.read()
+        finally:
+            conn.close()
+        assert cli('--run',run,'--panel-status')['rendered']==v['version']
+        assert not any(url.fragment.encode() in f.read_bytes() for f in run.iterdir() if f.is_file())
         assert v['tasks'][0]['round']==1 and v['tasks'][1]['round']==6
         (out/'test-panel.json').write_text(json.dumps(v,ensure_ascii=False,indent=2))
         report=dict(transport='simulated event files',blocked=errors,writerRounds=1,reviewRounds=6,guarded=validation,approved=True,applied=True,
@@ -108,3 +125,4 @@ with tempfile.TemporaryDirectory(dir=D/'work',prefix='e2e ') as tmp:
     finally:
         if server.poll() is None:server.terminate()
         server.wait(timeout=6)
+    assert cli('--run',run,'--panel-status')=={'active':False}

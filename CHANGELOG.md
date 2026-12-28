@@ -1,5 +1,12 @@
 # Changelog / 更新记录
 
+## [v3.0.0-rc.3](https://github.com/chd44/codex-swarm/releases/tag/v3.0.0-rc.3) · 2026-12-28 · Prerelease / 候选版
+
+- Open the read-only pixel dashboard in the Codex desktop browser pane when an authorized plan starts. Reuse the run’s viewer and acknowledge the rendered state.
+- Stay in chat if the pane is unavailable. Use `--no-panel` to opt out. No external browser launches.
+- 启动已授权的蜂巢计划时，在 Codex 右侧自动展示工蜂活动和回放。同一任务复用看板，页面渲染后回报进度。
+- 查询状态和历史不弹窗。可以禁用看板。无法展示时继续在聊天处理，绝不改开外部浏览器。
+
 ## [v3.0.0-rc.2](https://github.com/chd44/codex-swarm/releases/tag/v3.0.0-rc.2) · 2026-12-28 · Prerelease / 候选版
 
 - Delegate from the lead Codex chat. Track native workers and replay handoffs on a read-only pixel board.

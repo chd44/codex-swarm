@@ -67,7 +67,7 @@ with zipfile.ZipFile('skill.zip') as archive:
     "import {Swarm} from './scripts/engine.mjs'; if (!Swarm) process.exit(1)"],
     {cwd: skill, encoding: 'utf8'});
   assert.equal(loader.status, 0, loader.stderr);
-  for (const name of ['SKILL.md', 'agents/openai.yaml', 'scripts/guard.mjs',
+  for (const name of ['SKILL.md', 'agents/openai.yaml', 'scripts/guard.mjs','scripts/codex-panel.cjs',
     'scripts/panel.html', 'scripts/hive.js', 'scripts/art/queen.png',
     'scripts/cases.mjs', 'scripts/restricted.py', 'scripts/resume.mjs']) {
     assert.ok(readFileSync(path.join(skill, name)).length, name);
