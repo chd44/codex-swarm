@@ -1,6 +1,6 @@
 # Changelog / 更新记录
 
-## [v3.0.0-rc.1](https://github.com/chd44/codex-swarm/releases/tag/v3.0.0-rc.1) · 2026-12-28 · Prerelease / 候选版
+## [v3.0.0-rc.2](https://github.com/chd44/codex-swarm/releases/tag/v3.0.0-rc.2) · 2026-12-28 · Prerelease / 候选版
 
 - Delegate from the lead Codex chat. Track native workers and replay handoffs on a read-only pixel board.
 - Keep a frozen Git snapshot and pinned checks. Ask a fresh reviewer for counterexamples and inspect gaps before approval.

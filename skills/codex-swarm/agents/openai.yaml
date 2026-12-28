@@ -1,4 +1,4 @@
 interface:
-  display_name: "Codex Swarm 3.0 RC1"
+  display_name: "Codex Swarm 3.0 RC2"
   short_description: "在聊天中协调原生工蜂、复核交付、查看进度和回放"
   default_prompt: "用 $codex-swarm 核对当前项目及蜂巢任务的状态，不启动浏览器。"

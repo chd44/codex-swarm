@@ -1,14 +1,14 @@
-# Codex Swarm 3.0 RC1
+# Codex Swarm 3.0 RC2
 
 [English](README.md) · [安装与回退](#安装与回退) · [稳定版 2.3.3](https://github.com/chd44/codex-swarm/releases/tag/v2.3.3)
 
-**[3.0 RC1 · 候选版](https://github.com/chd44/codex-swarm/releases/tag/v3.0.0-rc.1)** · [下载试用 ZIP](https://github.com/chd44/codex-swarm/releases/download/v3.0.0-rc.1/codex-swarm-v3.0.0-rc.1.zip) · [SHA-256](https://github.com/chd44/codex-swarm/releases/download/v3.0.0-rc.1/SHA256SUMS.txt)
+**[3.0 RC2 · 候选版](https://github.com/chd44/codex-swarm/releases/tag/v3.0.0-rc.2)** · [下载试用 ZIP](https://github.com/chd44/codex-swarm/releases/download/v3.0.0-rc.2/codex-swarm-v3.0.0-rc.2.zip) · [SHA-256](https://github.com/chd44/codex-swarm/releases/download/v3.0.0-rc.2/SHA256SUMS.txt)
 
-**在 Codex 聊天里直接派出原生工蜂。** 像素看板实时展示进度，合回前，蜂后还能让盲审员补测遗漏的要求。RC1 适合在 macOS 上使用 Python 检查的可信 Git 项目，看板只读。安装技能后用 `$codex-swarm` 调用，安装不会添加内置的 `/swarm` 命令。
+**在 Codex 聊天里直接派出原生工蜂。** 像素看板实时展示进度，合回前，蜂后还能让盲审员补测遗漏的要求。RC2 适合在 macOS 上使用 Python 检查的可信 Git 项目，看板只读。安装技能后用 `$codex-swarm` 调用，安装不会添加内置的 `/swarm` 命令。
 
 ## 3.0 改进了什么
 
-| 你要做的事 | 稳定版 2.3.3 | 候选版 3.0 RC1 |
+| 你要做的事 | 稳定版 2.3.3 | 候选版 3.0 RC2 |
 | --- | --- | --- |
 | 派工和追问 | 蜂巢通过 Codex CLI 启动工蜂会话。 | 蜂后在主聊天直接派出 Codex 原生子代理，还能让同一位盲审员继续补测。 |
 | 检查代码 | 一位工蜂独立挑错，另一位跑固定回归。 | 盲审员设计反例，蜂后在冻结的代码副本上，用受限进程执行预先固定的 Python 检查和获准的反例。 |
@@ -44,7 +44,7 @@
 3. 将 ZIP 里唯一的 `codex-swarm` 文件夹解压到 `~/.agents/skills/`。新开 Codex 聊天。如果技能列表尚未刷新，等方便时重启 Codex。
 
 ```sh
-grep '  codex-swarm-v3.0.0-rc.1.zip$' SHA256SUMS.txt | shasum -a 256 -c -
+grep '  codex-swarm-v3.0.0-rc.2.zip$' SHA256SUMS.txt | shasum -a 256 -c -
 ```
 
 下面两条命令可以核对版本和预览分工，不会实际派出工蜂。
@@ -55,9 +55,9 @@ python3 -IB "$skill" --version
 python3 -IB "$skill" --explain-route --parallel-units 2 --heavy-units 2 --needs-review
 ```
 
-应显示 `codex-swarm 3.0.0-rc.1`，分工结果为 `swarm`。如已下载此标签的源码，可在安装位置空闲时运行 `python3 install.py codex`。安装器创建软链接，需保留源码目录。
+应显示 `codex-swarm 3.0.0-rc.2`，分工结果为 `swarm`。如已下载此标签的源码，可在安装位置空闲时运行 `python3 install.py codex`。安装器创建软链接，需保留源码目录。
 
-**回退**时，把候选版目录或软链接移出扫描范围，将备份放回原位。没有备份时可重装[稳定版 2.3.3](https://github.com/chd44/codex-swarm/releases/tag/v2.3.3)。同一时间只保留一个可发现的入口。RC1 可列出和查看兼容的历史记录，旧任务请用原版本继续，运行中的任务不会自动迁移。
+**回退**时，把候选版目录或软链接移出扫描范围，将备份放回原位。没有备份时可重装[稳定版 2.3.3](https://github.com/chd44/codex-swarm/releases/tag/v2.3.3)。同一时间只保留一个可发现的入口。RC2 可列出和查看兼容的历史记录，旧任务请用原版本继续，运行中的任务不会自动迁移。
 
 ## 试一次独立验收
 

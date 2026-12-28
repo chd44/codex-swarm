@@ -1,4 +1,4 @@
-# Verifying 3.0 RC1
+# Verifying 3.0 RC2
 
 The public source includes the tests and synthetic fixtures. The downloadable ZIP contains just the skill. Use a clean directory on macOS, Git, Node.js 22 and Python 3.10+.
 
@@ -29,10 +29,10 @@ The integration test uses synthetic agent events with actual Git copies, a restr
 ```sh
 python3 -IB scripts/package_release.py dist --release-channel
 cd dist
-shasum -a 256 codex-swarm-v3.0.0-rc.1.tar.gz codex-swarm-v3.0.0-rc.1.zip
+shasum -a 256 codex-swarm-v3.0.0-rc.2.tar.gz codex-swarm-v3.0.0-rc.2.zip
 ```
 
-Compare against the published [checksums](https://github.com/chd44/codex-swarm/releases/download/v3.0.0-rc.1/SHA256SUMS.txt). The two distributions should contain identical skill files. Compression may vary with the local toolchain.
+Compare against the published [checksums](https://github.com/chd44/codex-swarm/releases/download/v3.0.0-rc.2/SHA256SUMS.txt). The two distributions should contain identical skill files. Compression may vary with the local toolchain.
 
 ## Interpreting the measurements
 

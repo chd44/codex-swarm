@@ -1,13 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,writeFileSync,rmSync,symlinkSync,linkSync,readFileSync} from 'node:fs';
+import {realpathSync,mkdtempSync,writeFileSync,rmSync,symlinkSync,linkSync,readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {createHash} from 'node:crypto';
 import {Swarm} from '../skills/codex-swarm/scripts/engine.mjs';
 const owner={thread:'chief'};
 const fixture=(t)=>{
-  const cwd=mkdtempSync(join(tmpdir(),'sources-'));
+  // Match the CLI's resolved workspace even when macOS aliases /var to /private/var.
+  const cwd=realpathSync(mkdtempSync(join(tmpdir(),'sources-')));
   t.after(()=>rmSync(cwd,{recursive:true,force:true}));
   const docs=['North\nLimit\t48\n','May\nDiscount\t8\n','South\nLimit\t55\n'];
   const materials=docs.map((data,i)=>{

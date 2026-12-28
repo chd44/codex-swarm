@@ -1,14 +1,14 @@
-# Codex Swarm 3.0 RC1
+# Codex Swarm 3.0 RC2
 
 [简体中文](README.zh-CN.md) · [Install](#installation-and-rollback) · [Stable 2.3.3](https://github.com/chd44/codex-swarm/releases/tag/v2.3.3)
 
-**[3.0 RC1 · Release candidate](https://github.com/chd44/codex-swarm/releases/tag/v3.0.0-rc.1)** · [Try the skill ZIP](https://github.com/chd44/codex-swarm/releases/download/v3.0.0-rc.1/codex-swarm-v3.0.0-rc.1.zip) · [SHA-256](https://github.com/chd44/codex-swarm/releases/download/v3.0.0-rc.1/SHA256SUMS.txt)
+**[3.0 RC2 · Release candidate](https://github.com/chd44/codex-swarm/releases/tag/v3.0.0-rc.2)** · [Try the skill ZIP](https://github.com/chd44/codex-swarm/releases/download/v3.0.0-rc.2/codex-swarm-v3.0.0-rc.2.zip) · [SHA-256](https://github.com/chd44/codex-swarm/releases/download/v3.0.0-rc.2/SHA256SUMS.txt)
 
-**Try native subagents in Codex.** Assign work in chat, watch the pixel hive and ask for a missing check before a patch reaches your working copy. RC1 targets macOS and trusted Git projects with Python checks. The dashboard is read-only. Swarm is an installed skill invoked with `$codex-swarm`. It does not register a built-in `/swarm` command.
+**Try native subagents in Codex.** Assign work in chat, watch the pixel hive and ask for a missing check before a patch reaches your working copy. RC2 targets macOS and trusted Git projects with Python checks. The dashboard is read-only. Swarm is an installed skill invoked with `$codex-swarm`. It does not register a built-in `/swarm` command.
 
 ## What changes in 3.0
 
-| Workflow | Stable 2.3.3 | 3.0 RC1 |
+| Workflow | Stable 2.3.3 | 3.0 RC2 |
 | --- | --- | --- |
 | Assign work | Swarm launches worker sessions through the Codex CLI. | The lead chat delegates to native Codex subagents and can ask the same reviewer for another check. |
 | Check a patch | A blind reviewer looks for defects. A second worker runs regression checks. | A fresh reviewer designs counterexamples. The lead runs pinned Python checks and approved probes on the frozen patch in a restricted process. |
@@ -44,7 +44,7 @@ Use a Mac with Git, Python 3.10+ and Node.js 22. The release tests used Python 3
 3. Extract the ZIP's single `codex-swarm` folder into `~/.agents/skills/`. Open a fresh Codex chat. If discovery has not refreshed, restart Codex when convenient.
 
 ```sh
-grep '  codex-swarm-v3.0.0-rc.1.zip$' SHA256SUMS.txt | shasum -a 256 -c -
+grep '  codex-swarm-v3.0.0-rc.2.zip$' SHA256SUMS.txt | shasum -a 256 -c -
 ```
 
 Check the installed version and preview a plan without starting agents.
@@ -55,9 +55,9 @@ python3 -IB "$skill" --version
 python3 -IB "$skill" --explain-route --parallel-units 2 --heavy-units 2 --needs-review
 ```
 
-Expect `codex-swarm 3.0.0-rc.1` and a route of `swarm`. To install from this tag's source checkout, run `python3 install.py codex` with the target path free. The installer links to the checkout, so keep it in place.
+Expect `codex-swarm 3.0.0-rc.2` and a route of `swarm`. To install from this tag's source checkout, run `python3 install.py codex` with the target path free. The installer links to the checkout, so keep it in place.
 
-**Roll back** by moving the RC folder or link outside the discovery directory and restoring your saved entry at the same path. If you have no backup, reinstall [stable 2.3.3](https://github.com/chd44/codex-swarm/releases/tag/v2.3.3). Keep only one active copy. Use the original version to continue a previous run. RC1 can list and inspect compatible history but does not migrate active tasks.
+**Roll back** by moving the RC folder or link outside the discovery directory and restoring your saved entry at the same path. If you have no backup, reinstall [stable 2.3.3](https://github.com/chd44/codex-swarm/releases/tag/v2.3.3). Keep only one active copy. Use the original version to continue a previous run. RC2 can list and inspect compatible history but does not migrate active tasks.
 
 ## Try one review
 
