@@ -2,22 +2,24 @@
 
 [简体中文](README.zh-CN.md) · [Install 2.3.3](#quick-start) · [Try the demos](docs/DEMOS.md) · [Choose a strategy](#choosing-a-strategy) · [Changelog](CHANGELOG.md)
 
-**[3.0 RC2 · Release candidate](https://github.com/chd44/codex-swarm/releases/tag/v3.0.0-rc.2)** · [Try the skill ZIP](https://github.com/chd44/codex-swarm/releases/download/v3.0.0-rc.2/codex-swarm-v3.0.0-rc.2.zip) · [SHA-256](https://github.com/chd44/codex-swarm/releases/download/v3.0.0-rc.2/SHA256SUMS.txt) · [Install and roll back](https://github.com/chd44/codex-swarm/blob/v3.0.0-rc.2/README.md#installation-and-rollback)
+**[3.0 RC3 · Release candidate](https://github.com/chd44/codex-swarm/releases/tag/v3.0.0-rc.3)** · [Try the skill ZIP](https://github.com/chd44/codex-swarm/releases/download/v3.0.0-rc.3/codex-swarm-v3.0.0-rc.3.zip) · [SHA-256](https://github.com/chd44/codex-swarm/releases/download/v3.0.0-rc.3/SHA256SUMS.txt) · [Install and roll back](https://github.com/chd44/codex-swarm/blob/v3.0.0-rc.3/README.md#installation-and-rollback)
 
-**Try native subagents in Codex.** Assign work in chat, watch the pixel hive and ask for a missing check before a patch reaches your working copy. RC2 targets macOS and trusted Git projects with Python checks. The dashboard is read-only. Swarm is an installed skill invoked with `$codex-swarm`. It does not register a built-in `/swarm` command.
+**Start a Swarm plan and the pixel dashboard opens beside your chat.** In supported Codex desktop chats, watch native workers pick up tasks, deliver results and replay handoffs in the built-in browser pane. RC3 targets macOS and trusted Git projects with Python checks. The dashboard is read-only. Swarm is an installed skill invoked with `$codex-swarm`. It does not register a built-in `/swarm` command.
 
 **[v2.3.3 · Stable · build132](https://github.com/chd44/codex-swarm/releases/tag/v2.3.3)** · [Skill ZIP](https://github.com/chd44/codex-swarm/releases/download/v2.3.3/codex-swarm-v2.3.3.zip) · [SHA-256](https://github.com/chd44/codex-swarm/releases/download/v2.3.3/SHA256SUMS.txt) · [Offline demo ZIP](https://github.com/chd44/codex-swarm/raw/refs/heads/main/docs/demos/codex-swarm-v2.3.3-demo.zip)
 
+The same run reuses its active viewer. Status and history queries stay quiet. Ask to skip the dashboard or use `--no-panel`. A terminal cannot open the Codex pane on its own. If the integration is unavailable, work continues in chat without opening an external browser.
+
 ## What changes in 3.0
 
-| Workflow | Stable 2.3.3 | 3.0 RC2 |
+| Workflow | Stable 2.3.3 | 3.0 RC3 |
 | --- | --- | --- |
 | Assign work | Swarm launches worker sessions through the Codex CLI. | The lead chat delegates to native Codex subagents and can ask the same reviewer for another check. |
 | Check a patch | A blind reviewer looks for defects. A second worker runs regression checks. | A fresh reviewer designs counterexamples. The lead runs pinned Python checks and approved probes on the frozen patch in a restricted process. |
 | Decide whether to merge | Inspect the workers’ verdicts and evidence. | The lead checks each requirement against the evidence, including what went untested, before accepting a verdict. Applying the reviewed revision still needs authorization. |
 | Follow progress | Use dashboard controls or chat. | Watch live progress and replay handoffs on the read-only pixel dashboard. Send instructions in chat. |
 
-**The skill ZIP is 42.3% smaller.** It drops from 73 files in 2.3.3 to 34 in RC2. Counting Python, JavaScript, HTML and CSS under `scripts/`, the two ZIPs contain 17,697 and 6,229 lines respectively, a 64.8% reduction. Native delegation and the smaller dashboard feature set both contribute.
+**The skill ZIP is 41.7% smaller.** It drops from 73 files in 2.3.3 to 35 in RC3. Counting Python, JavaScript, HTML and CSS under `scripts/`, the two ZIPs contain 17,697 and 6,345 lines respectively, a 64.1% reduction. Native delegation and the smaller dashboard feature set both contribute.
 
 **A pass that changed after one question.** A patch gave the right answers for 80,000 events. The reviewer recommended approval. The lead asked what happened if just one field grew. With the count fixed at 16 events, increasing an identifier from 64 to 65,536 digits raised peak extra allocation from 1,774 to 66,153 bytes. The reviewer returned the patch in the same round.
 
