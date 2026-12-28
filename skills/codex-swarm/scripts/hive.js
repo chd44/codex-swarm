@@ -95,93 +95,6 @@ function schedule(){
 }
 
 // ── Pure derivation ───────────────────────────────────────────────────────
-// Only describe what the current panel snapshot can prove. Never pass the
-// return value into the engine: Swarm.action('retry') checks live state again.
-function retryPreview(s,id){
-  const tasks=s?.tasks, planner=s?.planner;
-  const unknown=reason=>({kind:'unknown',target:null,direct:[],indirect:[],unaffected:null,
-    queued:null,extraTurns:null,messages:null,blockers:[reason],cautions:[]});
-  const finished=t=>['done','failed','stopped'].includes(t.status);
-  const valid=t=>typeof t?.id==='string'&&t.id.trim()&&typeof t.title==='string'&&t.title.trim()&&
-    (finished(t)||activeTask(t)||t.status==='queued');
-  if(!Array.isArray(tasks)||tasks.some(t=>!valid(t)||t.id==='@plan'||!Array.isArray(t.dependencies))||
-      (planner&&(!valid(planner)||planner.id!=='@plan')))
-    return unknown('任务信息不完整，请刷新后再看。');
-  const members=new Map(tasks.map(t=>[t.id,t]));
-  const plan=id==='@plan', target=plan?planner:members.get(id);
-  if(!target)return unknown('找不到这项任务，请重新选择。');
-  const row=t=>({id:t.id,title:t.title,status:memberStatus(t),clearsResult:!!t.result,clearsReview:!!(t.verdict||t.acceptance)});
-  const label=t=>t.title+'（'+handle(t.id)+'）';
-  const blockers=[],cautions=[];
-  if(target.partialReport)cautions.push('保留旧报告供参考，仅补测：'+target.partialReport.gap,'漏写证据行时，预算允许会再用一轮整理原答复。');
-  if(s.viewOnly)blockers.push('观看链接只能查看。');
-  if(!finished(target))blockers.push('任务状态已变化，请重新选择。');
-  if(s.connection==='idle')cautions.push('执行后端正在休眠。查看预览不会唤醒它，实际轮次需等恢复后核对。');
-  else if(s.connection!=='ready')cautions.push('还不能确认连接状态，请刷新后再看。');
-  const mail=Array.isArray(s.messages)&&s.messages.every(m=>m?.id&&m.from&&m.to&&
-    ['queued','delivering','delivered','handled','failed','superseded'].includes(m.status))?s.messages:null;
-  if(!mail)cautions.push('缺少完整的留言状态，暂时无法核对投递。');
-
-  const impact=retryImpact(tasks,target,mail||[],s.fixedPlan?.groups);
-  if(!impact)return unknown('任务编号或依赖关系无法核对，请刷新后再看。');
-  const risk=retryRisk(s,plan?[target,...tasks]:impact.reset);
-  if(risk.length)cautions.push('原请求的结果和费用待核对，重新提交可能再次扣费。涉及 '+risk.map(i=>label(i===target.id?target:members.get(i))).join('、'));
-  if(impact.delivering)blockers.push('请等相关成员处理完当前留言。');
-  if(plan){
-    if(tasks.length&&!planner.streaming)blockers.push('已有执行计划，不能直接重新分工。');
-    const retired=planner.streaming?tasks:[];
-    for(const t of retired)if(activeTask(t))blockers.push(label(t)+'还在执行，请等它结束或先停止。');
-    cautions.push('重新分工可能再次消耗额度。新计划会安排谁、跑几轮，现在还不知道。');
-    return {kind:'plan',target:row(target),retired:retired.map(row),blockers,cautions,extraTurns:null};
-  }
-  if(planner?.streaming)blockers.push('蜂后还在分工，请等计划确定。');
-
-  const {affected,reset,running,superseded,retained}=impact;
-  const direct=[],indirect=[];
-  for(const t of reset)if(t!==target)(t.dependencies.includes(id)?direct:indirect).push(row(t));
-  for(const t of running)if(t!==target)blockers.push(label(t)+'还在使用旧结果，请等它结束或先停止。');
-  const messages=mail?{superseded:superseded.length,retained:retained.length}:null;
-
-  if(mail?.some(m=>['delivered','failed'].includes(m.status)&&(affected.has(m.to)||affected.has(m.from))))
-    cautions.push('有留言失败或未收到回执，请先核对。查看预览不会补发。');
-  if(target.reviewOf){
-    const owner=members.get(target.reviewOf);
-    if(!owner)return unknown('找不到这次验收对应的任务。');
-    if(owner.worktreeDiscarded)blockers.push(label(owner)+'的工作树已处理，请重新派工。');
-    if(reviewConsumed(tasks,owner))
-      blockers.push('已有后续任务使用了旧结果，请先检查相关任务。');
-    cautions.push('重跑复核可能重新打开「'+label(owner)+'」的验收，提交时还要核对工作树。');
-  }
-  const queued=reset.filter(t=>t.status==='queued').length;
-  const turns=reset.length-queued;
-  const trees=reset.filter(t=>t.worktree);
-  if(trees.length)cautions.push(trees.map(label).join('、')+'涉及独立工作树，提交时还要检查文件和提交记录。');
-  const prerequisites=new Set(reset.flatMap(t=>t.dependencies).filter(d=>!affected.has(d)));
-  const waiting=[];
-  for(const id of prerequisites){
-    const source=members.get(id);
-    if(deliveryReady(source)&&!source.worktreeDiscarded)continue;
-    const consumers=reset.filter(t=>t.dependencies.includes(id));
-    const early=partialSource(source)&&!source.worktreeDiscarded?consumers.filter(t=>triageReviewer(s,t)):[];
-    if(early.length)cautions.push(label(source)+'部分完成，'+early.map(label).join('、')+'可先复核，补测后才能通过。');
-    if(early.length<consumers.length)waiting.push(source);
-  }
-  if(waiting.length)cautions.push('重做前还要等这些前置任务就绪。'+waiting.map(label).join('、'));
-  if(s.paused)cautions.push(!s.retryConfirmation&&s.pausedBeforeClose===false?'上次关闭时暂停，空闲蜂巢确认后可能恢复调度。':'当前暂停调度。重新排队不等于立即开工。');
-  // Retry releases reservations on reset members. Remaining reservations are
-  // not available to ordinary workers (see Dispatch.available).
-  const reserved=reservedRechecks(tasks,affected);
-  if(reset.some(t=>t.recheckReserved))cautions.push('重排会取消这些任务原有的复验预留。');
-  const overBudget=s.turnBudget!=null&&(!Number.isSafeInteger(s.turnBudget)||!Number.isSafeInteger(s.turnsUsed)||
-    s.turnsUsed<0||s.turnBudget-s.turnsUsed-reserved<reset.length);
-  if(overBudget)cautions.push('剩余预算可能不够完成这些任务，请核对轮次上限。');
-  const uncertain=blockers.length||!mail||s.connection!=='ready'||trees.length||target.reviewOf||target.checkKind==='combined'||waiting.length||overBudget;
-  const extraTurns=uncertain?null:turns;
-  cautions.push('按需要重做的任务各跑一轮估算，已排队的不重复计入。额外回信、返工和复验另算。');
-  return {kind:'tasks',target:row(target),direct,indirect,unaffected:tasks.length-reset.length,
-    queued,extraTurns,messages,blockers,cautions};
-}
-
 function posts(data){
   // Keep one clickable post per envelope. Only the visible timeline prefix
   // can confirm its arrival, never a later status from the live mailbox.
@@ -303,6 +216,7 @@ function memberStatus(t){
 }
 function eventLabel(e){
   if(e.agent.partial)return statuses.partial;
+  if(e.kind==='reviewPassed'&&outcomeLabel(e.agent))return outcomeLabel(e.agent);
   if(e.kind==='reviewPassed'&&e.agent.reviewRecheck)return '复验通过';
   if((e.kind==='failed'||e.kind==='done')&&reviewStage(e.agent))return statuses[memberStatus(e.agent)];
   return kinds[e.kind];
@@ -349,7 +263,7 @@ function nextSteps({workers,planner,messages=[],paused,manage,stale=false}){
     const jointPending=workers.some(x=>x.checkKind==='combined'&&x.dependencies.includes(t.id)&&
       !deliveryReady(x));
     if(t.acceptance?.stage==='blocked')
-      add(t,'warn','验收暂停 · '+t.acceptance.reason,'open','查看原因');
+      add(t,'warn','验收暂停 · '+(t.acceptance.reason||'需重新检查'),'open','查看原因');
     else if(t.worktree&&!jointPending&&(!gated||t.acceptance?.stage==='passed')&&(files>0||files===null))
       add(t,'review',files===null?'工作树状态待核对':files+' 个文件待审阅合回',manage&&'review',manage&&'查看改动');
   }
@@ -437,37 +351,6 @@ function mailStatus(id){
     return ['stopped','failed'].includes(target?.status)?'待收件人恢复':'待投递';
   }
   return ({delivering:'投递处理中',handled:'对方已处理',failed:'收件失败',superseded:'旧任务留言'})[mail.status]||mail.status;
-}
-function diagnosisContent(d,saved=false){
-  const root=element('div','diagnosisContent');
-  const backend={idle:'已休眠',local:'仅处理本地操作',ready:'Codex 在线',connecting:'正在连接',disconnected:'连接异常'};
-  const heading=element('div','diagnosisSummary');
-  heading.append(element('b','',saved?'上次保存的情况，当前状态未知':d.reason));
-  if(!saved)heading.append(element('p','',d.next));
-  const stats=element('dl','diagnosisStats');
-  for(const [key,value] of [['执行后端',saved?'未知':backend[d.backend]||'未知'],['共享看板',saved?'未知':d.shared?d.panelCount+' 个':'独立运行'],
-    ['看板版本',saved?'未知':d.panelVersion||'未记录'],['已派工蜂轮次',d.turnsUsed+' 轮']]){
-    const cell=element('div');
-    cell.append(element('dt','',key),element('dd','',value));stats.append(cell);
-  }
-  root.append(heading,stats);
-  if(d.recordVersion&&d.recordVersion!==d.panelVersion)
-    root.append(element('p','versionNote','记录来自 v'+d.recordVersion+'，与看板版本不同。历史记录可能缺少部分计时。'));
-  const rows=[['任务与异常',d.tasks],['通信',d.mail],['复核',d.reviews],['需核对改动的成员',d.files]];
-  for(const [title,items] of rows){
-    if(!items.length)continue;
-    const section=element('section','diagnosisList');
-    section.append(element('h3','',title+' · '+items.length));
-    for(const item of items){
-      const row=element('div');
-      row.append(element('b','',item.id?handle(item.id):handle(item.from)+' → '+handle(item.to)),
-        element('span',item.stalled||item.status==='failed'?'diagnosisAlert':'',item.reason||item.count+' 个文件待合回'));
-      section.append(row);
-    }
-    root.append(section);
-  }
-  if(!saved&&!d.executionPending)root.append(element('p','info','没有待执行的任务、通信或复核。'));
-  return root;
 }
 const openTimings=new Set();
 function timingToggle(key,status,compact){
@@ -564,9 +447,6 @@ function memberCard(t,rows,full,roster,b){
   open.append(avatar(t),main);
   open.setAttribute('aria-label',handle(t.id)+'，'+roleLabel(t)+'，'+label+'。'+t.title);
   card.append(open);
-  if(live&&running&&!state.viewOnly){
-    const row=element('div','memberActions');row.append(keyed(stopMailButton(t,running),'stopmail:'+t.id));card.append(row);
-  }
   return card;
 }
 
@@ -608,8 +488,6 @@ function stepRow(s,bees){
     row.append(who,text,element('span','stepGo',s.label));return row;
   }
   const row=element('div','step tone-'+s.tone);row.append(who,text);
-  if(s.action==='review'&&t)row.append(keyed(button(s.label,()=>openReview(t),'stepGo'),'step:review:'+s.id));
-  if(s.action==='resume')row.append(keyed(button(s.label,()=>action({op:'pause',value:false}),'stepGo'),'step:resume'));
   return row;
 }
 function reviewCard(w,checks,details=false){
@@ -631,11 +509,32 @@ function reviewCard(w,checks,details=false){
     const verdict=(past?'上版':'')+(statuses[memberStatus(t)]||'等待');
     const commands=t.snapshot?.commands||t.checkEvidence?.commands||[];
     row.append(link(t),element('span','',verdict));
-    if(commands.length)row.append(element('small','',commands.length+' 项检查 · 退出码 '+commands.slice(-4).map(c=>c.exitCode).join(' / ')));
+    const stats=t.verdict?.checks||t.checks||t.checkProgress;
+    if(t.checkCount)row.append(element('small','', (t.verifiedChecks||0)+' / '+t.checkCount+' 项检查'+(t.invalidCheck?' · 未通过':'')));
+    else if(stats?.rows?.length)row.append(element('small','',stats.total+' 条 · 已恢复 '+stats.recovered+' · 未解决 '+stats.unresolved));
+    else if(commands.length)row.append(element('small','',commands.length+' 项检查 · 退出码 '+commands.slice(-4).map(c=>c.exitCode).join(' / ')));
     card.append(row);
     if(details&&t.verdict)card.append(element('p','reviewReason',t.verdict.reason));
   }
   return card;
+}
+function renderChecks(container,checks,log,prefix=''){
+  const {total,successful,recovered,unresolved,rows}=checks;
+  const title=prefix+'执行 '+total+' 条 · 成功 '+successful+' 条 · 已恢复 '+recovered+' 项 · 未解决 '+unresolved+' 项';
+  if(!rows?.length&&!checks.invalid)return;
+  const box=log('retests'+prefix,title);
+  box.classList.add('retests');
+  if(checks.recovered>0)box.append(element('p','info','首次直接成功 '+checks.first+' 条 · 计入成功数的补测 '+(successful-checks.first)+' 条'));
+  if(checks.invalid)box.append(element('p','err',checks.invalid));
+  for(const r of rows){
+    const label={pending_retest:'待补测或复核',failed:'失败',flaky:'偶发待查',blocked:'受阻',recovered:'补测恢复'}[r.state]||'待确认';
+    const info=element('div','checkResult');
+    info.append(element('b','', '第 '+r.step+' 条 · '+r.category+' · 退出 '+r.exit),pill(r.state==='recovered'?'ok':'warn',label));
+    info.append(element('p','',r.failure),element('p','',(r.retry?'第 '+r.retry+' 条补测':'无有效关联补测')+' · '+r.target+
+      (r.files?' · '+r.files+' 个文件':'')+(r.assertions?' · '+r.assertions+' 处断言':'')),element('p','',r.reason));
+    box.append(info);
+  }
+  container.append(box);
 }
 function drawOverview(bees,rows,people){
   const overview=$('overview');
@@ -652,13 +551,13 @@ function drawOverview(bees,rows,people){
     const roster=memberView(bees,cursor===null);
     root.append(comb(bees,roster,people));
     const workers=bees.filter(t=>t.id!=='@plan'),planner=bees.find(t=>t.id==='@plan');
-    const writers=workers.filter(t=>workers.some(x=>x.reviewOf===t.id));
+    const writers=workers.filter(t=>t.workspace==='worktree'||workers.some(x=>x.reviewOf===t.id));
     if(writers.length){
       root.append(sectionHead('代码验收',writers.length));
-      for(const w of writers)root.append(reviewCard(w,workers.filter(t=>t.reviewOf===w.id)));
+      for(const w of writers)root.append(reviewCard(w,workers.filter(t=>t.reviewOf===w.id||t.assignment==='verifier'&&t.dependencies?.includes(w.id))));
     }
     if(cursor===null){
-      const manage=!state.viewOnly;
+      const manage=false;
       const steps=nextSteps({workers,planner,stale:syncLost(),messages:state.messages||[],paused:state.paused,manage});
       const jump=$('jumpSteps'),title=manage?'需要你处理':'需要关注';
       jump.hidden=!steps.length;
@@ -956,7 +855,6 @@ function hiveRender(){
     $(id).setAttribute('aria-current',view===v?'page':'false');$(id).classList.toggle('current',view===v);
   }
   $('usage').hidden=view!=='usage';
-  $('usageHistory').hidden=!!state.viewOnly;
   if(view!=='overview'||!live)$('jumpSteps').hidden=true;
   $('graph').hidden=view!=='map'&&view!=='overview';$('overview').hidden=view!=='overview';$('browse').hidden=!['board','list'].includes(view);
   $('boardMode').hidden=view!=='board';
@@ -977,7 +875,7 @@ function hiveRender(){
   const beats=garden?flightBeats(data,tracking):null;
   const beat=beats&&!live?beats.find(b=>b.last===i):null;
   const e=flightCaption(data,i,tracking);
-  const key=JSON.stringify([offline,state.connection,approvalKeys(state),live&&state.usage,view,graphMode,tracking,boardMode,boardEdge,mailPage,selected,cursor,queries[view],memberFilter,state.paused,state.viewOnly,state.maxReworks,
+  const key=JSON.stringify([offline,state.connection,state.version,live&&state.usage,view,graphMode,tracking,boardMode,boardEdge,mailPage,selected,cursor,queries[view],memberFilter,state.paused,state.viewOnly,state.maxReworks,
     bees.map(t=>[t.id,t.title,t.model,t.effectiveModel,t.effort,t.waiting,t.awaitingApproval,t.status,t.stalled,t.stalled&&t.lastActivityAt,t.error,t.dependencies,t.waitingMail,t.worktree?.pendingFiles,t.acceptance,t.reviewOf,t.verdict,t.snapshot?.commands?.length]),
     (state.messages||[]).filter(m=>view==='board'||['queued','delivering'].includes(m.status)).map(m=>[m.id,m.to,m.inline,m.status,m.accepted,m.stalled,m.stopRequested,m.readyAt,m.deliveredAt,m.ended,m.receipt]),data.length]);
   if(key!==lastScene){
@@ -1629,7 +1527,7 @@ function usageSummary(u,key,open){
   const explain=usageDisclosure('pricing',open,'usageExplain');
   explain.firstChild.textContent='积分怎么算？';
   const money=element('div','usageNote');
-  money.append(element('span','','按标准速度估算，用于比较成本。实际扣费以账单为准。'),explain);
+  money.append(element('span','','沿用 build139 的费率快照估算，只用于比较成本。实际扣费以账单为准。'),explain);
   const body=element('div','usageFormula');
   body.append(element('p','','Token 衡量模型读写了多少内容。不同模型单价不同，用掉的 Token 一样多，积分也可能相差很大。'),
     element('b','','每项积分 = Token 数 × 每百万单价 ÷ 1,000,000'),
@@ -1704,7 +1602,7 @@ function drawUsage(){
       (pending.length-empty)+' 轮仅有部分用量。重跑可能再次扣费。岗位 '+pending.map(c=>c.id).join('、')));
   };
   if(!u?.total.totalTokens){
-    root.replaceChildren(element('p','empty',u?.missing?'等待 Codex 回传用量。':'暂无用量记录。旧版任务无法补算。'));
+    root.replaceChildren(element('p','empty',u?.missing?'等待 Codex 回传用量。':'暂无用量记录。缺少记录时不会推算。'));
     warning();return;
   }
   const total=u.total,key=priced(total)?usageMode:'totalTokens',cost=key==='credits';

@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
-"""Link this checkout as a Codex or Google Antigravity skill."""
+"""Link this checkout as a Codex skill."""
 import argparse
 from pathlib import Path
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('host', choices=('codex', 'antigravity'))
+    parser.add_argument('host', choices=('codex',))
     parser.add_argument('--skills-dir', type=Path, help='Override the discovery directory')
     args = parser.parse_args()
     source = Path(__file__).resolve().parent / 'skills' / 'codex-swarm'
-    defaults = {'codex': '.agents/skills', 'antigravity': '.gemini/config/skills'}
+    defaults = {'codex': '.agents/skills'}
     parent = (args.skills_dir or Path.home() / defaults[args.host]).expanduser()
     target = parent / source.name
     if not (source / 'scripts' / 'swarm.py').is_file():

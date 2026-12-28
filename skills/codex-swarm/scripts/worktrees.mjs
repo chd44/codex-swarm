@@ -1,3 +1,4 @@
+import {deliveryReady} from './review-state.js';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -277,8 +278,7 @@ export function comparisonPage(s,t,page=0){
 // Accept it only while the reviewed files still match the actual workspace.
 export function reportStamp(state,id){
   const t=state.tasks.find(w=>w.id===id);
-  if(!t||t.workspace!=='read-only'||t.status!=='done'||!t.turn||
-     ((t.reviewOf||t.checkKind)&&t.verdict?.kind!=='pass'))throw Error('@'+id+' 的报告未就绪');
+  if(!t||t.workspace!=='read-only'||!t.turn||!deliveryReady(t))throw Error('@'+id+' 的报告未就绪');
   return createHash('sha256').update(JSON.stringify([id,t.turn,t.result,t.verdict,t.snapshot?.revision])).digest('hex');
 }
 export function checkJoint(state,task,seen=new Map()){

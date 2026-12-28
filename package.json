@@ -1,9 +1,20 @@
 {
   "name": "codex-swarm",
-  "version": "2.3.3",
-  "description": "A local pixel-art panel for coordinating Codex agents, reviewing Git worktrees, and replaying handoffs.",
+  "version": "3.0.0-rc.1",
+  "description": "Coordinate native Codex subagents in chat, check patches in Git worktrees and replay handoffs on a read-only pixel dashboard.",
   "license": "MIT",
-  "engines": { "node": ">=18" },
-  "scripts": { "test": "node --test tests/*.test.mjs" },
-  "keywords": ["codex", "ai-agents", "multi-agent", "git-worktree", "pixel-art", "swarm"]
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "test": "node --test tests/*.test.mjs"
+  },
+  "keywords": [
+    "codex",
+    "ai-agents",
+    "multi-agent",
+    "git-worktree",
+    "pixel-art",
+    "swarm"
+  ]
 }

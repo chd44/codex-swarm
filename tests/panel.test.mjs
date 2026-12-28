@@ -1,6 +1,5 @@
-// Front-end regressions: the pure derivation in hive.js and the contracts between
-// panel.html, the scripts and server.mjs. Browser-level checks live in
-// tests/fixtures/browser-check.mjs (needs Chrome, so it is not part of node --test).
+import {projectReviews} from '../skills/codex-swarm/scripts/review-state.js';
+const projected=tasks=>projectReviews({tasks}).tasks;
 import {hive,script} from './fixtures/panel-scripts.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -9,21 +8,6 @@ import { demoState } from './fixtures/demo-state.mjs';
 
 const plain = value => JSON.parse(JSON.stringify(value));
 const member = (id, status, extra = {}) => ({ id, status, title: id, dependencies: [], ...extra });
-
-test('storage preview respects the exact seven-day and expiration boundaries, unknown dates and pins',()=>{
-  const context=vm.createContext({});
-  vm.runInContext(script('storage-ui.js'),context);
-  const {due,size}=context.SwarmStorage;
-  const day=86400000,at=Date.UTC(2026,9,1,10);
-  assert.equal(due({at},30,at+23*day-1).key,'later');
-  assert.equal(due({at},30,at+23*day).key,'soon');
-  assert.equal(due({at},30,at+30*day-1).key,'soon');
-  assert.equal(due({at},30,at+30*day).key,'expired');
-  assert.equal(due({at},7,at+12*day).key,'expired');
-  assert.equal(due({at:null},7,at+12*day).key,'unknown');
-  assert.equal(due({at,pinned:true},7,at+100*day).key,'pinned');
-  assert.equal(size(1048576),'1 MB');
-});
 
 test('a background tab does not keep an otherwise idle service alive and polls when visible again',()=>{
   let next;
@@ -73,12 +57,12 @@ test('shared upstreams are visited once per view and a new view sees the latest 
     members.push({...member('t'+i,'queued'),get dependencies(){reads++;return deps;}});
   }
   const last=members.at(-1);
-  assert.equal(waitInfo(last,memberView(members),false).kind,'task');
+  assert.equal(waitInfo(last,memberView(projected(members)),false).kind,'task');
   assert.ok(reads<=3*members.length,'dependency reads: '+reads);
   Object.assign(members[0],{status:'done',checkKind:'independent',verdict:{kind:'return'}});
-  assert.deepEqual(plain(waitInfo(last,memberView(members),false).reasons[0].ids),members.slice(0,-1).map(t=>t.id));
+  assert.deepEqual(plain(waitInfo(last,memberView(projected(members)),false).reasons[0].ids),members.slice(0,-1).map(t=>t.id));
   members[0].verdict.kind='pass';
-  assert.equal(waitInfo(last,memberView(members),false).kind,'task');
+  assert.equal(waitInfo(last,memberView(projected(members)),false).kind,'task');
 });
 
 test('a cycle in an old plan propagates real blockers and leaves missing inputs pending',()=>{
@@ -255,17 +239,17 @@ test('every element the scripts look up exists in panel.html exactly once', () =
   for (const id of ids) assert.equal(html.split('id="' + id + '"').length - 1, 1, '#' + id);
 });
 
-test('the page only asks for files server.mjs serves', () => {
-  const served = new Set(['/panel.css', '/panel.js', '/storage.css', '/storage-ui.js', '/retry.js', '/review-state.js', '/flight.js', '/hive.js', '/mentions.js', '/flight.json',
+test('the page only asks for files swarm.py serves', () => {
+  const served = new Set(['/panel.css', '/panel.js', '/retry.js', '/review-view.js', '/flight.js', '/hive.js', '/mentions.js', '/flight.json',
     ...['queen', 'scout', 'builder', 'verifier', 'scribe', 'worker', 'meadow'].map(r => '/art/' + r + '.png')]);
-  const server = script('server.mjs');
-  for (const path of served) assert.ok(server.includes("'" + path + "'") || path.startsWith('/art/'), path);
-  const html = script('panel.html'), css = script('panel.css') + script('storage.css'),
-    js = script('flight.js') + script('hive.js') + script('storage-ui.js') + script('panel.js');
+  const server = script('swarm.py');
+  for(const path of served)assert.ok(server.includes("'"+path+"'")||server.includes("'"+path.slice(1)+"'")||path.startsWith('/art/'),path);
+  const html = script('panel.html'), css = script('panel.css'),
+    js = script('flight.js') + script('hive.js') + script('panel.js');
   const wanted = [...html.matchAll(/(?:src|href)="(\/[^"]*)"/g), ...css.matchAll(/url\('?(\/[^')]+)'?\)/g), ...js.matchAll(/'(\/art\/[^']+)'/g)].map(m => m[1]);
   for (const path of wanted) if (!path.endsWith("/'+role+'.png")) assert.ok(served.has(path), path);
   // Scripts stay external (CSP script-src 'self') and in dependency order.
-  assert.deepEqual([...html.matchAll(/<script defer src="\/([^"]+)"><\/script>/g)].map(m => m[1]), ['mentions.js', 'retry.js', 'review-state.js', 'flight.js', 'hive.js', 'storage-ui.js', 'panel.js']);
+  assert.deepEqual([...html.matchAll(/<script defer src="\/([^"]+)"><\/script>/g)].map(m => m[1]), ['mentions.js', 'retry.js', 'review-view.js', 'flight.js', 'hive.js', 'panel.js']);
   assert.doesNotMatch(html, /<script>|\son[a-z]+="/);
 });
 test('partial deliveries while the queen is drafting are not shown as final results',()=>{
@@ -381,7 +365,7 @@ test('review card keeps approval and command results after clearing a verified c
   const writer=member('writer','done',{worktreeDiscarded:true,acceptance:{stage:'applied',revision:'abc'}});
   const check=member('qa','done',{reviewOf:'writer',turn:'t',verdict:{kind:'pass',turn:'t',revision:'abc'},
     checkEvidence:{revision:'abc',commands:[{status:'completed',exitCode:0}]}});
-  ui.reviewCard(writer,[check]);
+  ui.reviewCard(writer,projected([check]));
   assert.match(labels.join(' '),/已合回.*复核通过.*1 项检查.*退出码 0/);
 });
 

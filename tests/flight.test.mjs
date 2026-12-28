@@ -1,3 +1,5 @@
+import {projectReviews} from '../skills/codex-swarm/scripts/review-state.js';
+const projected=tasks=>projectReviews({tasks}).tasks;
 import {test} from 'node:test';
 import {hive} from './fixtures/panel-scripts.mjs';
 import assert from 'node:assert/strict';
@@ -91,7 +93,7 @@ test('review flights travel only on recorded handoffs, with returns directed bac
   assert.deepEqual(Array.from(ctx.flightBeats([timeline[0],event('snapshotSent','docs','build',50)],''),b=>b.last),[1]);
 });
 test('workstations distinguish real repair, rejection, holds and accepted-but-not-merged states',()=>{
-  const one=t=>ctx.stations([{id:'bee',role:'builder',status:'done',...t}],['@plan','bee'],new Set(),false)[0];
+  const one=t=>ctx.stations(projected([{id:'bee',role:'builder',status:'done',...t}]),['@plan','bee'],new Set(),false)[0];
   assert.match(one({status:'running',acceptance:{stage:'reworking'},reworkCount:1}).label,/返工.*1/);
   assert.match(one({reviewStage:'reworking',reworkCount:1,status:'starting'}).label,/返工/);
   assert.match(one({reviewStage:'passed'}).label,/待合回/);
@@ -127,12 +129,12 @@ test('both finished writers count as waiting while six snapshot rechecks are run
   const writers=['ship','store'].map(id=>({id,role:'builder',status:'done',reviewStage:'reworking',reworkCount:1}));
   const checks=writers.flatMap(w=>[0,1,2].map(i=>({id:w.id+i,reviewOf:w.id,reviewRound:1,role:'verifier',status:'running'})));
   const participants=[...writers,...checks];
-  const stations=ctx.stations(participants,['@plan',...participants.map(t=>t.id)],new Set(),false);
+  const stations=ctx.stations(projected(participants),['@plan',...participants.map(t=>t.id)],new Set(),false);
   assert.equal(stations.filter(t=>t.active).length,6);
   assert.equal(stations.filter(t=>t.kind==='queued'&&t.label==='等复验').length,2);
   assert.equal(stations.filter(t=>t.kind==='done').length,0);
   writers[0].reviewStage='passed';
-  const done=ctx.stations(participants,['@plan',...participants.map(t=>t.id)],new Set(),false);
+  const done=ctx.stations(projected(participants),['@plan',...participants.map(t=>t.id)],new Set(),false);
   assert.equal(done[0].kind,'done');assert.equal(done[0].label,'待合回');
 });
 

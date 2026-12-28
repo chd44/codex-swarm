@@ -1,11 +1,11 @@
 {
   "name": "codex-swarm",
-  "version": "2.3.3",
-  "panelProtocol": 1,
-  "engineBuild": 132,
+  "version": "3.0.0-rc.1",
+  "panelProtocol": 3,
+  "engineBuild": 4,
   "license": "MIT",
   "engines": {
     "node": ">=18"
   },
-  "runtimeChannel": "development"
+  "runtimeChannel": "release"
 }

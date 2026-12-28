@@ -21,19 +21,19 @@ def package(root, out, release_channel=False):
         raise ValueError('Package from the repository root with a Git index')
     indexed = subprocess.check_output(['git', 'ls-files', '-z'], cwd=root)
     tracked = set(indexed.decode().split('\0')) - {''}
-    # Include explicitly named distribution files in a local preview. Never
-    # sweep other untracked project files or prior output into an archive.
     required = {'package.json', 'install.py', 'scripts/swarm.py', 'scripts/package_release.py',
-                'docs/REVIEW.md', 'tests/snapshot.test.mjs', 'tests/fixtures/archived-turn.mjs', SKILL + 'SKILL.md',
-                SKILL + 'package.json', SKILL + 'scripts/reviews.mjs', SKILL + 'scripts/acceptance.mjs', SKILL + 'scripts/task-contract.mjs', SKILL + 'scripts/review-evidence.mjs', SKILL + 'scripts/review-submission.mjs', SKILL + 'scripts/review-facts.mjs', SKILL + 'scripts/material-review.mjs', SKILL + 'scripts/field-index.mjs', SKILL + 'scripts/review-environment.mjs',
-                SKILL + 'scripts/outbox.mjs', SKILL + 'scripts/worker-tools.mjs', SKILL + 'scripts/partial-reviews.mjs', SKILL + 'scripts/approvals.mjs', SKILL + 'scripts/resume-check.mjs', SKILL + 'scripts/engine.mjs',
-                SKILL + 'scripts/server.mjs', SKILL + 'scripts/run-state.mjs',
-                SKILL + 'scripts/usage.mjs', SKILL + 'scripts/panel-session.mjs', SKILL + 'scripts/execution.mjs',
-                SKILL + 'scripts/storage.mjs', SKILL + 'scripts/storage-ui.js', SKILL + 'scripts/storage.css'}
-    required.update(SKILL+'scripts/'+name+'.mjs' for name in (
-        'project-review', 'project-policy', 'project-proof', 'project-coordination', 'd10-recovery', 'core-identity', 'evidence-core', 'transport', 'planning-core', 'ownership', 'groups', 'runtime-ledger',
-        'recovery', 'review-decision', 'review-protocol', 'conversation', 'reply-evidence', 'operations', 'managed-operations'))
-    names = sorted(tracked | required)
+                'tests/install.test.mjs', 'tests/entry.test.mjs', 'tests/fixtures/demo-state.mjs',
+                SKILL + 'SKILL.md', SKILL + 'package.json', SKILL + 'LICENSE', SKILL + 'agents/openai.yaml'}
+    required.update(SKILL + 'scripts/' + name for name in (
+        'swarm.py', 'restricted.py', 'engine.mjs', 'guard.mjs', 'cases.mjs', 'gates.mjs',
+        'core-identity.mjs', 'materials.mjs', 'resume.mjs', 'worktrees.mjs', 'messages.mjs',
+        'usage.mjs', 'panel.html', 'panel.css', 'panel.js', 'hive.js', 'flight.js',
+        'review-history.cjs', 'review-state.js', 'review-view.js', 'mentions.cjs', 'retry.js',
+        'art/queen.png', 'art/meadow.png', 'art/flight.json', 'art/builder.png',
+        'art/worker.png', 'art/verifier.png', 'art/scout.png', 'art/scribe.png'))
+    if required - tracked:
+        raise ValueError('Missing distribution files: ' + ', '.join(sorted(required - tracked)))
+    names = sorted(tracked)
     for name in names:
         p = root / name
         if not p.is_file() or p.resolve() != p or not p.is_relative_to(root):
