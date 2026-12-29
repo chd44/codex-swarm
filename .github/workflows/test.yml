@@ -79,7 +79,7 @@ jobs:
       SWARM_EVAL_WINDOWS: ${{ contains(github.event.head_commit.message, '[win11-eval]') && '11' || '10' }}
     if: github.actor == 'chd44' && github.repository == 'chd44/codex-swarm' && github.ref == 'refs/heads/ci/native-350-20261229' && github.event_name == 'push' && (contains(github.event.head_commit.message, '[win10-eval]') != contains(github.event.head_commit.message, '[win11-eval]'))
     runs-on: ubuntu-24.04
-    timeout-minutes: 55
+    timeout-minutes: 65
     steps:
       - uses: actions/checkout@v6
         with:
@@ -112,7 +112,14 @@ jobs:
             sleep 5
           done
           grep -E '(OK$|^KVM |^Guest booting)' "$state/output"
-      - name: Install Windows and verify evaluation activation
+      - name: Install and boot the Windows desktop
+        run: |
+          state="$RUNNER_TEMP/swarm-guest"
+          while ! grep -q '^Guest login command started' "$state/output"; do
+            if test -f "$state/status"; then cat "$state/output"; exit 1; fi
+            sleep 5
+          done
+      - name: Verify guest identity and evaluation activation
         run: |
           state="$RUNNER_TEMP/swarm-guest"
           while ! grep -q '^Guest PASS Windows evaluation licensed and offline' "$state/output" 2>/dev/null; do

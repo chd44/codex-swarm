@@ -97,8 +97,6 @@ def machine(target):
         "-device", "tpm-crb,tpmdev=tpm0",
         "-drive", "if=none,id=osdisk,file=system.qcow2,format=qcow2,cache=writeback",
         "-device", "ide-hd,drive=osdisk,bus=ide.0,bootindex=1",
-        "-drive", "if=none,id=results,file=status.raw,format=raw,cache=writethrough",
-        "-device", "ide-hd,drive=results,bus=ide.1",
         "-drive", "if=none,id=setup,file=windows.iso,media=cdrom,format=raw,readonly=on",
         "-device", "ide-cd,drive=setup,bus=ide.2,bootindex=2",
         "-drive", "if=none,id=tools,file=tools.iso,media=cdrom,format=raw,readonly=on",
@@ -146,13 +144,17 @@ def run_guest(args, target):
             for _ in range(22):
                 time.sleep(.6)
                 monitor("send-key", keys=[{"type": "qcode", "data": "spc"}])
-        marker = b"SWARM-RESULT-DISK-1\n"
-        assert len(marker) == 20
-        with open("status.raw", "rb") as disk:
-            initial = disk.read()
-        assert initial.count(marker) == 1
-        offset = initial.index(marker) + len(marker)
-        del initial
+        if target == "11":
+            status = Path("serial.log")
+            marker = Path("seed/guest.id").read_bytes() + b"SWARM-RESULT-SERIAL-1\n"
+            offset = None
+        else:
+            status = Path("status.raw")
+            marker = b"SWARM-RESULT-DISK-1\n"
+            initial = status.read_bytes()
+            assert initial.count(marker) == 1
+            offset = initial.index(marker) + len(marker)
+            del initial
         login_seen = False
         specialize = False
         automatic = False
@@ -161,12 +163,13 @@ def run_guest(args, target):
         disconnected = False
         verified = False
         started_test = False
+        completed_rounds = set()
         while vm.poll() is None:
             elapsed = int(time.monotonic() - started)
             if connected is not None and elapsed - connected > 200:
                 network(False)
                 raise TimeoutError("Official activation exceeded its time window")
-            if elapsed > 2700 or (elapsed > 1250 and not pos) or (elapsed > 1480 and not verified):
+            if elapsed > 3300 or (elapsed > 1800 and not pos) or (elapsed > 2100 and not verified):
                 raise TimeoutError("Guest setup or test did not finish")
             if not login_seen and Path("serial.log").exists():
                 if not specialize and b"SWARM_SPECIALIZE" in Path("serial.log").read_bytes():
@@ -175,9 +178,21 @@ def run_guest(args, target):
                 if b"SWARM_BOOT_CMD" in Path("serial.log").read_bytes():
                     print("Guest login command started", flush=True)
                     login_seen = True
-            with open("status.raw", "rb") as stream:
-                stream.seek(offset + pos)
-                lines = stream.read(65536 - 32 - len(marker) - pos).split(b"\0", 1)[0]
+                    logged_in_at = elapsed
+            if login_seen and not pos and elapsed - logged_in_at > 280:
+                reached = b"SWARM_BOOT_POWERSHELL" in Path("serial.log").read_bytes()
+                raise TimeoutError(f"No guest result channel after login (PowerShell boot={reached})")
+            if offset is None and status.exists():
+                serial = status.read_bytes()
+                if marker in serial:
+                    offset = serial.index(marker) + len(marker)
+                    print("Guest result serial paired", flush=True)
+            if offset is not None:
+                with status.open("rb") as stream:
+                    stream.seek(offset + pos)
+                    if pos >= 65536 - 52:
+                        raise RuntimeError("Result length exceeded")
+                    lines = stream.read(65536 - 52 - pos).split(b"\0", 1)[0]
                 for raw in lines.splitlines(keepends=True):
                     if not raw.endswith(b"\n"):
                         break
@@ -206,10 +221,12 @@ def run_guest(args, target):
                         if not verified or connected is not None:
                             raise RuntimeError("No proof of activation and disconnection")
                         started_test = True
+                        if line in ("Python 3.11 PASS", "Python 3.14 PASS"):
+                            completed_rounds.add(line)
                     if line == f"SWARM_WIN{target}_FAIL":
                         raise RuntimeError(f"Windows {target} guest test failed")
                     if line == f"SWARM_WIN{target}_PASS":
-                        if not verified or not started_test or connected is not None:
+                        if not verified or len(completed_rounds) != 2 or connected is not None:
                             raise RuntimeError("Missing guest evidence")
                         print(f"PASS Windows {target} guest finished all checks", flush=True)
                         return
@@ -217,7 +234,7 @@ def run_guest(args, target):
                 raise RuntimeError("Guest bootstrap returned an error")
             if elapsed >= next_progress:
                 print("Guest elapsed seconds", elapsed, flush=True)
-                if not pos:
+                if not pos and not login_seen:
                     try:
                         expired = setup_progress()
                         if target == "10" and expired and connected is None and not disconnected and not started_test:

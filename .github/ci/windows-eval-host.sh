@@ -69,14 +69,16 @@ s = s.replace('__OS_PARTITION__', {'10':'1', '11':'3'}[target])
 assert s.count('__TEMPORARY__') == 2
 Path('seed/Autounattend.xml').write_text(s.replace('__TEMPORARY__', 'Z9!a' + secrets.token_hex(20)))
 PY
-# Preallocated output file on a private drive. No guest filesystem is mounted on the host.
-truncate -s 64M status.raw
-echo 'start=2048, type=6' | sfdisk --quiet status.raw
-mkfs.fat -F 16 -h 2048 -n SWARMLOG --offset=2048 status.raw
-cp seed/guest.id result.bin
-printf 'SWARM-RESULT-DISK-1\n' >>result.bin
-truncate -s 65536 result.bin
-mcopy -i status.raw@@1048576 result.bin ::RESULT.BIN
+if [[ "$SWARM_EVAL_WINDOWS" == 10 ]]; then
+    # Preallocated output file on a private drive. No guest filesystem is mounted on the host.
+    truncate -s 64M status.raw
+    echo 'start=2048, type=6' | sfdisk --quiet status.raw
+    mkfs.fat -F 16 -h 2048 -n SWARMLOG --offset=2048 status.raw
+    cp seed/guest.id result.bin
+    printf 'SWARM-RESULT-DISK-1\n' >>result.bin
+    truncate -s 65536 result.bin
+    mcopy -i status.raw@@1048576 result.bin ::RESULT.BIN
+fi
 cat > seed/swarm.cmd <<'CMD'
 @echo off
 echo SWARM_BOOT_CMD>COM1
@@ -84,6 +86,7 @@ if /i not "%USERNAME%"=="SwarmSetup" exit /b 1
 if /i not "%COMPUTERNAME%"=="SWARMTEST" exit /b 1
 for %%L in (D E F G H) do if exist %%L:\windows-eval-guest.ps1 set "disc=%%L:"
 if not defined disc goto failure
+echo SWARM_BOOT_POWERSHELL>COM1
 C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "%disc%\windows-eval-guest.ps1" >C:\swarm-setup.log 2>&1
 if not errorlevel 1 exit /b 0
 :failure
@@ -101,17 +104,12 @@ if ! sudo -n /usr/sbin/runuser -u "$(id -un)" -g kvm -G "$(id -gn)" -- \
     env RUNNER_TEMP="$RUNNER_TEMP" RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" \
     /usr/bin/python3 -IB "$repo/.github/ci/windows-eval-vm.py" "$SWARM_EVAL_WINDOWS"
 then
+    # Windows 11 can encrypt fixed volumes automatically. We use serial
+    # results there and do not inspect or change any guest volume.
+    if [[ "$SWARM_EVAL_WINDOWS" == 11 ]]; then exit 1; fi
     # After QEMU stops, check only our own setup logs in a read-only guest
     # partition image. Do not mount the guest or publish its files.
-    # Use the actual partition table, including the EFI and MSR on Windows 11.
-    if qemu-img dd -f qcow2 -O raw if=system.qcow2 of=table.img bs=512 count=2048 &&
-        truncate -s "$(qemu-img info --output=json system.qcow2 | python3 -c 'import sys,json; print(json.load(sys.stdin)["virtual-size"])')" table.img &&
-        offset=$(sfdisk --json table.img 2>/dev/null | python3 -c '
-import json, sys
-table=json.load(sys.stdin)["partitiontable"]
-partition=table["partitions"][2 if sys.argv[1]=="11" else 0]
-print(partition["start"]*table["sectorsize"])' "$SWARM_EVAL_WINDOWS") &&
-        qemu-img convert -O raw --image-opts "driver=raw,offset=$offset,file.driver=qcow2,file.file.driver=file,file.file.filename=system.qcow2" partition.img; then
+    if qemu-img convert -O raw --image-opts 'driver=raw,offset=1048576,file.driver=qcow2,file.file.driver=file,file.file.filename=system.qcow2' partition.img; then
         python3 - <<'PY'
 import re,subprocess
 for path in ('/swarm.cmd', '/swarm-setup.log', '/Windows/Panther/UnattendGC/setupact.log',

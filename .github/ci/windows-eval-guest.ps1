@@ -2,29 +2,46 @@
 # Windows PowerShell 5.1 provisions the guest; the bundled pwsh runs the tests.
 $ErrorActionPreference = 'Stop'
 if ($env:USERNAME -ine 'SwarmSetup' -or $env:COMPUTERNAME -ine 'SWARMTEST') { exit 1 }
-$discRoot = [IO.DriveInfo]::GetDrives() | Where-Object {
-    $_.IsReady -and $_.VolumeLabel -eq 'SWARMLOG' -and $_.DriveType -eq 'Fixed'
-} | Select-Object -First 1
-if (-not $discRoot) { throw 'Dedicated result disk missing' }
-$file = Join-Path $discRoot.RootDirectory.FullName 'RESULT.BIN'
-if ((Get-Item -LiteralPath $file).Length -ne 65536) { throw 'Invalid result disk' }
-$stream = [IO.FileStream]::new($file, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::Read, 4096, [IO.FileOptions]::WriteThrough)
-# Pair the single-use result volume to the actual boot media. The WMI
-# product string may be replaced by the virtual firmware on hosted machines.
-$pair = [byte[]]::new(32)
-$expected = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'guest.id'))
-if ($expected -cnotmatch '^[a-f0-9]{32}$' -or $stream.Read($pair,0,32) -ne 32 -or
-    [Text.Encoding]::ASCII.GetString($pair) -cne $expected) { throw 'Unpaired test media' }
-$magic = [byte[]]::new(20)
-if ($stream.Read($magic,0,20) -ne 20 -or [Text.Encoding]::ASCII.GetString($magic).Trim() -cne 'SWARM-RESULT-DISK-1') { throw 'Incorrect result marker' }
-function Write-GuestResult([string]$Message) {
-    $data = [Text.Encoding]::ASCII.GetBytes($Message + [char]10)
-    if ($stream.Position + $data.Length -gt 65536) { throw 'Result limit exceeded' }
-    $stream.Write($data, 0, $data.Length)
-    $stream.Flush($true)
-}
 $target = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'target.txt'))
 if ($target -notin @('10','11')) { throw 'Unexpected Windows target' }
+$expected = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'guest.id'))
+if ($expected -cnotmatch '^[a-f0-9]{32}$') { throw 'Invalid media identifier' }
+if ($target -eq '11') {
+    # Do not read a mounted Windows volume from outside the guest. The first
+    # bytes on the private serial link pair this boot with its read-only DVD.
+    $port = [IO.Ports.SerialPort]::new('COM1', 115200)
+    $port.WriteTimeout = 15000
+    $port.Open()
+    $stream = $port.BaseStream
+    $header = [Text.Encoding]::ASCII.GetBytes($expected + 'SWARM-RESULT-SERIAL-1' + [char]10)
+    $stream.Write($header, 0, $header.Length)
+} else {
+    $discRoot = [IO.DriveInfo]::GetDrives() | Where-Object {
+        $_.IsReady -and $_.VolumeLabel -eq 'SWARMLOG' -and $_.DriveType -eq 'Fixed'
+    } | Select-Object -First 1
+    if (-not $discRoot) { throw 'Dedicated result disk missing' }
+    $file = Join-Path $discRoot.RootDirectory.FullName 'RESULT.BIN'
+    if ((Get-Item -LiteralPath $file).Length -ne 65536) { throw 'Invalid result disk' }
+    $stream = [IO.FileStream]::new($file, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::Read, 4096, [IO.FileOptions]::WriteThrough)
+    # Pair the single-use result volume to the actual boot media. The WMI
+    # product string may be replaced by the virtual firmware on hosted machines.
+    $pair = [byte[]]::new(32)
+    if ($stream.Read($pair,0,32) -ne 32 -or
+        [Text.Encoding]::ASCII.GetString($pair) -cne $expected) { throw 'Unpaired test media' }
+    $magic = [byte[]]::new(20)
+    if ($stream.Read($magic,0,20) -ne 20 -or [Text.Encoding]::ASCII.GetString($magic).Trim() -cne 'SWARM-RESULT-DISK-1') { throw 'Incorrect result marker' }
+}
+function Write-GuestResult([string]$Message) {
+    $data = [Text.Encoding]::ASCII.GetBytes($Message + [char]10)
+    if ($target -eq '11') {
+        $stream.Write($data, 0, $data.Length)
+        $stream.Flush()
+    } else {
+        if ($stream.Position + $data.Length -gt 65536) { throw 'Result limit exceeded' }
+        $stream.Write($data, 0, $data.Length)
+        $stream.Flush($true)
+    }
+}
 Write-GuestResult "Win$target PowerShell bootstrap"
 
 function Invoke-GuestRound([string]$Version, [string]$Suffix) {
