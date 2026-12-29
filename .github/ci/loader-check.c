@@ -3,6 +3,11 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <stdio.h>
+#if PYVER == 311
+#define PYLIB L"python311.dll"
+#else
+#define PYLIB L"python314.dll"
+#endif
 static void file_check(const wchar_t* name) {
     HANDLE file = CreateFileW(name, GENERIC_READ | GENERIC_EXECUTE, FILE_SHARE_READ | FILE_SHARE_DELETE,
                               NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
@@ -17,7 +22,7 @@ int main(void) {
     setvbuf(stdout, NULL, _IONBF, 0);
     puts("Entered native LPAC runtime diagnostic");
     file_check(L"python.exe");
-    file_check(L"python314.dll");
+    file_check(PYLIB);
     file_check(L"vcruntime140.dll");
     file_check(L"..\\worker.py");
     file_check(L"Lib\\os.py");
@@ -26,7 +31,7 @@ int main(void) {
     load(L"vcruntime140_1.dll");
     load(L"bcrypt.dll");
     load(L"ws2_32.dll");
-    load(L"python314.dll");
+    load(PYLIB);
     load(L"user32.dll");
     return 0;
 }

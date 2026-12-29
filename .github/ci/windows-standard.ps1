@@ -24,10 +24,14 @@ try {
     & $git archive --format=zip --output="$dir\source.zip" HEAD
     if ($LASTEXITCODE -ne 0) { throw 'Cannot prepare a clean worktree' }
     Copy-Item -LiteralPath "$PSScriptRoot\windows-tests.ps1" -Destination $dir
+    Copy-Item -LiteralPath "loader-check.exe" -Destination $dir
     $credential = [pscredential]::new("$env:COMPUTERNAME\$name", $secret)
     $pwsh = Join-Path $PSHOME 'pwsh.exe'
     $arguments = "-NoLogo -NoProfile -NonInteractive -File $dir\windows-tests.ps1 -Python ""$python"" -Node ""$node"" -Git ""$git"" -ExpectedUser $name"
-    $process = Start-Process -FilePath $pwsh -WorkingDirectory $dir -Credential $credential -LoadUserProfile -UseNewEnvironment -ArgumentList $arguments -PassThru -Wait
+    $process = Start-Process -FilePath $pwsh -WorkingDirectory $dir -Credential $credential -LoadUserProfile -UseNewEnvironment -ArgumentList $arguments -PassThru
+    # Wait on the test shell itself. Build tool helpers can outlive that shell.
+    $null = $process.Handle
+    $process.WaitForExit()
     if (Test-Path -LiteralPath "$dir\results.txt") {
         Get-Content -LiteralPath "$dir\results.txt" -Encoding utf8
     } else {

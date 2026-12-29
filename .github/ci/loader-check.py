@@ -13,7 +13,7 @@ launch = guard['launch']
 def inspect(api, sid, exe, *args):
     diagnostic = exe.with_name('loader-check.exe')
     guard['copy_file'](root.parent/'loader-check.exe', diagnostic, 1024 * 1024)
-    for path in (exe, exe.parent/'python314.dll'):
+    for path in (exe, exe.parent/f'python3{sys.version_info.minor}.dll'):
         subprocess.run(['icacls.exe', str(path)], check=True)
     def attempt(label, binary):
         start = time.monotonic()
