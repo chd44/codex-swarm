@@ -280,6 +280,24 @@ def copy_file(source, dest, limit):
     return written
 
 
+def directory_key(info):
+    # Only use byte counts for files. Compare the actual directory entries
+    # and stable file identities before and after staging.
+    return info.st_dev, info.st_ino, info.st_mode
+
+
+def inventory(folder, excluded):
+    entries = {}
+    for child in folder.iterdir():
+        if child.name.casefold() in excluded:
+            continue
+        if child.name.endswith(('.', ' ')) or ':' in child.name or child.is_reserved():
+            raise RuntimeError('unsupported Windows path in isolated input')
+        info = checked_stat(child)
+        entries[child.name] = directory_key(info) if stat.S_ISDIR(info.st_mode) else identity(info)
+    return entries
+
+
 class CopyBudget:
     def __init__(self, byte_limit, item_limit, deadline):
         self.remaining = byte_limit
@@ -297,13 +315,11 @@ class CopyBudget:
             self.remaining -= copy_file(source, dest, self.remaining)
             return
         dest.mkdir()
-        for entry in source.iterdir():
-            if entry.name.casefold() in excluded:
-                continue
-            if entry.name.endswith(('.', ' ')) or ':' in entry.name or entry.is_reserved():
-                raise RuntimeError('unsupported Windows path in isolated input')
-            self.copy(entry, dest / entry.name, excluded)
-        if identity(checked_stat(source)) != identity(state):
+        entries = inventory(source, excluded)
+        for name in entries:
+            self.copy(source / name, dest / name, excluded)
+        if (directory_key(checked_stat(source)) != directory_key(state) or
+                inventory(source, excluded) != entries):
             raise RuntimeError('directory changed while isolating input')
 
 
