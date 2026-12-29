@@ -1,4 +1,4 @@
-name: Native write verification
+name: Windows 10 x64 offline desktop acceptance
 on:
   push:
     branches:
@@ -7,64 +7,49 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: native-350-${{ github.ref }}
+  group: guest-350-${{ github.ref }}
   cancel-in-progress: false
 jobs:
-  native:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-2025, ubuntu-24.04]
-        python: ['3.11', '3.14']
-        arch: [x64]
-        include:
-          - {os: windows-11-arm, python: '3.11', arch: arm64}
-          - {os: windows-11-arm, python: '3.14', arch: arm64}
-          - {os: windows-11-arm, python: '3.14', arch: x64}
-    name: ${{ matrix.os }} / ${{ matrix.arch }} / Python ${{ matrix.python }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 18
+  windows-10:
+    name: Windows 10 Enterprise 22H2 / x64 / Python 3.11 and 3.14
+    if: github.repository == 'chd44/codex-swarm' && github.ref == 'refs/heads/ci/native-350-20261229' && github.event_name == 'push' && contains(github.event.head_commit.message, '[win10-eval]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '22'
-          architecture: ${{ matrix.arch }}
-          package-manager-cache: false
-      - uses: actions/setup-python@v6
-        id: companion
-        if: matrix.os == 'windows-11-arm' && matrix.arch == 'x64'
-        with:
-          python-version: ${{ matrix.python }}
-          architecture: arm64
-      - uses: actions/setup-python@v6
-        with:
-          python-version: ${{ matrix.python }}
-          architecture: ${{ matrix.arch }}
-      - name: Check architecture and runtimes
+      - name: Prepare the temporary hypervisor
         run: |
-          python -IB -c "import platform,sys; print(platform.platform(),platform.machine(),sys.version); assert sys.maxsize > 2**32 and (sys.platform=='win32' or platform.machine()=='x86_64')"
-          node --version
-          git --version
-      - name: Verify as a standard Windows user with its own profile
-        if: runner.os == 'Windows'
+          test -c /dev/kvm
+          df -h /
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends qemu-system-x86 qemu-utils genisoimage tesseract-ocr tesseract-ocr-eng
+      - name: Validate PowerShell bootstrap syntax
         shell: pwsh
-        env:
-          SWARM_ARM64_PYTHON: ${{ steps.companion.outputs.python-path }}
-        run: ./.github/ci/windows-standard.ps1 -Architecture ${{ matrix.arch }} -Target '${{ matrix.os == 'windows-11-arm' && '11' || 'Server' }}'
-      - name: Linux x64 package and native policy
-        if: runner.os == 'Linux'
         run: |
-          uname -sm
-          python -IB scripts/swarm.py --check-isolation
-          python -IB tests/package-check.py
-          python -IB tests/check.py --require-write
-      - name: Linux x64 history, permissions, recovery and integration
-        if: runner.os == 'Linux'
+          $failures = $null
+          $null = [System.Management.Automation.Language.Parser]::ParseFile(
+            (Resolve-Path .github/ci/win10-guest.ps1).Path, [ref]$null, [ref]$failures)
+          if ($failures.Count) { throw $failures[0] }
+      - name: Install Windows 10 and verify evaluation activation
         run: |
-          python -IB tests/console/cli.test.py
-          python -IB tests/console/permissions.py
-          python -IB tests/console/failures.py
-          python -IB tests/console/pipeline.py
+          state="$RUNNER_TEMP/swarm-guest"
+          mkdir -m 700 "$state"
+          (set +e; bash .github/ci/win10-host.sh; echo "$?" > "$state/status") >"$state/output" 2>&1 < /dev/null &
+          while ! grep -q '^Guest PASS Windows evaluation licensed and offline' "$state/output" 2>/dev/null; do
+            if test -f "$state/status"; then cat "$state/output"; exit 1; fi
+            sleep 5
+          done
+          grep -E '^(KVM |Guest (Win10 |Windows evaluation |virtual link|PASS Windows evaluation|Windows network))' "$state/output"
+      - name: Check isolated writes on the licensed disconnected client
+        run: |
+          state="$RUNNER_TEMP/swarm-guest"
+          while ! test -f "$state/status"; do sleep 5; done
+          cat "$state/output"
+          test "$(cat "$state/status")" = 0
+          grep -q '^PASS Windows 10 guest finished all checks' "$state/output"
+          grep -q '^Guest temporary media and disk removed' "$state/output"
+      - name: Remove temporary progress logs
+        if: always()
+        run: rm -f -- "$RUNNER_TEMP/swarm-guest/status" "$RUNNER_TEMP/swarm-guest/output"

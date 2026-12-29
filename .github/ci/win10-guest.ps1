@@ -71,7 +71,7 @@ function Invoke-GuestRound([string]$Version, [string]$Suffix) {
         $lines = @(Get-Content -LiteralPath $log -Encoding UTF8)
         # The guest only has synthetic data. Avoid exposing account names and paths.
         foreach ($line in $lines) {
-            if ($line -match '^(Runtime |PASS |Checking |# (tests|pass|fail|skipped) |Windows AppContainer |OK|Ran \d+ tests|not ok |[A-Za-z]+Error: |[A-Za-z]+Exception: |\{"platform"|READ-ONLY)') {
+            if ($line -match '^(Runtime |PASS |Checking |Desktop |# (tests|pass|fail|skipped) |Windows AppContainer |OK|Ran \d+ tests|not ok |[A-Za-z]+Error: |[A-Za-z]+Exception: |\{"platform"|READ-ONLY)') {
                 $clean = ($line.Replace($user, 'fixture') -replace '[A-Za-z]:\\\S+', '[path]') -replace '[^\x20-\x7e]', '?'
                 Write-GuestSerial "Python $Version $($clean.Substring(0,[Math]::Min(330,$clean.Length)))"
             }
@@ -80,7 +80,7 @@ function Invoke-GuestRound([string]$Version, [string]$Suffix) {
         foreach ($check in @('unpack', 'fixture Git repository', 'index', 'Python identity', 'Node identity', 'probe', 'package', 'native')) {
             if ($lines -cnotcontains "Checking $check") { $allChecksStarted = $false }
         }
-        $expectedRuntime = '^Runtime Python win-amd64 ' + [regex]::Escape($Version) + '\.[0-9]+\b.* build 19044 type 1$'
+        $expectedRuntime = '^Runtime Python win-amd64 ' + [regex]::Escape($Version) + '\.[0-9]+\b.* build 19045 type 1$'
         $pythonConfirmed = [bool]($lines -cmatch $expectedRuntime)
         foreach ($check in @('probe', 'package', 'native')) {
             if ($lines -cmatch ('^' + $check + ' returned -?[0-9]+$')) {
@@ -136,8 +136,7 @@ try {
     }
 } catch {
     # Avoid touching a serial device before all disposable-guest markers match.
-    Write-Host 'SWARM_WIN10_FAIL'
-    exit 1
+    throw 'Transient guest did not match the expected configuration'
 }
 
 $passed = $false
@@ -155,14 +154,59 @@ try {
     $stage = 'guest-identity'
     $os = Get-CimInstance Win32_OperatingSystem
     $processors = @(Get-CimInstance Win32_Processor)
-    if ($os.ProductType -ne 1 -or $os.BuildNumber -cne '19044' -or
-        $os.Caption -notmatch '\bWindows 10 Enterprise(?: N)? LTSC\b' -or $os.SystemDrive -ine 'C:' -or
+    if ($os.ProductType -ne 1 -or $os.BuildNumber -cne '19045' -or
+        $os.Caption -notmatch '\bWindows 10 Enterprise\b' -or $os.SystemDrive -ine 'C:' -or
         $processors.Count -eq 0 -or @($processors | Where-Object Architecture -ne 9).Count -ne 0 -or
         $env:PROCESSOR_ARCHITECTURE -cne 'AMD64' -or -not [Environment]::Is64BitProcess) {
-        throw 'Expected a Windows 10 Enterprise LTSC 19044 x64 guest'
+        throw 'Expected a Windows 10 Enterprise 22H2 19045 x64 guest'
     }
-    Write-GuestSerial 'Win10 Enterprise LTSC build=19044 productType=1 architecture=AMD64'
+    Write-GuestSerial 'Win10 Enterprise 22H2 build=19045 productType=1 architecture=AMD64'
 
+    $stage = 'evaluation'
+    function Read-Evaluation {
+        $rows = @(Get-CimInstance SoftwareLicensingProduct -Filter "ApplicationID = '55c92734-d682-4d71-983e-d6ec3f16059f' AND PartialProductKey IS NOT NULL" |
+            Where-Object { -not $_.LicenseIsAddon -and $_.Name -match 'Enterprise.*Eval' })
+        if ($rows.Count -ne 1) { throw 'Expected a single Microsoft evaluation edition' }
+        return $rows[0]
+    }
+    $license = Read-Evaluation
+    Write-GuestSerial "Windows evaluation initial status=$($license.LicenseStatus)"
+    if ($license.LicenseStatus -ne 1) {
+        $stage = 'activation'
+        Write-GuestSerial 'SWARM_REQUEST_ACTIVATION'
+        try {
+            for ($i=0; $i -lt 25; $i++) {
+                Start-Sleep -Seconds 2
+                if (Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue) { break }
+            }
+            Start-Sleep -Seconds 5
+            $license = Read-Evaluation
+            if ($license.LicenseStatus -ne 1) {
+                # Only Windows' built-in activation using the installed evaluation.
+                $out = & "$env:WINDIR\System32\cscript.exe" //Nologo "$env:WINDIR\System32\slmgr.vbs" /ato $license.ID 2>&1
+                if (($out -join ' ') -match '0x[0-9a-fA-F]{8}') {
+                    Write-GuestSerial "Activation response $($Matches[0])"
+                }
+                Start-Sleep -Seconds 4
+            }
+        } finally {
+            Write-GuestSerial 'SWARM_DISCONNECT'
+        }
+    } else {
+        Write-GuestSerial 'SWARM_DISCONNECT'
+    }
+    $stage = 'disconnect'
+    Start-Sleep -Seconds 5
+    Get-NetAdapter | Where-Object Status -ne 'Disabled' | Disable-NetAdapter -Confirm:$false
+    Start-Sleep -Seconds 3
+    if (Get-NetAdapter | Where-Object Status -eq 'Up') { throw 'Guest networking still active' }
+    if (Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue) { throw 'Guest default route is still present' }
+    Write-GuestSerial 'Windows network disconnected'
+    $stage = 'license-check'
+    $license = Read-Evaluation
+    Write-GuestSerial "Windows evaluation final status=$($license.LicenseStatus) reason=$('0x{0:X8}' -f $license.LicenseStatusReason)"
+    if ($license.LicenseStatus -ne 1) { throw 'No active Windows evaluation license' }
+    Write-GuestSerial 'PASS Windows evaluation licensed and offline'
     $stage = 'stage-tools'
     $toolRoot = 'C:\SwarmTools'
     if (Test-Path -LiteralPath $toolRoot) { throw 'The test root already exists' }

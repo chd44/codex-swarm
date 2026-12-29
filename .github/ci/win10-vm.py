@@ -1,5 +1,6 @@
 """Boot only our transient test disk. Keep the offline guest away from the host."""
 from pathlib import Path
+import json
 import os
 import re
 import signal
@@ -8,19 +9,32 @@ import subprocess
 import time
 
 
-def monitor(command):
+def monitor(command, **arguments):
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
-        client.settimeout(3)
+        client.settimeout(6)
         client.connect("vm.sock")
-        client.recv(4096)
-        client.sendall((command + "\n").encode("ascii"))
-        time.sleep(.2)
+        with client.makefile("rb") as stream:
+            if "QMP" not in json.loads(stream.readline()):
+                raise RuntimeError("Missing QEMU monitor greeting")
+            for name, args in (("qmp_capabilities", {}), (command, arguments)):
+                client.sendall(json.dumps({"execute": name, "arguments": args}).encode() + b"\r\n")
+                while True:
+                    response = json.loads(stream.readline())
+                    if "error" in response:
+                        raise RuntimeError(response["error"]["desc"])
+                    if "return" in response:
+                        break
+
+
+def network(enabled):
+    monitor("set_link", name="guestnic", up=enabled)
+    print("Guest virtual link", "up for activation only" if enabled else "down", flush=True)
 
 
 def setup_progress():
     # If unattended setup stalls, expose a few installation status words only.
     Path("screen.ppm").unlink(missing_ok=True)
-    monitor("screendump screen.ppm")
+    monitor("screendump", filename="screen.ppm")
     if Path("screen.ppm").is_file():
         read = subprocess.run(["tesseract", "screen.ppm", "stdout"], capture_output=True,
                               timeout=10, text=True, errors="replace")
@@ -41,12 +55,13 @@ def main():
         raise RuntimeError("Run QEMU as the regular runner with KVM access")
     args = [
         "qemu-system-x86_64", "-machine", "pc,accel=kvm", "-cpu", "host",
-        "-smp", "4", "-m", "6656", "-nic", "none", "-display", "none", "-vga", "std",
+        "-smp", "4", "-m", "6656", "-S", "-netdev", "user,id=private,ipv6=off",
+        "-device", "e1000,id=guestnic,netdev=private", "-display", "none", "-vga", "std",
         "-smbios", "type=1,manufacturer=QEMU,product=SwarmWin10Test",
         "-drive", "file=system.qcow2,index=0,if=ide,format=qcow2,cache=writeback",
         "-drive", "file=windows.iso,index=2,if=ide,media=cdrom,format=raw,readonly=on",
         "-drive", "file=tools.iso,index=3,if=ide,media=cdrom,format=raw,readonly=on",
-        "-boot", "order=c,once=d", "-monitor", "unix:vm.sock,server=on,wait=off",
+        "-boot", "order=c,once=d", "-qmp", "unix:vm.sock,server=on,wait=off",
         "-serial", "file:serial.log",
     ]
     started = time.monotonic()
@@ -54,13 +69,26 @@ def main():
     def stop(*_):
         raise SystemExit("Guest run interrupted")
     signal.signal(signal.SIGTERM, stop)
-    print("Guest booting from verified installation media with KVM, no NIC", flush=True)
+    print("Guest booting from verified installation media with KVM, network initially disconnected", flush=True)
     vm = subprocess.Popen(args, stdin=subprocess.DEVNULL, env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin"})
     try:
+        for _ in range(120):
+            if Path("vm.sock").exists() or vm.poll() is not None:
+                break
+            time.sleep(.1)
+        network(False)
+        monitor("cont")
         pos = 0
+        connected = None
+        disconnected = False
+        verified = False
+        started_test = False
         while vm.poll() is None:
             elapsed = int(time.monotonic() - started)
-            if elapsed > 1800 or (elapsed > 850 and not pos):
+            if connected is not None and elapsed - connected > 200:
+                network(False)
+                raise TimeoutError("Official activation exceeded its time window")
+            if elapsed > 1800 or (elapsed > 700 and not pos) or (elapsed > 950 and not verified):
                 raise TimeoutError("Guest setup or test did not finish")
             if Path("serial.log").exists():
                 with open("serial.log", "rb") as stream:
@@ -73,9 +101,28 @@ def main():
                         if not line:
                             continue
                         print("Guest", line[:600], flush=True)
+                        if line == "SWARM_REQUEST_ACTIVATION":
+                            if connected is not None or disconnected or started_test:
+                                raise RuntimeError("Unexpected connection request")
+                            network(True)
+                            connected = elapsed
+                        if line == "SWARM_DISCONNECT":
+                            network(False)
+                            disconnected = True
+                            connected = None
+                        if line == "PASS Windows evaluation licensed and offline":
+                            if not disconnected:
+                                raise RuntimeError("Network disconnect not confirmed")
+                            verified = True
+                        if line.startswith("Python "):
+                            if not verified or connected is not None:
+                                raise RuntimeError("No proof of activation and disconnection")
+                            started_test = True
                         if line == "SWARM_WIN10_FAIL":
                             raise RuntimeError("Windows 10 guest test failed")
                         if line == "SWARM_WIN10_PASS":
+                            if not verified or not started_test or connected is not None:
+                                raise RuntimeError("Missing guest evidence")
                             print("PASS Windows 10 guest finished all checks", flush=True)
                             return
             if elapsed >= next_progress:
@@ -93,7 +140,7 @@ def main():
             try:
                 monitor("quit")
                 vm.wait(timeout=10)
-            except (OSError, subprocess.TimeoutExpired):
+            except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired):
                 vm.terminate()
                 vm.wait(timeout=10)
 

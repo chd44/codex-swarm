@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # A single-use Windows 10 Enterprise evaluation for this project's test branch.
-# The guest has no network, host drive shares, repository credentials or agents.
+# No guest networking except during normal activation. No host shares or credentials.
 set -euo pipefail
 [[ "$GITHUB_ACTIONS" == true && "$RUNNER_ENVIRONMENT" == github-hosted &&
    "$RUNNER_OS" == Linux && "$GITHUB_REPOSITORY" == chd44/codex-swarm &&
@@ -25,7 +25,7 @@ download() {
     curl -fsSL --proto '=https' --proto-redir '=https' --retry 3 --max-time 480 --output "$1" "$2"
     echo "$3  $1" | sha256sum -c -
 }
-download windows.iso 'https://software-download.microsoft.com/download/db/444969d5-f34g-4e03-ac9d-1f9786c69161/19044.1288.211006-0501.21h2_release_svc_refresh_CLIENT_LTSC_EVAL_x64FRE_en-us.iso' e4ab2e3535be5748252a8d5d57539a6e59be8d6726345ee10e7afd2cb89fefb5
+download windows.iso 'https://software-static.download.prss.microsoft.com/dbazure/988969d5-f34g-4e03-ac9d-1f9786c66750/19045.2006.220908-0225.22h2_release_svc_refresh_CLIENTENTERPRISEEVAL_OEMRET_x64FRE_en-us.iso' ef7312733a9f5d7d51cfa04ac497671995674ca5e1058d5164d6028f0938d668
 download seed/py311.exe https://www.python.org/ftp/python/3.11.9/python-3.11.9-amd64.exe 5ee42c4eee1e6b4464bb23722f90b45303f79442df63083f05322f1785f5fdde
 download seed/py314.exe https://www.python.org/ftp/python/3.14.11/python-3.14.11-amd64.exe 6151191bc5710e215e92edd214056313415330105e563c8028b78054539dabae
 download node.zip https://nodejs.org/dist/v22.23.5/node-v22.23.5-win-x64.zip 4a191082e9706866830379d577d2cc8a50c776fcd9436a8d061b063ed0d9a0e3
