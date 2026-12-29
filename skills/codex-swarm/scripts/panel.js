@@ -2,11 +2,12 @@
 // panel.js — read-only connection, detail and replay controls.
 // Views and state derivation live in hive.js (loaded first).
 const $=id=>document.getElementById(id);
-const fragment=location.hash.slice(1);
-const storageKey='swarm-key:'+location.pathname;
-const saved=sessionStorage.getItem(storageKey)||'';
+const side=window.swarmBridge;
+const fragment=side?'':location.hash.slice(1);
+const storageKey=side?'':'swarm-key:'+location.pathname;
+const saved=side?'':sessionStorage.getItem(storageKey)||'';
 const token=fragment||saved;
-if(location.hash){sessionStorage.setItem(storageKey,token);history.replaceState(null,'',location.pathname);}
+if(!side&&location.hash){sessionStorage.setItem(storageKey,token);history.replaceState(null,'',location.pathname);}
 let state,selected,view='overview',closed=false,toastTimer;
 const tasks=()=>[state.planner,...state.tasks].filter(Boolean);
 const element=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text!==undefined)e.textContent=text;return e;};
@@ -26,7 +27,7 @@ async function refresh(){
   if(validator)headers['If-None-Match']=validator;
   let response,cached,next;
   try{
-    response=await fetch('/state',{headers,cache:'no-store'});
+    response=side?await side.read(drawnVersion):await fetch('/state',{headers,cache:'no-store'});
     if(closed||id!==refreshId)return;
     // A 304 confirms our cached state, including on the first poll after an outage.
     cached=response.status===304;
@@ -44,7 +45,16 @@ async function refresh(){
   delete $('connection').dataset.offline;
   if(!syncLost())lastSyncAt=Date.now();
   if(changed||recovered||drawnVersion!==state.version){
+    if(side){
+      problem('');
+      if(drawnVersion===null)await loadFlightArt();
+      if(closed||side.ended||id!==refreshId)return;
+    }
     render();
+    if(side){
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+      if(closed||side.ended||id!==refreshId)return;
+    }
     drawnVersion=state.version;
   }
   if(!cached)validator=response.headers?.get('ETag');
@@ -52,7 +62,7 @@ async function refresh(){
 function button(label,handler,cls=''){const b=element('button',cls,label);b.type='button';b.onclick=()=>Promise.resolve().then(handler).catch(e=>problem(e.message));return b;}
 function render(){
   $('folder').textContent=state.cwd.split('/').pop()||state.cwd;$('folder').title=state.cwd;
-  $('permission').textContent=state.viewOnly?'观看链接 · 只能查看':state.mode==='read-only'?'只读工作区':'可编辑工作区';
+  $('permission').textContent=side?'对话侧栏 · 只读':state.viewOnly?'观看链接 · 只能查看':state.mode==='read-only'?'只读工作区':'可编辑工作区';
   $('connection').textContent=state.connection==='ready'?'本地记录已同步':state.connection==='idle'?'已暂停':state.connection;
   $('connection').title=state.connection==='idle'?'查看记录不会启动 Codex。':'';
   if($('connection').dataset.offline)$('connection').textContent='连接中断 · 显示上次记录';
@@ -107,7 +117,7 @@ function detail(){
     if(t.instruction)add(t.instruction);
     if(t.result)add(t.result);
     if(t.error)add(t.error);
-    if(t.acceptance?.stage)add('验收进度 '+({checking:'待核对',passed:'通过，待合回',applied:'已合回',blocked:'受阻',reworking:'返工'}[t.acceptance.stage]||t.acceptance.stage));
+    if(t.acceptance?.stage)add('验收进度 '+({checking:'待核对',passed:t.workspace==='read-only'?'已验收':'通过，待合回',applied:'已合回',blocked:'受阻',reworking:'返工'}[t.acceptance.stage]||t.acceptance.stage));
     const u=memberUsage(t.id);
     if(u?.totalTokens)add(usageLabel(u));
   }
@@ -166,18 +176,32 @@ if(typeof ResizeObserver==='function'){
   }).observe($('view'));
 }else window.addEventListener('resize',()=>requestAnimationFrame(placeBees));
 async function poll(){
+  if(closed||side?.ended)return;
   if(document.hidden){
     document.addEventListener('visibilitychange',poll,{once:true});
     return;
   }
   try{await refresh();}
   catch(e){
+    if(side&&e.clearBoard){
+      if(state){stopReplay();state=null;selected=null;cursor=null;drawnVersion=null}
+      for(const name of ['tabs','dispatchBar','overview','graph','usage','browse','detail','syncNotice'])$(name).hidden=true;
+      $('heading').textContent='Swarm';$('flag').textContent='';$('folder').textContent='';
+      problem(e.message);
+    }else if(side&&!state)problem('暂时无法连接本机蜂巢。请确认插件在本次聊天启动前已启用。');
     const first=!$('connection').dataset.offline;
     $('connection').dataset.offline='1';
     $('light').classList.remove('on');
-    $('connection').textContent='连接中断 · '+(state?'显示上次记录':'等待同步');
+    $('connection').textContent=side&&e.clearBoard?'等待绑定':'连接中断 · '+(state?'显示上次记录':'等待同步');
     $('connection').title=e.message;
     if(first&&state)render();
-  }finally{setTimeout(poll,850)}
+  }finally{
+    if(side&&!side.ended){
+      // Resume immediately when a background tab becomes visible, with one polling chain.
+      const wake=()=>{if(!document.hidden){clearTimeout(alarm);document.removeEventListener('visibilitychange',wake);poll()}};
+      const alarm=setTimeout(()=>{document.removeEventListener('visibilitychange',wake);poll()},side.delay);
+      document.addEventListener('visibilitychange',wake);
+    }else if(!side)setTimeout(poll,850);
+  }
 }
 poll();

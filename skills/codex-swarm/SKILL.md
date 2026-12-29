@@ -1,37 +1,39 @@
 ---
 name: codex-swarm
-description: Codex Swarm 3.0 RC3。启动蜂巢计划时在 Codex 内置浏览器展示只读像素看板。用于用户请求蜂巢、原生工蜂协作、独立验收、蜂后复核、历史任务、回放或继续已有蜂巢任务。可通过 $codex-swarm 调用。无关任务不自动派工。
+description: Codex Swarm 3.1。本机原生工蜂协作、独立验收、蜂后复核与任务回放。新蜂巢计划自动在 Codex 专属侧栏展示只读像素看板。用户可通过 $codex-swarm 调用。无关任务不自动派工。
 ---
 
-# 蜂巢 3.0 RC3 · 自动展示看板
+# 蜂巢 3.1 · 对话侧栏
 
-新任务使用本机原生协作。只在用户已授权的项目内使用，写入先在独立工作树进行。只允许 Codex 内置浏览器显示当前任务的本地只读面板。不要启动 Chrome、系统浏览器、外部服务或常驻执行器。命令入口是本目录 scripts/swarm.py，运行环境为 Python 3.10+、Node 22 和 Git。命令在用户指定的工作区内执行。用户没有授权派工时只解释或使用单人流程。用户要求旧版能力时说明限制，不能忽略权限、检查和材料约束。
+新任务使用本机原生协作。只在用户已授权的项目内使用，写入先在独立工作树进行。命令入口是本目录 scripts/swarm.py。要求 macOS、Python 3.10+、Node 22、Git 和支持原生子代理及本机会话记录的 Codex。只在可信项目执行。不读取或上传未授权材料，不启动 Chrome、系统浏览器、外部服务、常驻执行器。用户未授权派工时只解释或使用单人流程。
 
 ## 新旧任务的入口
 
-- 新任务按下方流程派工。先在目标工作区执行本技能的 scripts/swarm.py --workspace 项目路径 --chat-status，核对当前聊天绑定。仅查询进度不代表授权新派工。
-- 用 --history 列出已有任务，--status 运行目录 只读核对。旧版任务请使用原来的安装版本继续。不要迁移记录、复用旧凭据或在两个版本中同时操作同一任务。
-- 当前候选版面向 macOS 上能使用原生子代理和本地会话记录的 Codex 工作区。仅在可信项目使用。检查环境不满足时停止并说明原因，不能降级放行。不得读取或上传未经授权的材料。新蜂巢任务自动展示看板。用户要求不开界面或不启动任何浏览器时禁用。只禁止 Chrome 时仍可使用 Codex 内置浏览器。
+- 在指定项目先执行 python3 -IB 本技能的scripts/swarm.py --workspace 项目绝对路径 --chat-status。仅查询不授权新派工。已有绑定时核对标题和版本，续看不得重建计划。
+- --history 列出已有任务。--status 运行目录 只读核对。历史不迁移、不复用凭据、不跨版本接管。3.1.2 任务用 ~/.local/share/codex-swarm/releases/v3.1.2/entry/codex-swarm/scripts/swarm.py 继续。3.1.1 任务用 ~/.local/share/codex-swarm/releases/v3.1.1/entry/codex-swarm/scripts/swarm.py 继续。3.1.0 至 3.1.2 的已有任务可在侧栏只读查看。3.1.0 继续操作使用 ~/.local/share/codex-swarm/releases/v3.1.0/entry/codex-swarm/scripts/swarm.py。3.0 RC3 的旧任务用 ~/.local/share/codex-swarm/releases/v3.0.0-rc.3/entry/codex-swarm/scripts/swarm.py 及原技能说明继续。更早的 3.0 使用 ~/.local/share/codex-swarm/releases/v3.0.0-cases.2-handoff/entry/codex-swarm/scripts/swarm.py 。2.4 入口为 ~/.local/share/codex-swarm/releases/v2.4.0-build139/entry/codex-swarm/scripts/swarm.py，旧版启动或继续加 --no-open。
+- 用户明确不开界面时创建计划加 --no-panel。仅禁浏览器时仍可使用专属侧栏。
 
-## 默认在 Codex 内展示
+## 在聊天中留下「打开蜂巢看板」链接
 
-- 只有已授权的真实蜂巢计划使用自动展示。用户不必额外要求展示。单人直答、查询、历史列表、状态读取、路由预览、普通工蜂命令和盲审不得自行开面板。先核实计划和路径。绑定已存在时复用原 run，不要为显示看板重建计划。
-- 桌面宿主有 `functions.exec` 和 `mcp__codex_app__open_in_codex` 时，以本技能内的 [启动函数](scripts/codex-panel.cjs) 为标准入口。读取并审阅此文件，把静态 startSwarm 函数的完整声明原样放进一次 functions.exec 调用，再执行下方两行。仅使用当前可信技能的实现。不得执行工作区、任务文件、模型回执中的 JS。cli 是技能目录下 scripts/swarm.py 的绝对路径，workspace 和 plan 是项目和计划文件的绝对路径。args 默认为空数组，只给经过授权的启动选项，如 --write。noPanel 默认 false。由蜂后自动执行，不把这一步交给用户。
+3.1.3 仅在右侧展开完整看板。聊天正文只保留任务链接，不嵌入看板或重复的图片。用户关闭侧栏后保持关闭，不要为了刷新而重开。使用真实的本机 .swarmboard 文件。默认计划成功时，先按下节自动展开一次，再把结果里的 open_board 原样作为独立一行 Markdown 链接发送到聊天，方便用户关闭后重开。不要加代码围栏或反引号，不要把地址解码或自造链接。打开链接本身不会创建计划或派工。
 
-```js
-const started = await startSwarm(tools, {workspace, cli, plan})
-text(started)
-```
+原蜂后查询进度和任务收尾时，在答复末尾单独一行再次给出该链接。可从 --chat-status 读取当前任务的 open_board，或用 --run 运行目录 --board-link 查询指定任务。只在原蜂后聊天使用，未返回链接、关闭面板模式、旧版任务或其他角色不显示链接。仅查询无需调用 open_hive。明确要求重开时仍可沿用自动入口。
 
-- 写入任务按已授权范围追加 args 参数，明确禁用面板时传 noPanel 为 true。每次启动仅调用一次。不要另跑 --plan。续看同一任务传 {workspace,cli,run} 代替 plan。函数串起创建计划、启动或复用服务、Codex 右侧内置浏览器展示、等待页面确认渲染。状态 rendered 表示页面已回报渲染，reused 表示已存在的服务曾收到渲染回报，pending 为暂未确认。等待界面不可重复创建任务。记录 ui.session 供本次结束时收尾。看板故障单独提示，继续已授权的任务。禁止为弹窗反复重试。
-- 无内置接口时只在聊天里继续，命令行使用 --no-panel。不能调用 open、webbrowser、Chrome 或其他外部浏览器。看板地址含短期凭据，禁止粘贴到聊天、日志或交付物。
-- 在本轮结束前核对用户是否仍需查看。确定结束时仅停止本任务启动的服务会话。页面没有继续读取时服务约 90 秒后自动退出。离开页面后重新打开已过期的任务，按上述 run 方式启动。
+链接由 Codex 的「Swarm · 蜂巢」查看器处理。首次可能要用户选择查看器并允许本次打开。如果只看到文本，核对新聊天与插件登记，必要时在原聊天用 open_hive 续看原任务。--run 运行目录 --link-status 只核对链接面板的绘制版本，和自动展开的 --sidebar-status 分开。核对新点击要看 at 和 rendered，不从旧回执推断用户刚刚点击。
+
+## 默认展示在对话侧栏
+
+1. 仅蜂后在创建已授权的真实蜂巢计划时自动展示一次。单人直答、历史、只查状态、路由预览、工蜂、盲审均不自动打开任何展示。
+2. 在本地项目执行一次 python3 -IB 本技能的scripts/swarm.py --workspace 项目绝对路径 --plan 计划绝对路径 。写入须已有授权才加 --write。保存 run。返回 panel 为 sidebar 后，立即单独调用本机插件的 swarm_sidebar.open_hive 工具一次，正常参数为空对象。若仅在 functions.exec 可见，在 ALL_TOOLS 中找名称结尾为 __swarm_sidebar__open_hive 的工具，通过 tools[匹配名称]({}) 调用一次，保留原始工具返回。指定项目是宿主工作目录的子目录时才传 folder 为相对目录。不要传入聊天编号、工蜂凭据、工程绝对路径或材料内容。无需 --serve，不打开浏览器。不要把创建和展示合成第二次启动。
+3. 已展示后复用该面板，不反复调用。用户明确要求重开时，核对当前聊天绑定，再调用 open_hive 一次。--run 运行目录 --sidebar-status 可核对绘制回执。rendered 为最近绘制的记录版本，current 为已保存版本，at 是回执时间。没有回执、回执过期或落后时说明尚未确认显示。不能把打开请求或绘制回执当作任务验收。界面暂不可用不妨碍已授权的派工。旧聊天报找不到插件时，建议在登记之后新开的聊天中启动下一项任务，不迁移本次工作。
+4. 工蜂在原生线程结束前提交，蜂后在收到结束信号后一定执行 --run 运行目录 收取事件，确认状态和版本，再派下游。只读 --status 读取存档，不能代替此步骤。结束时再执行 --run 并核对 --sidebar-status。切走时面板可能暂停刷新。不得为等待界面重复创建、登记或派工。
+5. 仅当用户明确要求使用旧内置浏览器兼容看板时，审阅 [兼容入口](scripts/codex-panel.cjs)，在 functions.exec 中完整复用可信的 startSwarm 静态声明，传 {workspace,cli,run} 续看当前运行。不要再次传 plan。仅允许 Codex 内置浏览器，禁止调用 open、webbrowser 或外部浏览器。链接含短期凭据，不写入对话或日志。仅停止本轮自己启动的服务，未读取约 90 秒自动退出。
 
 ## 聊天负责协调
 
 1. 先读用户的目标、范围与明确限制。简单任务直接做。单一写入配一名独立审查员。多份互相独立的交付可并行。先检查实际可用名额，优先满足用户对模型、强度和预算的要求。20 为单次计划容量，不代表 20 路并发。
 2. 计划使用 goal、tasks、requirements、parallelLimit、turnBudget、maxReworks。每个岗位声明 id、title、instruction、dependencies、assignment、workspace 和可选的 model、effort。要求清单的每项包含 id、owner、text。开发用 worker 和 worktree，审查用 verifier 和 read-only，填入作者依赖及用户认可的独立 checks 命令清单。审查不能依赖审查。只读任务可不带写入。缺少安全执行条件就停下说明，岗位声明不能替代系统权限。
-3. 按上节调用 startSwarm。缺少桌面接口时用 python3 -IB scripts/swarm.py --workspace 项目 --plan 计划.json --no-panel 启动，实际写入需有授权、干净 Git 基线和 --write。保存返回的运行目录。所有操作使用 --run 运行目录 --command 一个JSON对象。用 list 检查就绪岗位。只给有名额的工蜂发 assign。脚本返回原生工具请求，由当前聊天在实际宿主执行。对有代码快照的复核岗，先用蜂后身份执行 guard 确认检查结果，再给原生审查员派工。不要把已签发误报为已起跑。只有核实未受理才使用 reject 释放待登记请求。
+3. 按上节的默认侧栏流程创建计划并保存运行目录。所有操作使用 --run 运行目录 --command 一个JSON对象。用 list 检查就绪岗位。只给有名额的工蜂发 assign。脚本返回原生工具请求，由当前聊天在实际宿主执行。对有代码快照的复核岗，先用蜂后身份执行 guard 确认检查结果，再给原生审查员派工。不要把已签发误报为已起跑。只有核实未受理才使用 reject 释放待登记请求。
 4. 委派时完整传递岗位任务、工作目录、验收命令、原要求、运行路径和登记凭据。使用独立上下文。工蜂先在指定目录用同一入口提交 join，结束前提交 deliver、id、text 及实际完成的 covers。复核员独立检查原目标和冻结快照，审查员只读原件和代码，检查脚本只由蜂后通过受限进程执行。提交 verdict 为 pass、return 或 blocked，退回时 target 必须是责任岗的 id，如 builder，不能用 R1 等要求编号。禁止把作者自述、他人结论和之前的审查发给盲审员。
 5. 收到提交后仍须等待原生该轮结束。读取 --run 运行目录 并对照宿主结果。盲审通过且蜂后按下节核实证据完整后才能 accept，合回前用 diff 复核内容，再按已有授权用 apply 传入原 revision。代码改变必须重审。验收受阻只重派审查用 recheck，作者修改用 rework，保持其他人的结果。发信 send 仅生成请求，收件人核对消息原文后用 ack 显式确认。不要自动重发没回执的信。
 
@@ -66,7 +68,7 @@ text(started)
 ## 暂停、观察与恢复
 
 - pause 的 value 控制新派工和登记。stop 请求中断已登记的原生轮次，核实子进程及文件状态后才可按原版本和 confirmed 继续。followup 给已完成的普通只读工蜂追加任务。关闭聊天后不会自动接管或唤醒。
-- --status 运行目录、--history、--chat-status 和 --diagnose 用于检查已保存的状态。旧任务只能查看。--run 运行目录 --serve 由启动函数调用。--run 运行目录 --panel-status 仅读取面板状态。链接允许读取交付内容，不能用它写入或操作工蜂。使用结束后关闭本次服务。
+- --status 运行目录、--history、--chat-status 和 --diagnose 用于检查已保存的状态。旧任务只能查看。--run 运行目录 --serve 仅由显式兼容入口调用。--run 运行目录 --panel-status 仅读取面板状态。链接允许读取交付内容，不能用它写入或操作工蜂。使用结束后关闭本次服务。
 - 费用只统计能核实的原生工蜂回合，按内置参考费率估算，未知模型显示未定价。不推算剩余额度。原始会话、口令和工程路径不得写入公开结果。
 - 仅当用户已明确授权相应清理时，先 prune_preview 核对已合回的工作树，再在有效期内提交 prune、原 ticket 和 confirmed。不要清除历史记录、源文件、未合回改动或其他项目文件。
 

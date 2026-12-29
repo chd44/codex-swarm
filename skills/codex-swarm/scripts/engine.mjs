@@ -433,8 +433,10 @@ export class Swarm {
     }
     throw Error('不支持的聊天指令');
   }
-  view(){
-    const s=this.s;
+  view(){return publicView(this.s)}
+}
+// Projection has no transitions. The viewer can also display the preceding release.
+export function publicView(s){
     const tasks=s.tasks.map(t=>{
       const {id,title,instruction,assignment,workspace,role,status,dependencies,round,result,events,error,
         acceptance,model,effort,reworkCount}=t;
@@ -454,7 +456,6 @@ export class Swarm {
     return {title,goal,mode,version,swarmVersion,connection,paused,parallelLimit,turnBudget,turnsUsed,
       tasks,messages,timeline,planner:null,cwd:'本地隔离任务',viewOnly:true,models:[],approvals:[],
       usage:summarizeUsage(s.tasks)};
-  }
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
   try{

@@ -303,3 +303,13 @@ test('mentions count posts immediately but only fly once at confirmed delivery i
   assert.deepEqual(Array.from(c.flightPaths(data,0,6),f=>f.index),[4,5]);
   assert.equal(c.posts(data).length,4);
 });
+
+test('approved read-only members never promise a pending merge in live or replay',()=>{
+  const a={id:'a',title:'Reader',role:'scout',workspace:'read-only',assignment:'worker',status:'done',dependencies:[]};
+  for(const status of [{acceptance:{stage:'passed'}},{reviewStage:'passed'}]){
+    for(const workspace of ['read-only','worktree']){
+      const rows=ctx.stations([{...a,workspace,...status}],['a'],new Set(),false);
+      assert.equal(rows[0].label,workspace==='read-only'?'已验收':'待合回');
+    }
+  }
+});

@@ -1,4 +1,4 @@
-// Runs in the Codex chat tool host. No OS opener, HTTP client, imports, or credentials on disk.
+// Compatibility viewer only, by explicit user request. Runs in the Codex chat tool host. No OS opener, HTTP client, imports, or credentials on disk.
 async function startSwarm(tools,{workspace,cli,plan,run,args=[],noPanel=false}) {
   if(!cli?.startsWith('/')||!workspace?.startsWith('/')||!!plan===!!run)
     throw Error('Use an absolute trusted launcher and workspace, plus one plan or existing run.');
@@ -11,7 +11,7 @@ async function startSwarm(tools,{workspace,cli,plan,run,args=[],noPanel=false}) 
     return JSON.parse(r.output);
   };
   const result=run?{run,panel:noPanel?null:'codex'}:read(await cmd(
-    ['--workspace',workspace,'--plan',plan,...args,...(noPanel?['--no-panel']:[])]
+    ['--workspace',workspace,'--plan',plan,...args,...(noPanel?['--no-panel']:['--browser-panel'])]
   ));
   if(!result.run||result.panel!=='codex')return {...result,ui:{status:'disabled'}};
   const ui={status:'unavailable',stage:'host'};

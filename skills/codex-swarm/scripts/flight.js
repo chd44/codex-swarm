@@ -68,7 +68,7 @@ function loadFlightArt(){
     const image=portrait(name);
     await image.decode();
     return [name,image];
-  })).then(Object.fromEntries);
+  })).then(Object.fromEntries).catch(error=>{flightArt=undefined;throw error});
 }
 function replyIds(events,last){
   const letters=new Map();
@@ -110,7 +110,7 @@ function stations(bees,ids,replying,paused,holds=new Map(),unconfirmed=false){
     const stage=t.acceptance?.stage||t.reviewStage,verdict=t.verdict?.kind||t.verdictKind;
     const working=t.reviewOf?((t.snapshot?.round||t.reviewRound)?'复验中':'验收中'):
       stage==='reworking'?'返工 · '+t.reworkCount:role==='queen'?'分工中':ROLES[role][1];
-    const outcome=({checking:'等验收',passed:'待合回',applied:'已合回',blocked:'需处理',reworking:'等复验'})[stage];
+    const outcome=({checking:'等验收',passed:t.workspace==='read-only'?'已验收':'待合回',applied:'已合回',blocked:'需处理',reworking:'等复验'})[stage];
     const label=hold?(hold==='starting'&&stage==='reworking'?'返工启动中':holdLabels[hold]):reply?'回信中':active?working:
       status==='done'&&outcome||reasons[wait?.kind]|| (status==='queued'?'待启动':statuses[status]||status);
     const held=stage==='blocked'||status==='reviewBlocked'||status==='returned';

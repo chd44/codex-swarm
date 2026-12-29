@@ -1,4 +1,4 @@
 interface:
-  display_name: "Codex Swarm 3.0 RC3"
-  short_description: "聊天派工，自动在 Codex 内展示只读像素看板"
-  default_prompt: "用 $codex-swarm 核对当前项目及蜂巢任务的状态，只用 Codex 内置浏览器展示已授权的新任务，不启动外部浏览器。"
+  display_name: "Codex Swarm 3.1"
+  short_description: "原生工蜂协作和独立验收，自动展开专属只读侧栏"
+  default_prompt: "用 $codex-swarm 核对当前项目和任务状态。已授权的新计划用 Swarm 对话侧栏显示，不自动打开浏览器。"

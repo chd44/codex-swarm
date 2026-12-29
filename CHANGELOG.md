@@ -1,5 +1,12 @@
 # Changelog / 更新记录
 
+## [v3.1.3](https://github.com/chd44/codex-swarm/releases/tag/v3.1.3) · 2026-12-29
+
+- Native Codex workers and independent review with a read-only desktop sidebar. Close the tab without expanding a second board in the chat. Reopen the same run from a message link.
+- Includes a standalone macOS sidebar installer, separate render receipts for automatic and linked views, and a corrected status for accepted read-only work.
+- 新任务默认在右侧展开像素蜂巢，关闭后只留链接。原聊天可重开同一次任务并回放。已验收的只读任务不再显示待合回。
+- macOS 安装器支持首次安装，无需预装候选版。纯技能 ZIP 保留独立分发。
+
 ## [v3.0.0-rc.3](https://github.com/chd44/codex-swarm/releases/tag/v3.0.0-rc.3) · 2026-12-28 · Prerelease / 候选版
 
 - Open the read-only pixel dashboard in the Codex desktop browser pane when an authorized plan starts. Reuse the run’s viewer and acknowledge the rendered state.
@@ -113,7 +120,7 @@
 - 启用相应项目控制后，可以把失败的检查退回原作者，只重新验证受影响的交付。严格首测不允许返工。
 - 支持逐字核对、命令结果回查和表格数字索引。新任务可用 `--workspace-only` 限定工具的文件访问范围。
 
-[Upgrade guide](README.md#quick-start) · [升级说明](README.zh-CN.md#快速安装) · [项目审查](docs/PROJECT-REVIEW.md)
+[Upgrade guide](https://github.com/chd44/codex-swarm/blob/1d4e015b6e3d7ca555e610a9a7fb4c1f6eac834a/README.md#quick-start) · [升级说明](https://github.com/chd44/codex-swarm/blob/1d4e015b6e3d7ca555e610a9a7fb4c1f6eac834a/README.zh-CN.md#快速安装) · [项目审查](https://github.com/chd44/codex-swarm/blob/1d4e015b6e3d7ca555e610a9a7fb4c1f6eac834a/docs/PROJECT-REVIEW.md)
 
 ### build112
 
@@ -249,7 +256,7 @@
 
 ## v2.1.0 · build79 · 未发布 / Unreleased
 
-- [项目审查](docs/PROJECT-REVIEW.md)增加按岗位核对的原件、服务隔离权限和实际命令记录。
+- [项目审查](https://github.com/chd44/codex-swarm/blob/1d4e015b6e3d7ca555e610a9a7fb4c1f6eac834a/docs/PROJECT-REVIEW.md)增加按岗位核对的原件、服务隔离权限和实际命令记录。
 - 在已有预算内允许修正未执行岗位的职责说明，另开独立会话复核。出现业务疑问时先保留答复入口，继续不受影响的工作。
 - 旧版运行须使用对应版本。本地开发候选，未安装或发布。
 
@@ -261,8 +268,8 @@
 
 ## v2.1.0 · build77 · 未发布 / Unreleased
 
-- [项目审查](docs/PROJECT-REVIEW.md)支持独立拆题、核对分工和全局验收。仅对指定项目材料启用。
-- [中断恢复](docs/D10-RECOVERY.md)增加重跑预览与保留独立工作树续做，拒绝过期确认。
+- [项目审查](https://github.com/chd44/codex-swarm/blob/1d4e015b6e3d7ca555e610a9a7fb4c1f6eac834a/docs/PROJECT-REVIEW.md)支持独立拆题、核对分工和全局验收。仅对指定项目材料启用。
+- [中断恢复](https://github.com/chd44/codex-swarm/blob/1d4e015b6e3d7ca555e610a9a7fb4c1f6eac834a/docs/D10-RECOVERY.md)增加重跑预览与保留独立工作树续做，拒绝过期确认。
 - 旧运行需在对应版本查看和继续。本候选未安装或发布。
 
 ## v2.0.0 · build76 · 未发布 / Unreleased
@@ -272,7 +279,7 @@ Read-only teams now register requirements before reviewing evidence. Reviewers s
 - 只读独立复核需要在派工前提供 `--task-contract`。复核岗先按原文独立登记，再查看交付与证据，最后提交一份完整结论。
 - 经 `--operation-grants` 明确授权的只读命令由执行器计时。同一操作的重复请求共用记录，结果未知时禁止自动重放。
 - 多工作树联合复核提供共同基线到联合快照的差异，限定在授权范围内。
-- 版本号参与引擎身份校验。旧任务请用创建时的原版本继续，包括 v1.11.0 的 build76。详见[核心说明](docs/CORE-V2.md)。
+- 版本号参与引擎身份校验。旧任务请用创建时的原版本继续，包括 v1.11.0 的 build76。详见[核心说明](https://github.com/chd44/codex-swarm/blob/1d4e015b6e3d7ca555e610a9a7fb4c1f6eac834a/docs/CORE-V2.md)。
 
 ### 复核与通信 / Review and messaging
 
@@ -281,11 +288,11 @@ Read-only teams now register requirements before reviewing evidence. Reviewers s
 - 指定转交绑定原信和独立回信轮次。复核按成员归集正文与已确认回执，后续回信单列。
 - 新蜂巢的复核结论、依据和正文分开提交。系统保留原判，独立核对命令、快照、投递与文字约定，旧任务仍按原协议读取。
 - 新任务通过 `swarm_send` 和 `swarm_reply` 通信，引用原文不触发投递。历史任务保留原协议。
-- 只读成员的回信资格与交付验收分开。复核按消息编号关联原文和回执。详见[复核说明](docs/REVIEW.md)。
+- 只读成员的回信资格与交付验收分开。复核按消息编号关联原文和回执。详见[复核说明](https://github.com/chd44/codex-swarm/blob/1d4e015b6e3d7ca555e610a9a7fb4c1f6eac834a/docs/REVIEW.md)。
 
 ## v1.9.4 · 2026-12-17
 
-[Demo / 实跑演示](docs/DEMOS.md#pagination) · [ZIP](https://github.com/chd44/codex-swarm/releases/download/v1.9.4/codex-swarm-v1.9.4.zip)
+[Demo / 实跑演示](https://github.com/chd44/codex-swarm/blob/1d4e015b6e3d7ca555e610a9a7fb4c1f6eac834a/docs/DEMOS.md#pagination) · [ZIP](https://github.com/chd44/codex-swarm/releases/download/v1.9.4/codex-swarm-v1.9.4.zip)
 
 Includes the changes since v1.8.0 listed below. / 包含下方自 v1.8.0 以来的各项改动。
 
@@ -385,7 +392,7 @@ This release includes the hive history and usage features from the v1.6.0 develo
 
 ## v1.5.0 · 2026-12-13
 
-[Shared panels](README.md#shared-panels) · [共享看板](README.zh-CN.md#shared-panels) · [Changes since v1.4.0](https://github.com/chd44/codex-swarm/compare/v1.4.0...v1.5.0) · [Roadmap](README.md#roadmap) · [后续规划](README.zh-CN.md#后续方向)
+[Shared panels](https://github.com/chd44/codex-swarm/blob/1d4e015b6e3d7ca555e610a9a7fb4c1f6eac834a/README.md#shared-panels) · [共享看板](https://github.com/chd44/codex-swarm/blob/1d4e015b6e3d7ca555e610a9a7fb4c1f6eac834a/README.zh-CN.md#shared-panels) · [Changes since v1.4.0](https://github.com/chd44/codex-swarm/compare/v1.4.0...v1.5.0) · [Roadmap](https://github.com/chd44/codex-swarm/blob/1d4e015b6e3d7ca555e610a9a7fb4c1f6eac834a/README.md#roadmap) · [后续规划](https://github.com/chd44/codex-swarm/blob/1d4e015b6e3d7ca555e610a9a7fb4c1f6eac834a/README.zh-CN.md#后续方向)
 
 - Share one panel service per Codex home and version. Each chat and workspace keeps its own binding. Tickets, watch links, task state, budgets and shutdown apply only to the selected run.
 - Open completed histories on demand. Replays, pause, budget changes and local Diff checks work without a Codex backend. Follow-ups restore the selected hive’s context from saved work and messages.
@@ -401,7 +408,7 @@ This release includes the hive history and usage features from the v1.6.0 develo
 
 ## v1.4.0 · 2026-12-12
 
-[Review workflow / 验收流程](docs/REVIEW.md) · [Eight-worker run / 八蜂实测](docs/REVIEW.md#eight-bees) · [Bilingual replay / 双语回放](https://github.com/chd44/codex-swarm/releases/download/v1.4.0/codex-swarm-review.html) · [Changes since v1.3.5](https://github.com/chd44/codex-swarm/compare/v1.3.5...v1.4.0)
+[Review workflow / 验收流程](https://github.com/chd44/codex-swarm/blob/1d4e015b6e3d7ca555e610a9a7fb4c1f6eac834a/docs/REVIEW.md) · [Eight-worker run / 八蜂实测](https://github.com/chd44/codex-swarm/blob/1d4e015b6e3d7ca555e610a9a7fb4c1f6eac834a/docs/REVIEW.md#eight-bees) · [Bilingual replay / 双语回放](https://github.com/chd44/codex-swarm/releases/download/v1.4.0/codex-swarm-review.html) · [Changes since v1.3.5](https://github.com/chd44/codex-swarm/compare/v1.3.5...v1.4.0)
 
 - Independent read-only verifiers can check the actual Git worktree snapshot before a manual apply. Revision checks stop outdated reports from approving a changed patch.
 - Collect feedback before returning work to the original builder. The default is two automatic fixes per writer, adjustable with `--max-reworks`. Rechecks share the worker budget.
@@ -421,7 +428,7 @@ This release includes the hive history and usage features from the v1.6.0 develo
 
 ## v1.3.5 · 2026-12-12
 
-[English guide](README.md) · [中文说明](README.zh-CN.md) · [Run data / 实测数据](docs/HANDOFFS.md) · [Changes since v1.3.1](https://github.com/chd44/codex-swarm/compare/v1.3.1...v1.3.5)
+[English guide](https://github.com/chd44/codex-swarm/blob/1d4e015b6e3d7ca555e610a9a7fb4c1f6eac834a/README.md) · [中文说明](https://github.com/chd44/codex-swarm/blob/1d4e015b6e3d7ca555e610a9a7fb4c1f6eac834a/README.zh-CN.md) · [Run data / 实测数据](https://github.com/chd44/codex-swarm/blob/1d4e015b6e3d7ca555e610a9a7fb4c1f6eac834a/docs/HANDOFFS.md) · [Changes since v1.3.1](https://github.com/chd44/codex-swarm/compare/v1.3.1...v1.3.5)
 
 This release includes the work tested locally in v1.3.2–v1.3.4. The previous public release was [v1.3.1](https://github.com/chd44/codex-swarm/releases/tag/v1.3.1).
 

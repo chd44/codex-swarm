@@ -16,6 +16,7 @@ import tempfile
 import time
 from pathlib import Path
 from uuid import uuid4
+from urllib.parse import quote
 
 SCRIPTS = Path(__file__).resolve().parent
 ENGINE_VERSION = json.loads((SCRIPTS.parent / 'package.json').read_text())['version']
@@ -63,6 +64,26 @@ def bind_run(link, run):
 
 
 RUN_ID = re.compile(r'[0-9]{8}-[0-9]{6}-[a-f0-9]{6}')
+
+
+def board_marker(run):
+    return run / ('Swarm-' + run.name + '.swarmboard')
+
+
+def marker_text(run):
+    return ('Swarm 3.1 · ' + run.name + '\n请在原聊天用「Swarm · 蜂巢」打开此文件。'
+            '若只看到文字，请在原聊天发送「重新打开蜂巢看板」。\n')
+
+
+def board_link(run, owner):
+    marker = board_marker(run)
+    if THREAD and THREAD == owner and not marker.is_symlink() and marker.is_file():
+        st = marker.stat()
+        if (st.st_uid == os.getuid() and not st.st_mode & 0o077 and st.st_nlink == 1 and st.st_size < 512
+                and marker.read_bytes() == marker_text(run).encode()):
+            href = quote(str(marker), safe='/')
+            return dict(board_path=str(marker), open_board='[打开蜂巢看板](' + href + ')')
+    return dict(open_board=None)
 
 
 def reopen_command(run):
@@ -335,7 +356,7 @@ def watch_cases(run, command):
 
 def transact(run, command=None):
     require(THREAD, '需要当前聊天')
-    checked(run)
+    require(checked(run)['state'].get('swarmVersion') == ENGINE_VERSION,'原任务请用创建时的版本继续')
     with os.fdopen(os.open(run/'chat.lock', os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600), 'w') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         record = checked(run)
@@ -398,9 +419,17 @@ def initialize(args, workspace):
     packet = engine(spec=spec)
     run.mkdir(mode=0o700,parents=True)
     save(run/'state.json', dict(state=packet['state'], view=packet['view'], cursors={}))
+    result = {'run':str(run),'routing':route,'tasks':[t['id'] for t in spec['tasks']],
+              'panel':None if args.no_panel else 'codex' if args.browser_panel else 'sidebar'}
+    if result['panel'] == 'sidebar':
+        try:
+            with os.fdopen(os.open(board_marker(run), os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600), 'w', encoding='utf8') as marker:
+                marker.write(marker_text(run))
+            result.update(board_link(run, THREAD))
+        except OSError:
+            result.update(open_board=None, link_error='链接创建失败，请沿用原面板，不要重建计划')
     bind_run(chat_link(workspace), run)
-    return {'run':str(run),'routing':route,'tasks':[t['id'] for t in spec['tasks']],
-            'panel':None if args.no_panel else 'codex'}
+    return result
 
 def history(workspace):
     rows = []
@@ -562,6 +591,10 @@ def main():
         group.add_argument('--'+option,action='store_true')
     parser.add_argument('--command',help='one JSON operation from the current chat')
     parser.add_argument('--no-panel',action='store_true',help='create this plan without requesting a Codex panel')
+    parser.add_argument('--browser-panel',action='store_true',help='request the compatibility viewer explicitly')
+    parser.add_argument('--board-link',action='store_true',help='return the owner’s existing board link without starting anything')
+    parser.add_argument('--link-status',action='store_true',help='check a file viewer receipt separately from automatic opens')
+    parser.add_argument('--sidebar-status',action='store_true',help='last observed panel render, not an acceptance decision')
     parser.add_argument('--panel-status',action='store_true',help='inspect this run’s viewer without starting it')
     parser.add_argument('--serve',action='store_true',help='serve the local read-only panel without launching any browser')
     parser.add_argument('--strategy',choices=['auto','direct','independent','swarm'])
@@ -572,6 +605,11 @@ def main():
     parser.add_argument('--regression',action='append')
     a=parser.parse_args()
     workspace=a.workspace.resolve(strict=True)
+    if a.browser_panel and (a.no_panel or not a.plan):
+        parser.error('--browser-panel 仅用于显式启用兼容看板')
+    queries = (a.sidebar_status, a.link_status, a.board_link)
+    if any(queries) and (sum(queries)>1 or not a.run or a.serve or a.panel_status or a.command):
+        parser.error('侧栏与链接查询仅用于单独查询运行')
     if a.no_panel and not a.plan:
         parser.error('--no-panel 仅用于创建计划')
     if (a.command or a.serve or a.panel_status) and not a.run or sum(map(bool,(a.command,a.serve,a.panel_status)))>1:
@@ -608,6 +646,19 @@ def main():
     run=run.absolute()
     if a.status and run.parent.name not in ('.native','.test'):
         return archived_status(run)
+    if a.sidebar_status or a.link_status or a.board_link:
+        saved = checked(run)['state']
+        require(THREAD and saved['owner']==THREAD and saved.get('swarmVersion')==ENGINE_VERSION,'仅当前版本的蜂后可核对侧栏')
+        if a.board_link:
+            return board_link(run, saved['owner'])
+        file = run/('.board-link.json' if a.link_status else '.sidebar.json')
+        if not file.exists():
+            return {'rendered':None,'current':saved['version']}
+        require(file.is_file() and not file.is_symlink() and file.stat().st_size<4096,'侧栏回执无效')
+        receipt = read(file)
+        fields = ('rendered','at','updates','first','total','done','accepted')
+        require(all(type(receipt.get(k)) is int and receipt[k]>=0 for k in fields) and receipt['rendered']<=saved['version'],'侧栏进度无效')
+        return dict({k:receipt[k] for k in fields},current=saved['version'],expanded=receipt.get('expanded') is True)
     if a.serve or a.panel_status:
         return panel(run,a.panel_status)
     if a.command:
@@ -626,6 +677,10 @@ def main():
     if a.diagnose:
         v=record['view']
         return dict(source='saved',run=run.name,paused=v['paused'],statuses={t['id']:t['status'] for t in v['tasks']})
+    if a.chat_status and record['state'].get('swarmVersion') == ENGINE_VERSION and THREAD == record['state']['owner']:
+        link = board_link(run, THREAD)
+        if link['open_board']:
+            return dict(record['view'], open_board=link['open_board'])
     if a.status or a.chat_status:
         return record['view']
     return transact(run) if record['state']['owner']==THREAD else record['view']

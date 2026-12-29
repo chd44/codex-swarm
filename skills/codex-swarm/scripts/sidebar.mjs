@@ -1,0 +1,190 @@
+// Read-only stdio viewer. No shell, child processes, HTTP listener or workspace code.
+import fs from 'node:fs';
+import path from 'node:path';
+import {createInterface} from 'node:readline';
+import {createHash,randomUUID} from 'node:crypto';
+import {fileURLToPath} from 'node:url';
+import {publicView} from './engine.mjs';
+import {identity,matchesRuntime} from './core-identity.mjs';
+const hash=s=>createHash('sha256').update(s).digest('hex');
+const local=name=>fs.readFileSync(new URL(name,import.meta.url),'utf8');
+const picture=name=>'data:image/png;base64,'+fs.readFileSync(new URL('art/'+name+'.png',import.meta.url)).toString('base64');
+const uri='ui://codex-swarm/board-3-1-3.html';
+const resource={uri,name:'hive',title:'Swarm · 蜂巢',mimeType:'text/html;profile=mcp-app'};
+const fileUri='ui://codex-swarm/link-3-1-3.html';
+const fileResource={...resource,uri:fileUri,name:'linked-hive'};
+const boardName=/^Swarm-([0-9]{8}-[0-9]{6}-[a-f0-9]{6})\.swarmboard$/;
+const annotations={readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:false};
+const schema=properties=>({type:'object',properties,additionalProperties:false});
+const tools=[
+  {name:'open_hive',title:resource.title,annotations,
+   description:'Open this chat’s read-only Swarm board after an authorized plan, or when explicitly requested. Use {} for the current project. Never creates or runs a plan.',
+   inputSchema:schema({folder:{type:'string',maxLength:1024,description:'Optional project-relative subfolder only.'}}),
+   _meta:{ui:{resourceUri:uri,visibility:['app','model']},'openai/ui':{entrypoints:[{type:'thread'}],preferredModelDisplayMode:'fullscreen'}}},
+  {name:'read_hive',title:'同步蜂巢',annotations,description:'Board-only refresh for the bound coordinator.',
+   inputSchema:schema({mount:{type:'string'},key:{type:'string'},board:{type:'string'},seen:{type:'integer',minimum:0},expanded:{type:'boolean'}}),
+   _meta:{ui:{visibility:['app']}}},
+  {name:'view_board',title:resource.title,annotations,description:'Open a local Swarm task link in its original chat.',
+   inputSchema:{...schema({file:{...schema({name:{type:'string'},resourceUri:{type:'string'}}),required:['name','resourceUri']}}),required:['file']},
+   _meta:{ui:{resourceUri:fileUri,visibility:['app']},'openai/ui':{entrypoints:[{type:'file',extensions:['.swarmboard']}]}}}
+];
+const bundles=new Map();
+export function bundle(linked=false){
+  if(bundles.has(linked))return bundles.get(linked);
+  const art=Object.fromEntries(['worker','scout','queen','builder','scribe','verifier','meadow'].map(k=>[k,picture(k)]));
+  const css=local('panel.css').replaceAll("url('/art/meadow.png')","var(--hive-meadow)");
+  // Do not flash the dashboard while waiting for the host to choose a mode.
+  // This rule is bundled only in the plugin; the browser viewer is independent.
+  const panelOnly='html:not([data-hive-open]){background:transparent!important;height:0!important;overflow:hidden!important}html:not([data-hive-open]) body{display:none!important}';
+  const scripts=['sidebar-client.js','mentions.cjs','retry.js','review-view.js','flight.js','hive.js','panel.js'];
+  // Only fixed release assets enter markup. Runtime text is passed separately as data.
+  const body=scripts.map(name=>'<script>'+local(name).replaceAll(/<\/script/gi,'<\\/script')+'</script>').join('\n');
+  const bundled=local('panel.html').replace(/<link rel="stylesheet"[^>]+>(?:<script defer [^>]+><\/script>)+/,()=>'<style>'+css+panelOnly+'</style>')
+    .replace('</body>',()=>'<script>'+(linked?'window.swarmFile=true;':'')+'window.swarmArt='+JSON.stringify(art)+'</script>'+body+'</body>');
+  bundles.set(linked,bundled);
+  return bundled;
+}
+function guard(ok){if(!ok)throw new Error('Unbound panel');}
+const plain=v=>v&&typeof v==='object'&&!Array.isArray(v);
+function file(name,limit){
+  const fd=fs.openSync(name,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK);
+  try{
+    const st=fs.fstatSync(fd);
+    guard(st.isFile()&&st.uid===process.getuid()&&st.nlink===1&&st.size<=limit&&!(st.mode&0o077));
+    return fs.readFileSync(fd,'utf8');
+  }finally{fs.closeSync(fd)}
+}
+function dir(p){
+  guard(fs.realpathSync(p)===p);
+  const st=fs.statSync(p);
+  guard(st.isDirectory()&&st.uid===process.getuid()&&!(st.mode&0o077));
+}
+function snapshot(root,thread,id){
+  const base=path.join(root,'work','codex-swarm',identity.channel==='test'?'.test':'.native');
+  if(!id){
+    const link=path.join(base,'.chat-'+hash(thread));
+    if(!fs.existsSync(link))return null;
+    id=file(link,80);
+  }
+  guard(fs.realpathSync(base)===base);
+  guard(/^[0-9]{8}-[0-9]{6}-[a-f0-9]{6}$/.test(id));
+  const run=path.join(base,id);
+  dir(run);
+  const s=JSON.parse(file(path.join(run,'state.json'),64*1024*1024)).state;
+  guard(s.native===3&&s.owner===thread&&s.cwd===root&&s.runDir===run);
+  // Display-only compatibility. Never load a prior engine for mutation.
+  const previousCore=new Map([
+    ['3.1.0','e162b0ab35a847f857379c12125a4d5936be57b0b149555045eaf397dd7cdf11'],
+    ['3.1.1','1b270b920f50641c75c12a7ee0be6677fd5415e9451445fe9ed9d776032d67ff'],
+    ['3.1.2','0b388bc4259210e284c1d486fbbf515cd8e62c7305d3258648b9b4d1704eeabb']
+  ]);
+  const previous=previousCore.has(s.swarmVersion)&&s.runtime?.version===s.swarmVersion&&s.runtime.channel==='release'&&
+    s.runtime.protocol===3&&s.runtime.engineBuild===6&&s.runtime.coreId===previousCore.get(s.swarmVersion);
+  if(!previous&&(!matchesRuntime(s.runtime)||s.swarmVersion!==identity.version))return {old:true};
+  guard(Number.isSafeInteger(s.version)&&s.version>=1&&s.viewOnly===true);
+  return {run,key:hash(thread+'\0'+run).slice(0,24),state:s};
+}
+// Never interpret the marker as a command, URL or path. The host supplies file context.
+function linkedSnapshot(cwd,thread,board,hostPath){
+  guard(typeof board==='string'&&board.length<100);
+  const name=board||(typeof hostPath==='string'&&path.basename(hostPath));
+  const id=boardName.exec(name)?.[1];
+  guard(id&&name==='Swarm-'+id+'.swarmboard');
+  const root=hostPath===undefined?cwd:path.resolve(hostPath,'../../../../..');
+  const relative=path.relative(cwd,root);
+  guard(!relative.split(path.sep).includes('..')&&!path.isAbsolute(relative));
+  const run=path.join(root,'work','codex-swarm',identity.channel==='test'?'.test':'.native',id);
+  const marker=path.join(run,name);
+  guard(hostPath===undefined||marker===hostPath);
+  dir(run);
+  guard(file(marker,512)==='Swarm 3.1 · '+id+'\n请在原聊天用「Swarm · 蜂巢」打开此文件。若只看到文字，请在原聊天发送「重新打开蜂巢看板」。\n');
+  return snapshot(root,thread,id);
+}
+// Only write an observation receipt. Never mutate the run, worker lifecycle or authorization state.
+function acknowledge(run,stats,expanded,linked){
+  dir(run);
+  const dest=path.join(run,linked?'.board-link.json':'.sidebar.json'),temp=dest+'.'+randomUUID();
+  let last;
+  try{last=JSON.parse(file(dest,4095));}catch{}
+  if(Number.isSafeInteger(last?.rendered)&&last.rendered>stats.rendered)return;
+  const valid=Number.isSafeInteger(last?.first)&&Number.isSafeInteger(last?.updates);
+  const receipt={...stats,first:valid?last.first:stats.rendered,updates:valid?last.updates+Number(last.rendered!==stats.rendered):1,expanded,at:Date.now()};
+  fs.writeFileSync(temp,JSON.stringify(receipt),{flag:'wx',mode:0o600});
+  try{fs.renameSync(temp,dest)}finally{if(fs.existsSync(temp))fs.unlinkSync(temp)}
+}
+const result=(data,label='蜂巢状态')=>({content:[{type:'text',text:label}],structuredContent:data});
+const unavailable=()=>result({status:'unavailable'},'未能核对当前聊天的任务。');
+export function server(cwd=process.cwd()){
+  const folders=new Map(),sent=new Map();
+  return (method,p={})=>{
+    switch(method){
+      case 'initialize':return {protocolVersion:['2024-11-05','2025-03-26','2025-06-18','2025-11-25'].includes(p.protocolVersion)?p.protocolVersion:'2025-11-25',
+        capabilities:{tools:{},resources:{}},serverInfo:{name:'swarm_sidebar',version:identity.version,title:resource.title}};
+      case 'ping':return {};
+      case 'tools/list':return {tools};
+      case 'resources/list':return {resources:[resource,fileResource]};
+      case 'resources/templates/list':return {resourceTemplates:[]};
+      case 'prompts/list':return {prompts:[]};
+      case 'resources/read':
+        if(p.uri!==uri&&p.uri!==fileUri)break;
+        return {contents:[{uri:p.uri,mimeType:resource.mimeType,text:bundle(p.uri===fileUri),_meta:{ui:{prefersBorder:false,csp:{connectDomains:[],resourceDomains:[]}},
+          'openai/ui':{availableDisplayModes:['fullscreen'],preferredDisplayMode:'fullscreen'}}}]};
+      case 'tools/call':{
+        const {name,arguments:a={}}=p,thread=p._meta?.threadId;
+        if(!plain(a))break;
+        const owner=typeof thread==='string'&&/^[a-f0-9-]{36}$/.test(thread);
+        if(name==='view_board'){
+          if(!plain(a.file)||typeof a.file.name!=='string'||!boardName.test(a.file.name)||
+             typeof a.file.resourceUri!=='string'||!a.file.resourceUri.trim())break;
+          return {...result({status:'requested'},'Swarm · 打开蜂巢看板'),_meta:{ui:{resourceUri:fileUri}}};
+        }
+        if(name==='open_hive'){
+          const folder=a.folder??'';
+          if(Object.keys(a).some(k=>k!=='folder')||typeof folder!=='string'||folder.length>1024||path.isAbsolute(folder)||folder.split('/').includes('..'))break;
+          if(owner)folders.set(thread,path.resolve(cwd,folder));
+          return {...result({status:'requested'},'Swarm · 蜂巢工作台'),_meta:{ui:{resourceUri:uri}}};
+        }
+        if(name!=='read_hive'||Object.keys(a).some(k=>!['mount','key','seen','expanded','board'].includes(k))||
+           typeof a.mount!=='string'||!/^[a-f0-9]{24}$/.test(a.mount)||
+           !Number.isSafeInteger(a.seen)||a.seen<0||typeof a.expanded!=='boolean'||typeof a.key!=='string'||a.key.length>24)break;
+        if(!owner)return unavailable();
+        try{
+          const hostPath=p._meta?.['openai/resource']?.path;
+          const linked=Object.hasOwn(a,'board')||hostPath!==undefined;
+          const snap=linked?linkedSnapshot(cwd,thread,a.board??'',hostPath):snapshot(folders.get(thread)??cwd,thread);
+          if(!snap)return result({status:'empty'});
+          if(snap.old)return result({status:'legacy'});
+          const {run,key,state:s}=snap,mount=(linked?'file:':'chat:')+a.mount,prior=sent.get(mount);
+          if(a.key&&a.key!==key)return result({status:'replaced'});
+          if(prior&&prior.key===key&&a.key===key&&a.seen===prior.stats.rendered&&a.seen<=s.version){
+            if(!prior.acked||Date.now()-prior.acked>30000){
+              acknowledge(run,prior.stats,a.expanded,linked);prior.acked=Date.now();
+            }
+            if(a.seen===s.version)return result({status:'same',key});
+          }
+          const view=publicView(s);
+          const stats={rendered:view.version,total:view.tasks.length,done:view.tasks.filter(t=>t.status==='done').length,
+            accepted:view.tasks.filter(t=>['passed','applied'].includes(t.acceptance?.stage)).length};
+          if(sent.size>=64&&!sent.has(mount))sent.delete(sent.keys().next().value);
+          sent.set(mount,{key,stats});
+          return result({status:'ready',key,view});
+        }catch{return unavailable()}
+      }
+      default:throw {code:-32601,message:'Unknown method'};
+    }
+    throw {code:-32602,message:'Invalid request'};
+  };
+}
+if(process.argv[1]&&fs.existsSync(process.argv[1])&&fileURLToPath(import.meta.url)===fs.realpathSync(process.argv[1])){
+  const handle=server();
+  for await(const line of createInterface({input:process.stdin,crlfDelay:Infinity})){
+    let id=null,response;
+    try{
+      const req=JSON.parse(line);
+      if(!plain(req)||req.jsonrpc!=='2.0'||typeof req.method!=='string')throw {code:-32600,message:'Invalid request'};
+      if(!Object.hasOwn(req,'id'))continue;
+      id=req.id;response={result:handle(req.method,req.params)};
+    }catch(e){response={error:Number.isInteger(e.code)?e:{code:-32700,message:'Invalid input'}}}
+    process.stdout.write(JSON.stringify({jsonrpc:'2.0',id,...response})+'\n');
+  }
+}

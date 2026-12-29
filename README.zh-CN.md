@@ -1,69 +1,40 @@
-# Codex Swarm 3.0 RC3
+# Codex Swarm 3.1.3 · 蜂巢
 
-[English](README.md) · [安装与回退](#安装与回退) · [稳定版 2.3.3](https://github.com/chd44/codex-swarm/releases/tag/v2.3.3)
+[English](README.md) · [**下载 macOS 侧栏版**](https://github.com/chd44/codex-swarm/releases/download/v3.1.3/codex-swarm-v3.1.3-macos.zip) · [版本说明](https://github.com/chd44/codex-swarm/releases/tag/v3.1.3) · [SHA-256](https://github.com/chd44/codex-swarm/releases/download/v3.1.3/SHA256SUMS.txt)
 
-**[3.0 RC3 · 候选版](https://github.com/chd44/codex-swarm/releases/tag/v3.0.0-rc.3)** · [下载试用 ZIP](https://github.com/chd44/codex-swarm/releases/download/v3.0.0-rc.3/codex-swarm-v3.0.0-rc.3.zip) · [SHA-256](https://github.com/chd44/codex-swarm/releases/download/v3.0.0-rc.3/SHA256SUMS.txt)
-
-**在 Codex 聊天里直接派出原生工蜂。** 像素看板实时展示进度，合回前，蜂后还能让盲审员补测遗漏的要求。RC3 适合在 macOS 上使用 Python 检查的可信 Git 项目，看板只读。安装技能后用 `$codex-swarm` 调用，安装不会添加内置的 `/swarm` 命令。
-
-### 启动任务就能看到看板
-
-在支持的 Codex 桌面聊天里启动已授权的蜂巢计划，RC3 会在右侧内置浏览器打开只读像素看板。可以实时查看工蜂活动、交付和回放。同一任务复用仍在运行的看板服务。发消息、暂停派工和返工仍在聊天里完成。
-
-[聊天启动函数](skills/codex-swarm/scripts/codex-panel.cjs)只调用 Codex 内置浏览器。普通终端单独运行无法弹出内置页面。没有对应接口时继续用聊天工作。可以在聊天中说“这次不展示看板”，或在创建计划时使用 `--no-panel`。查状态和历史不会弹出界面。约 90 秒没有认证读取，服务会自行退出。
-
-## 3.0 改进了什么
-
-| 你要做的事 | 稳定版 2.3.3 | 候选版 3.0 RC3 |
-| --- | --- | --- |
-| 派工和追问 | 蜂巢通过 Codex CLI 启动工蜂会话。 | 蜂后在主聊天直接派出 Codex 原生子代理，还能让同一位盲审员继续补测。 |
-| 检查代码 | 一位工蜂独立挑错，另一位跑固定回归。 | 盲审员设计反例，蜂后在冻结的代码副本上，用受限进程执行预先固定的 Python 检查和获准的反例。 |
-| 决定是否合回 | 查看工蜂结论和验收证据。 | 蜂后逐条核对原要求、实测证据和未测项。证据不足就补测，合回仍需授权，并核对通过验收的版本。 |
-| 跟进进度 | 可以在看板或聊天中操作。 | 像素看板保留实时进度和交接回放，改为只读。发消息、暂停派工和返工都在聊天里处理。 |
-
-**一次追问，拦住了一次误放。** 一份补丁处理 8 万条事件时结果正确，盲审员建议通过。蜂后追问，固定事件条数，只把其中的编号变长会怎样？在同样的 16 条事件下，编号从 64 位增至 65,536 位，额外内存峰值从 1,774 字节升到 66,153 字节。盲审员当轮就把补丁退回了。
-
-这轮用了三个真实模块的独立副本和合成输入。三份补丁都有缺陷，最终裁决都与独立检查一致，其中一份保留原补丁，换人复验后才完成裁决。蜂后已知道此前的问题类型。样本不足以推算一般误判率，也没有验证合格补丁的误退率。
-
-<details>
-<summary>早期三项目对照中，为什么用时和估算积分都下降了？</summary>
-
-两边使用相同模型和推理强度，每个项目各跑一轮开发和验收。当时对比的是本地 2.4 build139 与早期 3.0 原型（cases.1）。本页两个公开下载包未做同条件对跑。
-
-| 三项合计 | 本地 2.4 | 早期 3.0 |
-| --- | ---: | ---: |
-| 工蜂线程 | 9 | 6 |
-| 各项目耗时相加 | 32 分 21 秒 | 16 分 02 秒 |
-| 工蜂估算积分 | 51.28 | 35.83 |
-| 工蜂总 token | 3,408,065 | 3,909,017 |
-
-累计耗时减少 50.5%，工蜂估算积分减少 30.1%。缓存输入增加，总 token 上升 14.7%。积分不含共用主聊天和事后评分，实际扣费以账单为准。两边均退回两项、阻塞一项。岗位数量和执行权限也发生了变化，其他任务的收益会有差异。
-
-</details>
+用 Codex 原生子代理分工，在右侧的像素蜂巢查看进度、留言、交接回放和用量。启动新计划时看板自动展开。关闭后，消息里只留「打开蜂巢看板」链接。任务结束后，在原聊天点击同一条链接就能回看。
 
 ## 安装与回退
 
-准备一台装有 Git、Python 3.10 以上版本和 Node.js 22 的 Mac。发布测试使用 Python 3.14 和 Node.js 22。Codex 需要能派出原生子代理、提供当前线程编号并保存本地会话日志。
+准备一台 Mac，安装 Git、Python 3.11 以上版本和 **Node.js 22**。Codex 桌面应用需要支持本机插件、MCP Apps 文件查看器、原生子代理和本地会话记录。先打开一次 Codex。安装器通过桌面应用自带的命令行工具登记本地插件，并在 `~/.agents/skills/codex-swarm` 创建技能链接。首次安装无需旧版。
 
-1. 下载上方的**试用 ZIP** 和 **SHA256SUMS.txt**。在下载目录运行下面的校验命令，确认显示 `OK` 再继续。
-2. 先结束正在跑的任务。如果已有 `~/.agents/skills/codex-swarm`，把这个目录或软链接完整移到技能扫描范围以外备份。保留原文件以及项目里的 `work/codex-swarm` 历史目录。
-3. 将 ZIP 里唯一的 `codex-swarm` 文件夹解压到 `~/.agents/skills/`。新开 Codex 聊天。如果技能列表尚未刷新，等方便时重启 Codex。
-
-```sh
-grep '  codex-swarm-v3.0.0-rc.3.zip$' SHA256SUMS.txt | shasum -a 256 -c -
-```
-
-下面两条命令可以核对版本和预览分工，不会实际派出工蜂。
+1. 把 **macOS 侧栏版 ZIP** 和 **SHA256SUMS.txt** 下载到同一个空目录，在该目录执行第一条校验命令。确认显示 `OK` 再继续。
+2. 等现有任务结束。若已安装旧版，请先把旧技能目录或软链接完整移出技能扫描范围，保留旧版本和各项目的历史记录。安装器遇到同名入口会停止。
+3. 解压并安装。如果访达已经解压，请跳过 unzip 这一行。
 
 ```sh
-skill="$HOME/.agents/skills/codex-swarm/scripts/swarm.py"
-python3 -IB "$skill" --version
-python3 -IB "$skill" --explain-route --parallel-units 2 --heavy-units 2 --needs-review
+grep '  codex-swarm-v3.1.3-macos.zip$' SHA256SUMS.txt | shasum -a 256 -c -
 ```
 
-应显示 `codex-swarm 3.0.0-rc.3`，分工结果为 `swarm`。如已下载此标签的源码，可在安装位置空闲时运行 `python3 install.py codex`。安装器创建软链接，需保留源码目录。
+```sh
+unzip codex-swarm-v3.1.3-macos.zip
+cd codex-swarm-v3.1.3
+python3 -IB scripts/sidebar_install.py install
+python3 -IB scripts/sidebar_install.py check
+```
 
-**回退**时，把候选版目录或软链接移出扫描范围，将备份放回原位。没有备份时可重装[稳定版 2.3.3](https://github.com/chd44/codex-swarm/releases/tag/v2.3.3)。同一时间只保留一个可发现的入口。RC3 可列出和查看兼容的历史记录，旧任务请用原版本继续，运行中的任务不会自动迁移。
+安装后**新开本地项目聊天**。在有 README.md 的项目里可以这样试用。
+
+> 用 `$codex-swarm` 派一名只读工蜂，统计 README.md 里有多少个二级标题。请核对结果，不要修改项目。
+
+首次选择查看器时选「Swarm · 蜂巢」。如果桌面命令行工具位于自定义位置，用 `SWARM_CODEX_CLI` 指定其绝对路径。请保持 Node 22 可用。显示失败时可以继续在聊天中协作，无需重新建计划。可用 `--no-panel` 关闭自动展示。旧版浏览器看板仍可按需启用。
+
+## 选择安装包
+
+- macOS ZIP 和版本化源码 tar.gz 均包含侧栏安装器、技能、完整源码和测试。较小的[纯技能 ZIP](https://github.com/chd44/codex-swarm/releases/download/v3.1.3/codex-swarm-v3.1.3.zip) 和 `install.py codex` 只安装技能，需另行登记插件才能显示侧栏。
+- 停用本次公开安装时执行 `python3 -IB ~/.local/share/codex-swarm/releases/v3.1.3/switch.py uninstall`。此命令撤销技能链接和插件登记，保留版本文件及任务数据。之后可放回旧版入口，或把同一命令末尾换成 `install` 重新启用。
+- 旧任务沿用原版本继续。链接绑定原聊天的对应任务，请保留项目中的 `work/codex-swarm` 目录。积分是估算值，以实际账单为准。
+- 仓库 `main` 保留 [2.3.3 版](https://github.com/chd44/codex-swarm/releases/tag/v2.3.3) 原有命令行工作流。3.1.3 源码位于 `v3.1.3` 标签下。
 
 ## 试一次独立验收
 
@@ -74,6 +45,6 @@ python3 -IB "$skill" --explain-route --parallel-units 2 --heavy-units 2 --needs-
 ## 适用范围
 
 - 只用于不含机密的可信项目。工蜂继承宿主权限，系统限制只覆盖受限进程里执行的检查。
-- 代码验收支持 1 到 5 个预先提交的 Python 检查。macOS 受限环境启动失败时，验收保持阻塞。当前候选版不支持任意 Shell 回归命令或 Linux、Windows 上的受限代码验收。
+- 代码验收支持 1 到 5 个预先提交的 Python 检查。macOS 受限环境启动失败时，验收保持阻塞。本版不支持任意 Shell 回归命令或 Linux、Windows 上的受限代码验收。
 - 实际并发由宿主和可用名额决定。暂停会阻止新派工，退出聊天后不会常驻接单。需要在看板里直接操作工蜂，或继续使用原 CLI 工作流，建议保留 2.3.3。
 - 详见[技能指令](skills/codex-swarm/SKILL.md)、[验证步骤](docs/VERIFY.md)和[素材来源](docs/ASSETS.md)。

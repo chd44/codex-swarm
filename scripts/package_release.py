@@ -16,7 +16,7 @@ EPOCH = 946684800
 SKILL = 'skills/codex-swarm/'
 
 
-def package(root, out, release_channel=False):
+def package(root, out, release_channel=False, desktop_zip=False):
     if not (root / '.git').exists():
         raise ValueError('Package from the repository root with a Git index')
     indexed = subprocess.check_output(['git', 'ls-files', '-z'], cwd=root)
@@ -24,8 +24,9 @@ def package(root, out, release_channel=False):
     required = {'package.json', 'install.py', 'scripts/swarm.py', 'scripts/package_release.py',
                 'tests/install.test.mjs', 'tests/entry.test.mjs', 'tests/fixtures/demo-state.mjs',
                 SKILL + 'SKILL.md', SKILL + 'package.json', SKILL + 'LICENSE', SKILL + 'agents/openai.yaml'}
+    required.add('scripts/sidebar_install.py')
     required.update(SKILL + 'scripts/' + name for name in (
-        'swarm.py', 'codex-panel.cjs', 'restricted.py', 'engine.mjs', 'guard.mjs', 'cases.mjs', 'gates.mjs',
+        'swarm.py', 'codex-panel.cjs', 'sidebar.mjs', 'sidebar-client.js', 'restricted.py', 'engine.mjs', 'guard.mjs', 'cases.mjs', 'gates.mjs',
         'core-identity.mjs', 'materials.mjs', 'resume.mjs', 'worktrees.mjs', 'messages.mjs',
         'usage.mjs', 'panel.html', 'panel.css', 'panel.js', 'hive.js', 'flight.js',
         'review-history.cjs', 'review-state.js', 'review-view.js', 'mentions.cjs', 'retry.js',
@@ -63,6 +64,15 @@ def package(root, out, release_channel=False):
                 entry.create_system = 3
                 entry.external_attr = (stat.S_IFREG | info.mode) << 16
                 z.writestr(entry, data, compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
+    if desktop_zip:
+        desktop = out / (prefix + '-macos.zip')
+        with tarfile.open(source, 'r:gz') as src, zipfile.ZipFile(desktop, 'w') as archive:
+            for item in src:
+                entry = zipfile.ZipInfo(item.name, STAMP)
+                entry.create_system = 3
+                entry.external_attr = (stat.S_IFREG | item.mode) << 16
+                archive.writestr(entry, src.extractfile(item).read(), compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
+        return source, skill, desktop
     return source, skill
 
 
@@ -70,6 +80,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('output', type=Path)
     parser.add_argument('--release-channel', action='store_true', help='Label both archives for the isolated release runtime')
+    parser.add_argument('--desktop-zip', action='store_true', help='Also provide the source and sidebar installer in a Finder-friendly ZIP')
     args = parser.parse_args()
-    for archive in package(Path(__file__).resolve().parents[1], args.output, args.release_channel):
+    for archive in package(Path(__file__).resolve().parents[1], args.output, args.release_channel, args.desktop_zip):
         print(archive)

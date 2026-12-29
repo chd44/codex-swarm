@@ -35,7 +35,8 @@ test('plan requests Codex by default, can opt out, status never triggers a panel
     return JSON.parse(p.stdout);
   }
   const plan=invoke('--plan',file);
-  assert.equal(plan.panel,'codex');
+  assert.equal(plan.panel,'sidebar');
+  assert.equal(invoke('--plan',file,'--browser-panel').panel,'codex');
   assert.ok(!JSON.stringify(plan).includes('http'));
   assert.ok(!invoke('--plan',file,'--no-panel').panel);
   assert.ok(!invoke('--history').panel);

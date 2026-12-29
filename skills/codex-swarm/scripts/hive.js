@@ -298,7 +298,7 @@ function mailActivity(messages=[],members=[]){
 }
 
 // ── Rendering helpers ─────────────────────────────────────────────────────
-const portrait=(role)=>{const img=document.createElement('img');img.src='/art/'+role+'.png';img.alt='';return img;};
+const portrait=(role)=>{const img=document.createElement('img');img.src=globalThis.swarmArt?.[role]||'/art/'+role+'.png';img.alt='';return img;};
 const pill=(status,label)=>element('span','pill tone-'+(TONE[status]||status),label||statuses[status]||status);
 // Rebuild a region without dropping keyboard focus: interactive children carry a
 // stable data-key, and the element holding focus is found again afterwards.
@@ -492,7 +492,7 @@ function stepRow(s,bees){
 }
 function reviewCard(w,checks,details=false){
   const stage=w.worktreeDiscarded&&w.acceptance?.stage!=='applied'?'discarded':w.acceptance?.stage||w.reviewStage;
-  const [tone,label]=({checking:['review',w.reworkCount?'等待复验':'等待验收'],passed:['done','验收通过 · 待手动合回'],
+  const [tone,label]=({checking:['review',w.reworkCount?'等待复验':'等待验收'],passed:['done',w.workspace==='read-only'?'已验收':'验收通过 · 待手动合回'],
     applied:['done',w.worktreeDiscarded?'已合回 · 副本已清理':'已合回'],discarded:['idle','工作树已丢弃'],reworking:w.status==='done'?['review','等待复验']:['busy','返工中'],
     blocked:['bad','验收受阻']})[stage]||['info','等待交付'];
   const card=element('div','reviewCard tone-'+tone),head=element('div','reviewHead');
@@ -1424,7 +1424,11 @@ async function exportReplay(){
       }
     }
     const file=writer.finish(),link=document.createElement('a');
-    link.href=URL.createObjectURL(file);link.download='Swarm-'+(focus?'追踪-'+focus:'任务复盘')+'-'+speed+'x.gif';
+    link.download='Swarm-'+(focus?'追踪-'+focus:'任务复盘')+'-'+speed+'x.gif';
+    if(globalThis.swarmBridge){
+      await globalThis.swarmBridge.download(file,link.download);toast('已提交回放下载');return;
+    }
+    link.href=URL.createObjectURL(file);
     document.body.append(link);link.click();link.remove();
     setTimeout(()=>URL.revokeObjectURL(link.href),30000);toast('已导出'+(stride>1?'摘要':'')+'回放');
   }finally{exporting=false;$('export').textContent='↓ 下载 GIF';render();}
