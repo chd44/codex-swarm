@@ -1,4 +1,4 @@
-name: Windows 10 x64 offline desktop acceptance
+name: Native write verification
 on:
   push:
     branches:
@@ -7,12 +7,74 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: guest-350-${{ github.ref }}
+  group: native-350-${{ github.ref }}
   cancel-in-progress: false
 jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, ubuntu-24.04]
+        python: ['3.11', '3.14']
+        arch: [x64]
+        include:
+          - {os: windows-11-arm, python: '3.11', arch: arm64}
+          - {os: windows-11-arm, python: '3.14', arch: arm64}
+          - {os: windows-11-arm, python: '3.14', arch: x64}
+    name: ${{ matrix.os }} / ${{ matrix.arch }} / Python ${{ matrix.python }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          architecture: ${{ matrix.arch }}
+          package-manager-cache: false
+      - uses: actions/setup-python@v6
+        id: companion
+        if: matrix.os == 'windows-11-arm' && matrix.arch == 'x64'
+        with:
+          python-version: ${{ matrix.python }}
+          architecture: arm64
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+          architecture: ${{ matrix.arch }}
+      - name: Check architecture and runtimes
+        run: |
+          python -IB -c "import platform,sys; print(platform.platform(),platform.machine(),sys.version); assert sys.maxsize > 2**32 and (sys.platform=='win32' or platform.machine()=='x86_64')"
+          node --version
+          git --version
+      - name: Verify as a standard Windows user with its own profile
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          SWARM_ARM64_PYTHON: ${{ steps.companion.outputs.python-path }}
+        run: ./.github/ci/windows-standard.ps1 -Architecture ${{ matrix.arch }} -Target '${{ matrix.os == 'windows-11-arm' && '11' || 'Server' }}'
+      - name: Linux x64 package and native policy
+        if: runner.os == 'Linux'
+        run: |
+          uname -sm
+          python -IB scripts/swarm.py --check-isolation
+          python -IB tests/package-check.py
+          python -IB tests/check.py --require-write
+      - name: Linux x64 history, permissions, recovery and integration
+        if: runner.os == 'Linux'
+        run: |
+          python -IB tests/console/cli.test.py
+          python -IB tests/console/permissions.py
+          python -IB tests/console/failures.py
+          python -IB tests/console/pipeline.py
+
+  # Only an expressly requested evaluation run on the designated test branch
+  # may install this time-limited edition. Never start a VM on a pull request.
+  # A normal regression run does not create or activate a Windows 10 guest.
   windows-10:
     name: Windows 10 Enterprise 22H2 / x64 / Python 3.11 and 3.14
-    if: github.repository == 'chd44/codex-swarm' && github.ref == 'refs/heads/ci/native-350-20261229' && github.event_name == 'push' && contains(github.event.head_commit.message, '[win10-eval]')
+    if: github.actor == 'chd44' && github.repository == 'chd44/codex-swarm' && github.ref == 'refs/heads/ci/native-350-20261229' && github.event_name == 'push' && contains(github.event.head_commit.message, '[win10-eval]')
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:

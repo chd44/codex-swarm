@@ -10,7 +10,7 @@
 
 | 系统 | 写入验收条件 | 实测范围 |
 | --- | --- | --- |
-| Windows 原生 | 普通账户，本地固定 NTFS 磁盘，标准 CPython，Git for Windows，系统支持受限应用容器与任务对象。无需 WSL | Windows Server 2025 x64 的 [Python 3.11 和 3.14 离线写入](https://github.com/chd44/codex-swarm/actions/runs/52516674400)已通过。[Windows 11 企业版 ARM64](https://github.com/chd44/codex-swarm/actions/runs/52518639301/job/162482132963) 也通过原生验收。真实桌面接入待验 |
+| Windows 原生 | 普通账户，本地固定 NTFS 磁盘，标准 CPython，Git for Windows，系统支持受限应用容器与任务对象。无需 WSL | [Windows 10 企业版 22H2 x64](https://github.com/chd44/codex-swarm/actions/runs/52539023451) 和 [Windows 11 企业版 ARM64、Windows Server 2025 x64](https://github.com/chd44/codex-swarm/actions/runs/52523296442) 的 Python 3.11 和 3.14 均通过离线写入。Windows 11 x64 硬件和真实桌面接入待验 |
 | Linux | 64 位 ARM 或 x86，内核开放 Landlock ABI 3 以上，提供 libseccomp.so.2 和 /proc | Ubuntu 24.04 ARM64 及 [x86-64](https://github.com/chd44/codex-swarm/actions/runs/52511819043) 已实测。真实桌面侧栏待验 |
 | macOS | 允许启动系统受限进程 | 本地回归与系统权限检查 |
 
@@ -22,6 +22,8 @@ python -IB tests/check.py --require-write
 ~~~
 
 第一条会用临时文件检查读写边界、网络和子进程限制。看到 available 为 true 才表示这台机器的隔离自检通过。第二条在临时 Git 项目中执行完整流程，包含故意的失败情形，不调用真实模型。自检失败时仍可用只读协作、历史与回放。不要关闭系统保护来强行验收。
+
+Windows 10 测试在临时虚拟机内完成。微软评估许可核验通过后，先断开外网，再以普通账户运行。系统和软件测试结果仅覆盖表中环境。
 
 Windows 11 ARM64 推荐使用原生 ARM64 的 Python 和 Node.js。[x64 调用端配合 ARM64 隔离检查](https://github.com/chd44/codex-swarm/actions/runs/52520653535/job/162488968644)也已验证。若需要从 x64 Python 启动，请另外准备相同主、次版本的可信 ARM64 CPython。例如 x64 Python 3.14 搭配 ARM64 Python 3.14。在 PowerShell 中把下方路径换成实际的 ARM64 解释器路径，再运行上方自检。只需为本次终端设置，原生环境无须设置。
 
