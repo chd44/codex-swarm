@@ -47,7 +47,7 @@ try {
     Invoke-TestStep 'Python identity' { & $Python -IB -c "import platform,sys; print(platform.machine(),sys.version); assert sys.platform=='win32' and platform.machine().lower() in ('amd64','x86_64')" }
     $failures = @()
     $checks = [ordered]@{
-        probe = { & $Python -IBS .github/ci/loader-check.py --probe }
+        probe = { & $Python -IBS skills/codex-swarm/scripts/windows_guard.py --probe }
 
     }
     foreach ($key in $checks.Keys) {

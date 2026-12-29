@@ -7,7 +7,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: loader-350-${{ github.ref }}
+  group: runtime-350-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   native:
@@ -35,15 +35,6 @@ jobs:
           python -IB -c "import platform,sys; print(platform.platform(),platform.machine(),sys.version); assert platform.machine().lower() in ('amd64','x86_64') and sys.maxsize > 2**32"
           node --version
           git --version
-      - name: Build the temporary loader diagnostic
-        shell: cmd
-        run: |
-          set VSCMD_SKIP_SENDTELEMETRY=1
-          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VS=%%i"
-          call "%VS%\Common7\Tools\VsDevCmd.bat" -no_logo -arch=x64 -host_arch=x64
-          cl /nologo /MT /O1 /DPYVER=%PYVER% .github\ci\loader-check.c /Fe:loader-check.exe /link /MANIFEST:NO
-        env:
-          PYVER: ${{ matrix.python == '3.11' && '311' || '314' }}
       - name: Verify as a standard Windows user with its own profile
         if: runner.os == 'Windows'
         shell: pwsh

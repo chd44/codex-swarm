@@ -331,6 +331,65 @@ class CopyBudget:
             raise RuntimeError('directory changed while isolating input')
 
 
+def stage_runtime_manifest(dll):
+    # Only the new, private staging copy is touched. The original interpreter
+    # and its application manifest stay intact. CPython duplicates its
+    # application manifest on the core DLL, where a second static SxS
+    # activation can fail inside the zero-capability container.
+    kernel = C.WinDLL('kernel32', use_last_error=True)
+    load = bind(kernel, 'LoadLibraryExW', HANDLE, W.LPCWSTR, HANDLE, DWORD)
+    free = bind(kernel, 'FreeLibrary', W.BOOL, HANDLE)
+    find = bind(kernel, 'FindResourceW', HANDLE, HANDLE, PTR, PTR)
+    load_resource = bind(kernel, 'LoadResource', HANDLE, HANDLE, HANDLE)
+    lock = bind(kernel, 'LockResource', PTR, HANDLE)
+    size = bind(kernel, 'SizeofResource', DWORD, HANDLE, HANDLE)
+    callback = C.WINFUNCTYPE(W.BOOL, HANDLE, PTR, PTR, W.WORD, SIZE)
+    languages = bind(kernel, 'EnumResourceLanguagesW', W.BOOL, HANDLE, PTR, PTR, callback, SIZE)
+    begin = bind(kernel, 'BeginUpdateResourceW', HANDLE, W.LPCWSTR, W.BOOL)
+    update = bind(kernel, 'UpdateResourceW', W.BOOL, HANDLE, PTR, PTR, W.WORD, PTR, DWORD)
+    end = bind(kernel, 'EndUpdateResourceW', W.BOOL, HANDLE, W.BOOL)
+
+    def read(path, resource):
+        module = require(load(str(path), None, 0x40), 'open staged manifest as data')
+        try:
+            entry = find(module, resource, 24)
+            if not entry:
+                if C.get_last_error() in (1813, 1814):
+                    return None, []
+                require(False, 'find staged manifest')
+            length = require(size(module, entry), 'manifest length')
+            if length > 65536:
+                raise RuntimeError('unexpectedly large runtime manifest')
+            pointer = require(lock(require(load_resource(module, entry), 'read manifest')), 'manifest')
+            langs = []
+            def collect(_, typ, name, language, arg):
+                langs.append(language)
+                return True
+            require(languages(module, 24, resource, callback(collect), 0), 'manifest languages')
+            return C.string_at(pointer, length), langs
+        finally:
+            free(module)
+
+    manifest, langs = read(dll, 2)
+    if manifest is None:
+        return
+    primary, _ = read(dll.with_name('python.exe'), 1)
+    print('Runtime manifest', len(manifest), langs, hashlib.sha256(manifest).hexdigest(),
+          'process manifest', len(primary or b''), primary == manifest, file=sys.stderr)
+    if not primary or len(langs) != 1 or read(dll, 3)[0] is not None:
+        raise RuntimeError('unrecognized CPython runtime manifests')
+    handle = require(begin(str(dll), False), 'prepare private runtime resources')
+    try:
+        require(update(handle, 24, 3, langs[0], manifest, len(manifest)), 'preserve optional manifest')
+        require(update(handle, 24, 2, langs[0], None, 0), 'use process manifest for static imports')
+    except BaseException:
+        end(handle, True)
+        raise
+    require(end(handle, False), 'finish private runtime resources')
+    if read(dll, 2)[0] is not None or read(dll, 3) != (manifest, langs):
+        raise RuntimeError('unexpected staged manifest data')
+
+
 def copy_runtime(destination, deadline):
     if sys.implementation.name != 'cpython' or sys.version_info < (3, 11):
         raise RuntimeError('a local CPython 3.11 or newer installation is required')
@@ -343,6 +402,7 @@ def copy_runtime(destination, deadline):
     destination.mkdir()
     for name in ('python.exe', 'python3.dll', version + '.dll'):
         budget.copy(base / name, destination / name, set())
+    stage_runtime_manifest(destination / (version + '.dll'))
     for item in base.glob('vcruntime*.dll'):
         budget.copy(item, destination / item.name, set())
     library = base / 'Lib'
