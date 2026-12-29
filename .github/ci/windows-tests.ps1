@@ -47,7 +47,7 @@ try {
     Invoke-TestStep 'Python identity' { & $Python -IB -c "import platform,sys; print(platform.machine(),sys.version); assert sys.platform=='win32' and platform.machine().lower() in ('amd64','x86_64')" }
     $failures = @()
     $checks = [ordered]@{
-        nativeGuard = { & $Python -IBS tests/windows-guard.py }
+        probe = { & $Python -IBS skills/codex-swarm/scripts/windows_guard.py --probe }
         trees = { & $Node --test tests/worktrees-portable.test.mjs }
     }
     foreach ($key in $checks.Keys) {
