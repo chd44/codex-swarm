@@ -1,6 +1,4 @@
 """Trusted bootstrap for the staged, suspended AppContainer interpreter."""
-import sys
-print("bootstrap",file=sys.stderr,flush=True)
 import ctypes
 from ctypes import wintypes
 import hashlib
@@ -62,7 +60,6 @@ def read_git_metadata(path):
 
 
 def probe(request, root):
-    print("probe",file=sys.stderr,flush=True)
     witness = Path(request['witness'])
     external = Path(request['external'])
     original = Path(request['original'])
@@ -75,20 +72,16 @@ def probe(request, root):
     for access, label in ((0x10000, 'delete staged file'), (0x40000, 'change staged DACL'),
                           (0x80000, 'change staged ownership')):
         must_deny(lambda: check_native_write_access(witness, access), label)
-    print("outer",file=sys.stderr,flush=True)
     must_deny(external.read_bytes, 'read unshared file')
     must_deny(lambda: open_read_write(external), 'write unshared file')
     must_deny(lambda: list_directory(original), 'list original snapshot')
     if request['has_git']:
         read_git_metadata(original / '.git')
-    print("profile",file=sys.stderr,flush=True)
     for directory in {Path(p) for p in request['profile']}:
         must_deny(lambda: (directory / write_test).mkdir(), 'write container profile')
-    print("child",file=sys.stderr,flush=True)
     must_deny(lambda: subprocess.run([sys.executable, '-IBS', '-c', 'pass'], timeout=2, check=False),
               'create child process', (5, 367, 1260, 1655, 1816))
 
-    print("network",file=sys.stderr,flush=True)
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as connection:
         connection.settimeout(1)
         must_deny(lambda: connection.connect(('127.0.0.1', request['port'])),
@@ -152,7 +145,6 @@ def main():
     request = json.loads(Path(config).read_bytes())
     root = Path(request['root'])
     probe(request, root)
-    print("ready",file=sys.stderr,flush=True)
     data, filename = prepare_execution(request, root)
     sys.stdout.reconfigure(newline='\n')
     sys.stderr.reconfigure(newline='\n')

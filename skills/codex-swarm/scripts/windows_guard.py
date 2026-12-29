@@ -403,9 +403,7 @@ def pipe(api, stack, child_reads=False):
 
 
 def read_output(api, process, streams):
-    started = time.monotonic()
-    deadline = started + 20
-    ready = False
+    deadline = time.monotonic() + 8
     outputs = [bytearray() for _ in streams]
     while True:
         state = api.wait(process, 0)
@@ -414,7 +412,7 @@ def read_output(api, process, streams):
         for handle, output, limit in zip(streams, outputs, OUTPUT_LIMITS):
             while True:
                 if time.monotonic() > deadline:
-                    raise RuntimeError(f'isolated process exceeded its time limit; startup={bytes(outputs[1][:500]) if not ready else None!r}')
+                    raise RuntimeError('isolated process exceeded its time limit')
                 available = DWORD()
                 if not api.peek(handle, None, 0, None, C.byref(available), None):
                     if C.get_last_error() in (109, 232):  # Closed pipe.
@@ -428,11 +426,7 @@ def read_output(api, process, streams):
                 output.extend(block.raw[:count.value])
                 if len(output) > limit:
                     raise RuntimeError('isolated process exceeded its output limit')
-        if not ready and outputs[2].startswith(READY):
-            ready = True
-            deadline = min(deadline, time.monotonic() + 8)
         if state == 0:
-            print('Worker seconds', round(time.monotonic()-started, 2), file=sys.stderr)
             status = DWORD()
             require(api.exit_code(process, C.byref(status)), 'GetExitCodeProcess')
             return status.value, *(bytes(out) for out in outputs)
@@ -578,9 +572,11 @@ def launch(api, sid, executable, worker, config, root, host, name):
         api.set_error_mode(old_mode | 0x8003)
         stack.callback(api.set_error_mode, old_mode)
         process = ProcessInformation()
-        # SUSPENDED | UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT | NO_WINDOW
+        # SUSPENDED | UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT | DETACHED_PROCESS
+        # All I/O uses the explicit pipe handles. A hidden console would need
+        # another process in the single-process job on some Windows hosts.
         require(api.create_process(str(executable), command, None, None, True,
-                                   0x08080404, env_block, str(executable.parent),
+                                   0x0008040C, env_block, str(executable.parent),
                                    C.byref(startup), C.byref(process)), 'CreateProcessW LPAC')
         stack.callback(api.close, process.hProcess)
         stack.callback(api.close, process.hThread)
@@ -619,8 +615,7 @@ def run():
     original = Path.cwd().resolve(strict=True)
     api = Windows()
     api.ntfs(original)
-    start = time.monotonic()
-    deadline = start + 24
+    deadline = time.monotonic() + 24
     with ExitStack() as stack:
         host_token = api.token(api.current_process(), stack)
         info = api.token_data(host_token, 1)  # TokenUser.
@@ -686,7 +681,6 @@ def run():
         if time.monotonic() > deadline:
             raise RuntimeError('isolated copy exceeded preparation limit')
 
-        print('Preparation seconds', round(time.monotonic()-start,2), file=sys.stderr,flush=True)
         status, out, err, diagnostic = launch(api, sid, runtime, worker, config, root, host, name)
         if not diagnostic.startswith(READY):
             raise RuntimeError(f'Windows isolation self-test failed (exit 0x{status:08x}): ' + err.decode('utf-8', 'replace')[-1300:])
