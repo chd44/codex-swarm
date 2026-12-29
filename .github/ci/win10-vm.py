@@ -1,13 +1,10 @@
 """Boot only our transient test disk. Keep the offline guest away from the host."""
 from pathlib import Path
-import grp
 import os
-import pwd
 import re
 import signal
 import socket
 import subprocess
-import sys
 import time
 
 
@@ -39,13 +36,9 @@ def main():
             Path.cwd().parent != Path(os.environ["RUNNER_TEMP"]).resolve() or
             not Path.cwd().name.startswith("swarm-win10.")):
         raise RuntimeError("Disposable runner directory required")
-    prefix = []
-    if not os.access("/dev/kvm", os.R_OK | os.W_OK):
-        group = grp.getgrgid(os.stat("/dev/kvm").st_gid).gr_name
-        if group != "kvm":
-            raise RuntimeError("Unexpected /dev/kvm group")
-        prefix = ["sudo", "-n", "-u", pwd.getpwuid(os.getuid()).pw_name, "-g", group, "--"]
-    args = prefix + [
+    if not os.access("/dev/kvm", os.R_OK | os.W_OK) or os.geteuid() == 0:
+        raise RuntimeError("Run QEMU as the regular runner with KVM access")
+    args = [
         "qemu-system-x86_64", "-machine", "pc,accel=kvm", "-cpu", "host",
         "-smp", "4", "-m", "6656", "-nic", "none", "-display", "none", "-vga", "std",
         "-smbios", "type=1,manufacturer=QEMU,product=SwarmWin10Test",

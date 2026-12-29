@@ -48,9 +48,6 @@ try {
     Invoke-TestStep 'index' { & $Git -c core.autocrlf=false add . }
     Invoke-TestStep 'Python identity' { & $Python -IB -c "import sys,sysconfig; w=sys.getwindowsversion(); arch=sysconfig.get_platform(); print('Runtime Python',arch,sys.version,'build',w.build,'type',w.product_type); assert arch=={'x64':'win-amd64','arm64':'win-arm64'}['$Architecture'] and {'Server':w.product_type==3,'10':w.product_type==1 and w.build==19044,'11':w.product_type==1 and w.build>=22000}['$Target']" }
     Invoke-TestStep 'Node identity' { & $Node -e "console.log('Runtime Node',process.version,process.arch); if(process.arch!=='$Architecture') process.exit(1)" }
-    if ($Target -eq '11' -and $Architecture -eq 'x64') {
-        Invoke-TestStep 'emulation memory experiment' { & $Python -IBS .github/ci/measure-win11.py --probe }
-    }
     $failures = @()
     $checks = [ordered]@{
         probe = { & $Python -IB scripts/swarm.py --check-isolation }

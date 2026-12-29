@@ -10,11 +10,20 @@ umask 077
 repo=$(pwd)
 temp=$(mktemp -d "$RUNNER_TEMP/swarm-win10.XXXXXXXX")
 cleanup() {
+    if [[ -f "$temp/kvm.acl" ]]; then
+        sudo -n setfacl --restore="$temp/kvm.acl" || echo 'Could not restore temporary KVM device ACL' >&2
+    fi
     rm -rf -- "$temp"
     test ! -e "$temp"
     echo 'Guest temporary media and disk removed'
 }
 trap cleanup EXIT
+# Grant this runner access to its own ephemeral KVM device for the job.
+if ! [[ -r /dev/kvm && -w /dev/kvm ]]; then
+    getfacl --absolute-names /dev/kvm > "$temp/kvm.acl"
+    sudo -n setfacl -m "u:$(id -u):rw" /dev/kvm
+fi
+python3 -c 'import fcntl,os; f=os.open("/dev/kvm",os.O_RDWR); os.close(fcntl.ioctl(f,0xae01)); print("KVM ready as non-admin")'
 mkdir "$temp/seed"
 git archive --format=zip -o "$temp/seed/source.zip" HEAD
 git rev-parse HEAD
