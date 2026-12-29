@@ -1,15 +1,23 @@
 # Run only from the mounted test DVD on the disposable Windows guest.
 # Windows PowerShell 5.1 provisions the guest; the bundled pwsh runs the tests.
 $ErrorActionPreference = 'Stop'
-$port = $null
-
-function Write-GuestSerial([string]$Message) {
-    if ($null -ne $port -and $port.IsOpen) {
-        $port.WriteLine($Message)
-    } else {
-        Write-Host $Message
-    }
+if ($env:USERNAME -ine 'SwarmSetup' -or $env:COMPUTERNAME -ine 'SWARMTEST') { exit 1 }
+$discRoot = [IO.DriveInfo]::GetDrives() | Where-Object {
+    $_.IsReady -and $_.VolumeLabel -eq 'SWARMLOG' -and $_.DriveType -eq 'Fixed'
+} | Select-Object -First 1
+if (-not $discRoot) { throw 'Dedicated result disk missing' }
+$file = Join-Path $discRoot.RootDirectory.FullName 'RESULT.BIN'
+if ((Get-Item -LiteralPath $file).Length -ne 65536) { throw 'Invalid result disk' }
+$stream = [IO.FileStream]::new($file, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::Read, 4096, [IO.FileOptions]::WriteThrough)
+$magic = [byte[]]::new(20)
+if ($stream.Read($magic,0,20) -ne 20 -or [Text.Encoding]::ASCII.GetString($magic).Trim() -cne 'SWARM-RESULT-DISK-1') { throw 'Incorrect result marker' }
+function Write-GuestResult([string]$Message) {
+    $data = [Text.Encoding]::ASCII.GetBytes($Message + [char]10)
+    if ($stream.Position + $data.Length -gt 65536) { throw 'Result limit exceeded' }
+    $stream.Write($data, 0, $data.Length)
+    $stream.Flush($true)
 }
+Write-GuestResult 'Win10 PowerShell bootstrap'
 
 function Invoke-GuestRound([string]$Version, [string]$Suffix) {
     $stage = 'install'
@@ -19,7 +27,7 @@ function Invoke-GuestRound([string]$Version, [string]$Suffix) {
     $work = Join-Path $toolRoot "r$Suffix"
     $pythonDirectory = Join-Path $toolRoot "py$Suffix"
     $python = Join-Path $pythonDirectory 'python.exe'
-    Write-GuestSerial "Python $Version INSTALL"
+    Write-GuestResult "Python $Version INSTALL"
     try {
         $installer = Join-Path $PSScriptRoot "py$Suffix.exe"
         $installerLog = Join-Path $toolRoot "tmp\py$Suffix.log"
@@ -32,7 +40,7 @@ function Invoke-GuestRound([string]$Version, [string]$Suffix) {
         )
         $setup = Start-Process -FilePath $installer -WorkingDirectory $tmp -ArgumentList $installArgs -Wait -PassThru
         if ($setup.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $python -PathType Leaf)) {
-            Write-GuestSerial "Python $Version installer exit=$($setup.ExitCode)"
+            Write-GuestResult "Python $Version installer exit=$($setup.ExitCode)"
             throw 'Python installation failed'
         }
 
@@ -52,7 +60,7 @@ function Invoke-GuestRound([string]$Version, [string]$Suffix) {
         if ($LASTEXITCODE -ne 0) { throw 'Cannot grant access to the test directory' }
 
         $stage = 'tests'
-        Write-GuestSerial "Python $Version TEST"
+        Write-GuestResult "Python $Version TEST"
         $credential = [pscredential]::new("$env:COMPUTERNAME\$user", $password)
         $arguments = @(
             '-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'RemoteSigned',
@@ -65,7 +73,7 @@ function Invoke-GuestRound([string]$Version, [string]$Suffix) {
 
         $log = Join-Path $work 'results.txt'
         if (-not (Test-Path -LiteralPath $log -PathType Leaf)) {
-            Write-GuestSerial "Python $Version tests exit=$($process.ExitCode) log=missing"
+            Write-GuestResult "Python $Version tests exit=$($process.ExitCode) log=missing"
             throw 'Test log missing'
         }
         $lines = @(Get-Content -LiteralPath $log -Encoding UTF8)
@@ -73,7 +81,7 @@ function Invoke-GuestRound([string]$Version, [string]$Suffix) {
         foreach ($line in $lines) {
             if ($line -match '^(Runtime |PASS |Checking |Desktop |# (tests|pass|fail|skipped) |Windows AppContainer |OK|Ran \d+ tests|not ok |[A-Za-z]+Error: |[A-Za-z]+Exception: |\{"platform"|READ-ONLY)') {
                 $clean = ($line.Replace($user, 'fixture') -replace '[A-Za-z]:\\\S+', '[path]') -replace '[^\x20-\x7e]', '?'
-                Write-GuestSerial "Python $Version $($clean.Substring(0,[Math]::Min(330,$clean.Length)))"
+                Write-GuestResult "Python $Version $($clean.Substring(0,[Math]::Min(330,$clean.Length)))"
             }
         }
         $allChecksStarted = $true
@@ -84,10 +92,10 @@ function Invoke-GuestRound([string]$Version, [string]$Suffix) {
         $pythonConfirmed = [bool]($lines -cmatch $expectedRuntime)
         foreach ($check in @('probe', 'package', 'native')) {
             if ($lines -cmatch ('^' + $check + ' returned -?[0-9]+$')) {
-                Write-GuestSerial "Python $Version failed $check"
+                Write-GuestResult "Python $Version failed $check"
             }
         }
-        Write-GuestSerial "Python $Version tests exit=$($process.ExitCode) runtime=$pythonConfirmed"
+        Write-GuestResult "Python $Version tests exit=$($process.ExitCode) runtime=$pythonConfirmed"
         if ($process.ExitCode -ne 0 -or -not $pythonConfirmed -or -not $allChecksStarted -or
             $lines -cnotcontains 'Windows standard account, target=10 runtime=x64 administrator=false' -or
             $lines -cnotcontains 'PASS standard Windows account') {
@@ -101,7 +109,7 @@ function Invoke-GuestRound([string]$Version, [string]$Suffix) {
         }
         $roundPassed = $true
     } catch {
-        Write-GuestSerial "Python $Version error=$stage line=$($_.InvocationInfo.ScriptLineNumber) type=$($_.Exception.GetType().Name)"
+        Write-GuestResult "Python $Version error=$stage line=$($_.InvocationInfo.ScriptLineNumber) type=$($_.Exception.GetType().Name)"
     } finally {
         if ($account) {
             try {
@@ -109,15 +117,15 @@ function Invoke-GuestRound([string]$Version, [string]$Suffix) {
                 Remove-LocalUser -SID $account.SID
             } catch {
                 $roundPassed = $false
-                Write-GuestSerial "Python $Version error=account-cleanup"
+                Write-GuestResult "Python $Version error=account-cleanup"
             }
         }
         if ($password) { $password.Dispose() }
     }
     if ($roundPassed) {
-        Write-GuestSerial "Python $Version PASS"
+        Write-GuestResult "Python $Version PASS"
     } else {
-        Write-GuestSerial "Python $Version FAIL"
+        Write-GuestResult "Python $Version FAIL"
     }
     return $roundPassed
 }
@@ -129,14 +137,17 @@ try {
     $hardware = Get-CimInstance Win32_ComputerSystemProduct
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
     $principal = [Security.Principal.WindowsPrincipal]::new($identity)
+    Write-GuestResult "Guest identity dvd=$($disc.DriveType -eq 5) label=$($disc.VolumeName -eq 'SWARMTEST') product=$($hardware.Name -eq 'SwarmWin10Test') user=$($identity.Name -ieq ($env:COMPUTERNAME+'\SwarmSetup')) admin=$($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))"
     if ($disc.DriveType -ne 5 -or $disc.VolumeName -cne 'SWARMTEST' -or
         $hardware.Name -cne 'SwarmWin10Test' -or $identity.Name -ine "$env:COMPUTERNAME\SwarmSetup" -or
         -not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
         throw 'Disposable guest markers are missing'
     }
 } catch {
-    # Avoid touching a serial device before all disposable-guest markers match.
-    throw 'Transient guest did not match the expected configuration'
+    Write-GuestResult "Guest identity failed at $($_.InvocationInfo.ScriptLineNumber)"
+    Write-GuestResult 'SWARM_WIN10_FAIL'
+    $stream.Dispose()
+    exit 1
 }
 
 $passed = $false
@@ -144,12 +155,7 @@ $stage = 'serial'
 $previousTemp = $env:TEMP
 $previousTmp = $env:TMP
 try {
-    $port = [System.IO.Ports.SerialPort]::new('COM1', 115200)
-    $port.Encoding = [Text.Encoding]::ASCII
-    $port.NewLine = "`r`n"
-    $port.WriteTimeout = 5000
-    $port.Open()
-    Write-GuestSerial 'Win10 guest START'
+    Write-GuestResult 'Win10 guest START'
 
     $stage = 'guest-identity'
     $os = Get-CimInstance Win32_OperatingSystem
@@ -160,7 +166,7 @@ try {
         $env:PROCESSOR_ARCHITECTURE -cne 'AMD64' -or -not [Environment]::Is64BitProcess) {
         throw 'Expected a Windows 10 Enterprise 22H2 19045 x64 guest'
     }
-    Write-GuestSerial 'Win10 Enterprise 22H2 build=19045 productType=1 architecture=AMD64'
+    Write-GuestResult 'Win10 Enterprise 22H2 build=19045 productType=1 architecture=AMD64'
 
     $stage = 'evaluation'
     function Read-Evaluation {
@@ -170,10 +176,10 @@ try {
         return $rows[0]
     }
     $license = Read-Evaluation
-    Write-GuestSerial "Windows evaluation initial status=$($license.LicenseStatus)"
+    Write-GuestResult "Windows evaluation initial status=$($license.LicenseStatus)"
     if ($license.LicenseStatus -ne 1) {
         $stage = 'activation'
-        Write-GuestSerial 'SWARM_REQUEST_ACTIVATION'
+        Write-GuestResult 'SWARM_REQUEST_ACTIVATION'
         try {
             for ($i=0; $i -lt 25; $i++) {
                 Start-Sleep -Seconds 2
@@ -185,15 +191,15 @@ try {
                 # Only Windows' built-in activation using the installed evaluation.
                 $out = & "$env:WINDIR\System32\cscript.exe" //Nologo "$env:WINDIR\System32\slmgr.vbs" /ato $license.ID 2>&1
                 if (($out -join ' ') -match '0x[0-9a-fA-F]{8}') {
-                    Write-GuestSerial "Activation response $($Matches[0])"
+                    Write-GuestResult "Activation response $($Matches[0])"
                 }
                 Start-Sleep -Seconds 4
             }
         } finally {
-            Write-GuestSerial 'SWARM_DISCONNECT'
+            Write-GuestResult 'SWARM_DISCONNECT'
         }
     } else {
-        Write-GuestSerial 'SWARM_DISCONNECT'
+        Write-GuestResult 'SWARM_DISCONNECT'
     }
     $stage = 'disconnect'
     Start-Sleep -Seconds 5
@@ -201,12 +207,12 @@ try {
     Start-Sleep -Seconds 3
     if (Get-NetAdapter | Where-Object Status -eq 'Up') { throw 'Guest networking still active' }
     if (Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue) { throw 'Guest default route is still present' }
-    Write-GuestSerial 'Windows network disconnected'
+    Write-GuestResult 'Windows network disconnected'
     $stage = 'license-check'
     $license = Read-Evaluation
-    Write-GuestSerial "Windows evaluation final status=$($license.LicenseStatus) reason=$('0x{0:X8}' -f $license.LicenseStatusReason)"
+    Write-GuestResult "Windows evaluation final status=$($license.LicenseStatus) reason=$('0x{0:X8}' -f $license.LicenseStatusReason)"
     if ($license.LicenseStatus -ne 1) { throw 'No active Windows evaluation license' }
-    Write-GuestSerial 'PASS Windows evaluation licensed and offline'
+    Write-GuestResult 'PASS Windows evaluation licensed and offline'
     $stage = 'stage-tools'
     $toolRoot = 'C:\SwarmTools'
     if (Test-Path -LiteralPath $toolRoot) { throw 'The test root already exists' }
@@ -235,15 +241,15 @@ try {
     $passed314 = Invoke-GuestRound '3.14' '314'
     $passed = $passed311 -and $passed314
 } catch {
-    Write-GuestSerial "Win10 guest error=$stage line=$($_.InvocationInfo.ScriptLineNumber) type=$($_.Exception.GetType().Name)"
+    Write-GuestResult "Win10 guest error=$stage line=$($_.InvocationInfo.ScriptLineNumber) type=$($_.Exception.GetType().Name)"
 } finally {
     $env:TEMP = $previousTemp
     $env:TMP = $previousTmp
     try {
-        if ($passed) { Write-GuestSerial 'SWARM_WIN10_PASS' }
-        else { Write-GuestSerial 'SWARM_WIN10_FAIL' }
+        if ($passed) { Write-GuestResult 'SWARM_WIN10_PASS' }
+        else { Write-GuestResult 'SWARM_WIN10_FAIL' }
     } finally {
-        if ($port) { $port.Dispose() }
+        $stream.Dispose()
     }
 }
 if ($passed) { exit 0 }

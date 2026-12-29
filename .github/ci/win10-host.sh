@@ -42,6 +42,22 @@ s = Path(sys.argv[1]).read_text()
 assert s.count('__TEMPORARY__') == 2
 Path('seed/Autounattend.xml').write_text(s.replace('__TEMPORARY__', 'Z9!a' + secrets.token_hex(20)))
 PY
+# Preallocated output file on a private drive. No guest filesystem is mounted on the host.
+truncate -s 64M status.raw
+echo 'start=2048, type=6' | sfdisk --quiet status.raw
+mkfs.fat -F 16 -h 2048 -n SWARMLOG --offset=2048 status.raw
+printf 'SWARM-RESULT-DISK-1\n' >result.bin
+truncate -s 65536 result.bin
+mcopy -i status.raw@@1048576 result.bin ::RESULT.BIN
+cat > seed/swarm.cmd <<'CMD'
+@echo off
+echo SWARM_BOOT_CMD>COM1
+if /i not "%USERNAME%"=="SwarmSetup" exit /b 1
+if /i not "%COMPUTERNAME%"=="SWARMTEST" exit /b 1
+C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "%~dp0win10-guest.ps1" >C:\swarm-setup.log 2>&1
+if errorlevel 1 echo SWARM_BOOT_ERROR>COM1
+CMD
+sed -i 's/$/\r/' seed/swarm.cmd
 genisoimage -quiet -iso-level 3 -J -joliet-long -R -V SWARMTEST -o tools.iso seed/
 qemu-img create -q -f qcow2 system.qcow2 48G
 # Scope the KVM group to this non-root process. Do not change device ACLs

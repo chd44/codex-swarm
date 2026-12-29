@@ -59,6 +59,7 @@ def main():
         "-device", "e1000,id=guestnic,netdev=private", "-display", "none", "-vga", "std",
         "-smbios", "type=1,manufacturer=QEMU,product=SwarmWin10Test",
         "-drive", "file=system.qcow2,index=0,if=ide,format=qcow2,cache=writeback",
+        "-drive", "file=status.raw,index=1,if=ide,format=raw,cache=writethrough",
         "-drive", "file=windows.iso,index=2,if=ide,media=cdrom,format=raw,readonly=on",
         "-drive", "file=tools.iso,index=3,if=ide,media=cdrom,format=raw,readonly=on",
         "-boot", "order=c,once=d", "-qmp", "unix:vm.sock,server=on,wait=off",
@@ -78,6 +79,14 @@ def main():
             time.sleep(.1)
         network(False)
         monitor("cont")
+        marker = b"SWARM-RESULT-DISK-1\n"
+        assert len(marker) == 20
+        with open("status.raw", "rb") as disk:
+            initial = disk.read()
+        assert initial.count(marker) == 1
+        offset = initial.index(marker) + len(marker)
+        del initial
+        login_seen = False
         pos = 0
         connected = None
         disconnected = False
@@ -88,43 +97,49 @@ def main():
             if connected is not None and elapsed - connected > 200:
                 network(False)
                 raise TimeoutError("Official activation exceeded its time window")
-            if elapsed > 1800 or (elapsed > 700 and not pos) or (elapsed > 950 and not verified):
+            if elapsed > 1800 or (elapsed > 830 and not pos) or (elapsed > 950 and not verified):
                 raise TimeoutError("Guest setup or test did not finish")
-            if Path("serial.log").exists():
-                with open("serial.log", "rb") as stream:
-                    stream.seek(pos)
-                    for raw in stream:
-                        if not raw.endswith(b"\n"):
-                            break
-                        pos += len(raw)
-                        line = raw.decode("ascii", "replace").strip()
-                        if not line:
-                            continue
-                        print("Guest", line[:600], flush=True)
-                        if line == "SWARM_REQUEST_ACTIVATION":
-                            if connected is not None or disconnected or started_test:
-                                raise RuntimeError("Unexpected connection request")
-                            network(True)
-                            connected = elapsed
-                        if line == "SWARM_DISCONNECT":
-                            network(False)
-                            disconnected = True
-                            connected = None
-                        if line == "PASS Windows evaluation licensed and offline":
-                            if not disconnected:
-                                raise RuntimeError("Network disconnect not confirmed")
-                            verified = True
-                        if line.startswith("Python "):
-                            if not verified or connected is not None:
-                                raise RuntimeError("No proof of activation and disconnection")
-                            started_test = True
-                        if line == "SWARM_WIN10_FAIL":
-                            raise RuntimeError("Windows 10 guest test failed")
-                        if line == "SWARM_WIN10_PASS":
-                            if not verified or not started_test or connected is not None:
-                                raise RuntimeError("Missing guest evidence")
-                            print("PASS Windows 10 guest finished all checks", flush=True)
-                            return
+            if not login_seen and Path("serial.log").exists():
+                if b"SWARM_BOOT_CMD" in Path("serial.log").read_bytes():
+                    print("Guest login command started", flush=True)
+                    login_seen = True
+            with open("status.raw", "rb") as stream:
+                stream.seek(offset + pos)
+                lines = stream.read(65536 - len(marker) - pos).split(b"\0", 1)[0]
+                for raw in lines.splitlines(keepends=True):
+                    if not raw.endswith(b"\n"):
+                        break
+                    pos += len(raw)
+                    line = raw.decode("ascii", "replace").strip()
+                    if not line:
+                        continue
+                    print("Guest", line[:600], flush=True)
+                    if line == "SWARM_REQUEST_ACTIVATION":
+                        if connected is not None or disconnected or started_test:
+                            raise RuntimeError("Unexpected connection request")
+                        network(True)
+                        connected = elapsed
+                    if line == "SWARM_DISCONNECT":
+                        network(False)
+                        disconnected = True
+                        connected = None
+                    if line == "PASS Windows evaluation licensed and offline":
+                        if not disconnected:
+                            raise RuntimeError("Network disconnect not confirmed")
+                        verified = True
+                    if line.startswith("Python "):
+                        if not verified or connected is not None:
+                            raise RuntimeError("No proof of activation and disconnection")
+                        started_test = True
+                    if line == "SWARM_WIN10_FAIL":
+                        raise RuntimeError("Windows 10 guest test failed")
+                    if line == "SWARM_WIN10_PASS":
+                        if not verified or not started_test or connected is not None:
+                            raise RuntimeError("Missing guest evidence")
+                        print("PASS Windows 10 guest finished all checks", flush=True)
+                        return
+            if Path("serial.log").exists() and b"SWARM_BOOT_ERROR" in Path("serial.log").read_bytes():
+                raise RuntimeError("Guest bootstrap returned an error")
             if elapsed >= next_progress:
                 print("Guest elapsed seconds", elapsed, flush=True)
                 if not pos:

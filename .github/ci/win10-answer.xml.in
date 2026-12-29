@@ -56,7 +56,7 @@
       </AutoLogon>
       <FirstLogonCommands><SynchronousCommand wcm:action="add">
         <Order>1</Order><Description>Run offline desktop tests on the disposable guest</Description>
-        <CommandLine>powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -Command "$p=[IO.Ports.SerialPort]::new('COM1',115200); $p.Open(); $p.WriteLine('SWARM_SETUP_LOGIN'); $p.Close(); $p.Dispose(); try { $ErrorActionPreference='Stop'; $dvd=Get-CimInstance Win32_LogicalDisk -Filter 'DriveType = 5' | Where-Object VolumeName -eq 'SWARMTEST' | Select-Object -First 1; if (!$dvd) { throw 'DVD missing' }; &amp; ($dvd.DeviceID + '\win10-guest.ps1') } catch { $p=[IO.Ports.SerialPort]::new('COM1',115200); $p.Open(); $p.WriteLine('SWARM_START_ERROR ' + $_.Exception.GetType().Name + ' line ' + $_.InvocationInfo.ScriptLineNumber); $p.WriteLine('SWARM_WIN10_FAIL'); $p.Dispose() }"</CommandLine>
+        <CommandLine>C:\Windows\System32\cmd.exe /d /c "if exist D:\swarm.cmd call D:\swarm.cmd &amp; if exist E:\swarm.cmd call E:\swarm.cmd &amp; if exist F:\swarm.cmd call F:\swarm.cmd &amp; if exist G:\swarm.cmd call G:\swarm.cmd"</CommandLine>
       </SynchronousCommand></FirstLogonCommands>
     </component>
   </settings>
