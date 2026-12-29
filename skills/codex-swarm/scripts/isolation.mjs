@@ -15,6 +15,7 @@ const marker='restricted-v1\n';
 // local directory names in a public status message.
 function preflightFailure(text){
   const reasons=[
+    [/native ARM64 CPython|expected an ARM64 CPython|invalid ARM64 interpreter/i,'请使用 ARM64 原生 Python，或将 SWARM_ARM64_PYTHON 指向同版本 ARM64 python.exe 的绝对路径'],
     [/non-elevated account/i,'请用普通账户的非管理员终端运行'],
     [/local fixed volume|require NTFS/i,'请改用本机 NTFS 固定磁盘'],
     [/local CPython|standard local CPython|standard library unavailable/i,'需要本机标准 CPython 安装'],
@@ -33,7 +34,7 @@ function invoke(root,argv,input){
   const python=process.env.SWARM_GUARD_PYTHON;
   if(!backend||!path.isAbsolute(python||'')||!fs.statSync(python,{throwIfNoEntry:false})?.isFile())
     throw Error('无可用的隔离解释器');
-  const env=windows?Object.fromEntries(['SystemRoot','WINDIR','TEMP','TMP','USERPROFILE','LOCALAPPDATA'].filter(k=>process.env[k]).map(k=>[k,process.env[k]])):
+  const env=windows?Object.fromEntries(['SystemRoot','WINDIR','TEMP','TMP','USERPROFILE','LOCALAPPDATA','SWARM_ARM64_PYTHON'].filter(k=>process.env[k]).map(k=>[k,process.env[k]])):
     {LANG:'C.UTF-8',PATH:'/usr/bin:/bin'};
   const r=spawnSync(python,['-IBS',runner,...argv],{
     cwd:root,env,encoding:'utf8',input,windowsHide:true,killSignal:'SIGKILL',

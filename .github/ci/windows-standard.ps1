@@ -39,6 +39,11 @@ try {
     $credential = [pscredential]::new("$env:COMPUTERNAME\$name", $secret)
     $pwsh = Join-Path $PSHOME 'pwsh.exe'
     $arguments = "-NoLogo -NoProfile -NonInteractive -File $dir\windows-tests.ps1 -Python ""$python"" -Node ""$node"" -Git ""$git"" -ExpectedUser $name -Architecture $Architecture -Target $Target"
+    if ($Target -eq '11' -and $Architecture -eq 'x64') {
+        $arm = $env:SWARM_ARM64_PYTHON
+        if (-not $arm -or -not (Test-Path -LiteralPath $arm -PathType Leaf)) { throw 'ARM64 installation missing' }
+        $arguments += " -ArmPython ""$arm"""
+    }
     $process = Start-Process -FilePath $pwsh -WorkingDirectory $dir -Credential $credential -LoadUserProfile -UseNewEnvironment -ArgumentList $arguments -PassThru -Wait
     if (Test-Path -LiteralPath "$dir\results.txt") {
         Get-Content -LiteralPath "$dir\results.txt" -Encoding utf8

@@ -117,6 +117,7 @@ class Windows:
         self.local_free = bind(kernel, 'LocalFree', PTR, PTR)
         self.free_sid = bind(security, 'FreeSid', PTR, PTR)
         self.current_process = bind(kernel, 'GetCurrentProcess', HANDLE)
+        self.machine = bind(kernel, 'IsWow64Process2', W.BOOL, HANDLE, PTR, PTR)
         self.open_token = bind(security, 'OpenProcessToken', bool_, HANDLE, DWORD, PTR)
         self.token_info = bind(security, 'GetTokenInformation', bool_,
                                HANDLE, C.c_int, PTR, DWORD, DWORD_PTR)
@@ -394,18 +395,59 @@ def stage_runtime_manifest(runtime, version):
             raise RuntimeError('unexpected staged manifest data')
 
 
-def copy_runtime(destination, deadline):
+def emulated_x64(api):
+    import sysconfig
+    if sysconfig.get_platform() != 'win-amd64':
+        return False
+    process, native = W.WORD(), W.WORD()
+    require(api.machine(api.current_process(), C.byref(process), C.byref(native)), 'IsWow64Process2')
+    # The emulated AMD64 process can report IMAGE_FILE_MACHINE_UNKNOWN.
+    return native.value == 0xaa64
+
+
+def worker_base(api, original, emulated):
+    # Never search PATH, a registry handler, the project or the current
+    # directory for another interpreter. Only stage an explicitly chosen
+    # installation, and only when the host is running x64 on ARM64.
+    supplied = os.environ.get('SWARM_ARM64_PYTHON') if emulated else None
+    if supplied:
+        exe = Path(supplied)
+        if (not exe.is_absolute() or len(exe.drive) != 2 or exe.drive[1] != ':' or
+                exe.name.casefold() != 'python.exe' or '..' in exe.parts or
+                exe.is_relative_to(original) or exe.resolve(strict=True) != exe):
+            raise RuntimeError('invalid ARM64 interpreter location')
+        base = exe.parent
+    else:
+        base = Path(sys.base_prefix).resolve(strict=True)
+        if Path(sys._base_executable).resolve(strict=True) != base / 'python.exe':
+            raise RuntimeError('a standard local CPython python.exe installation is required')
+    api.ntfs(base)
+    return base, bool(supplied)
+
+
+def assert_arm64_image(file):
+    # Check the staged PE header as data, without loading the executable.
+    with file.open('rb') as stream:
+        if stream.read(2) != b'MZ':
+            raise RuntimeError('expected an ARM64 CPython image')
+        stream.seek(60)
+        offset = int.from_bytes(stream.read(4), 'little')
+        stream.seek(offset)
+        if stream.read(6) != b'PE\0\0\x64\xaa':
+            raise RuntimeError('expected an ARM64 CPython image')
+
+
+def copy_runtime(destination, deadline, base, pinned_arm64):
     if sys.implementation.name != 'cpython' or sys.version_info < (3, 11):
         raise RuntimeError('a local CPython 3.11 or newer installation is required')
-    base = Path(sys.base_prefix).resolve(strict=True)
-    executable = Path(sys._base_executable).resolve(strict=True)
-    if executable != base / 'python.exe':
-        raise RuntimeError('a standard local CPython python.exe installation is required')
     version = f'python{sys.version_info.major}{sys.version_info.minor}'
     budget = CopyBudget(128 * 1024 * 1024, 16000, deadline)
     destination.mkdir()
     for name in ('python.exe', 'python3.dll', version + '.dll'):
         budget.copy(base / name, destination / name, set())
+    if pinned_arm64:
+        assert_arm64_image(destination / 'python.exe')
+        assert_arm64_image(destination / (version + '.dll'))
     for item in base.glob('vcruntime*.dll'):
         budget.copy(item, destination / item.name, set())
     library = base / 'Lib'
@@ -749,8 +791,9 @@ def run():
             if (not regular_file(checked_stat(script)) or script.stat().st_size > CHECK_LIMIT or
                     hashlib.sha256(script.read_bytes()).hexdigest() != digest):
                 raise RuntimeError('pinned check changed')
-        api.ntfs(Path(sys.base_prefix).resolve(strict=True))
-        runtime = copy_runtime(stage / 'runtime', deadline)
+        emulated = emulated_x64(api)
+        base, pinned = worker_base(api, original, emulated)
+        runtime = copy_runtime(stage / 'runtime', deadline, base, pinned)
         worker = stage / 'worker.py'
         copy_file(Path(__file__).with_name('windows_guard_worker.py'), worker, 256 * 1024)
         case_file = stage / 'case.txt'
@@ -781,11 +824,15 @@ def run():
         status, out, err, diagnostic = launch(api, sid, runtime, worker, config, root, host, name)
         if select.select([listener], [], [], 0)[0]:
             raise RuntimeError('isolated process reached the loopback listener')
+        if not diagnostic.startswith(READY) and status == 0xc0000017 and emulated and not pinned:
+            raise RuntimeError('x64 emulation failed; use native ARM64 CPython')
         if not diagnostic.startswith(READY):
             raise RuntimeError(f'Windows isolation self-test failed (exit 0x{status:08x}): ' + err.decode('utf-8', 'replace')[-1300:])
         meta = json.loads(diagnostic[len(READY):])
         if not isinstance(meta.get('calls'), list) or not all(isinstance(x, str) for x in meta['calls']):
             raise RuntimeError('invalid isolated execution metadata')
+        if mode == '--probe' and pinned and meta.get('runtime') != 'win-arm64':
+            raise RuntimeError('expected an ARM64 CPython worker')
         if mode == '--probe' and meta.get('network') not in ('loopback-connect-denied', 'winsock-startup-blocked'):
             raise RuntimeError('missing isolated network probe result')
         if mode == '--probe' and (status != 0 or out != b'ok\n'):

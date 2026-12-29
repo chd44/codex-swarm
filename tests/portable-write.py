@@ -21,7 +21,7 @@ def main():
         temporary = home/'temp'
         temporary.mkdir()
         env = {k:v for k,v in os.environ.items() if k.upper() in
-               ('PATH','USERPROFILE','LOCALAPPDATA','SYSTEMROOT','WINDIR','PATHEXT','COMSPEC','APPDATA')}
+               ('PATH','USERPROFILE','LOCALAPPDATA','SYSTEMROOT','WINDIR','PATHEXT','COMSPEC','APPDATA','SWARM_ARM64_PYTHON')}
         env.update(HOME=str(home), TEMP=str(temporary), TMP=str(temporary), TMPDIR=str(temporary),
                    CODEX_HOME=str(home), LANG='C.UTF-8', GIT_CONFIG_NOSYSTEM='1',
                    GIT_CONFIG_GLOBAL=os.devnull, GIT_CEILING_DIRECTORIES=str(home))

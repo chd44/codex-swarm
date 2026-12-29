@@ -163,6 +163,8 @@ def main():
     summary = {'calls': [], 'network': network}
     try:
         if request['mode'] == '--probe':
+            import sysconfig
+            summary['runtime'] = sysconfig.get_platform()
             print('ok')
         else:
             execute(request['mode'], data, filename, root, summary)

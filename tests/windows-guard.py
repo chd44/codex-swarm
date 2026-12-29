@@ -1,6 +1,7 @@
 """Native Windows isolated Python acceptance, with portable copy-boundary checks."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import runpy
 import subprocess
@@ -143,10 +144,19 @@ def native(root):
     runtime = Path(sys.base_prefix)
     binaries = [runtime/'python.exe', runtime/f'python3{sys.version_info.minor}.dll',
                 *runtime.glob('*.pyd'), *(runtime/'DLLs').glob('*.pyd')]
+    companion = os.environ.get('SWARM_ARM64_PYTHON')
+    if companion:
+        other = Path(companion).parent
+        binaries += [other/'python.exe', other/f'python3{sys.version_info.minor}.dll',
+                     *other.glob('*.pyd'), *(other/'DLLs').glob('*.pyd')]
     before = {path:digest(path.read_bytes()) for path in binaries}
     probe = result(invoke(blank, '--probe'))
     assert probe['stdout'] == 'ok\n', probe
     assert probe['meta']['network'] in ('loopback-connect-denied', 'winsock-startup-blocked'), probe
+    import sysconfig
+    expected = 'win-arm64' if companion else sysconfig.get_platform()
+    assert probe['meta']['runtime'] == expected, probe
+    print('PASS Windows guard runtime', sysconfig.get_platform(), '->', expected, flush=True)
     print('PASS native Windows network isolation', probe['meta']['network'], flush=True)
     project = root / 'project'
     project.mkdir()
@@ -175,12 +185,28 @@ def native(root):
     assert sorted(item.name for item in project.iterdir()) == ['.git', 'check.py', 'example.py']
 
 
+def worker_architecture(root):
+    verify = runpy.run_path(str(BROKER))['assert_arm64_image']
+    image = root / 'fixture.bin'
+    for data in (b'', b'MZ', b'PE\0\0\x64\x86', b'PE\0\0\x64\xaa'):
+        image.write_bytes(b'MZ'.ljust(60, b'\0') + (64).to_bytes(4, 'little') + data)
+        if data == b'PE\0\0\x64\xaa':
+            verify(image)
+        else:
+            try:
+                verify(image)
+            except RuntimeError:
+                continue
+            raise AssertionError('Invalid worker image accepted')
+
+
 def main():
     with TemporaryDirectory(prefix='swarm-win-acceptance-') as directory:
         root = Path(directory).resolve(strict=True)
         check_metadata_denial(root)
         copy_boundary(root)
         changed_tree(root)
+        worker_architecture(root)
         if sys.platform == 'win32':
             native(root)
             print('Windows AppContainer native acceptance passed')
