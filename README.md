@@ -14,6 +14,32 @@ On macOS, use Python 3.11+, Node.js 22 and a compatible Codex desktop app. Extra
 
 **Which version is here?** The latest release is 3.1.3. The files on `main` and the guide below cover the previous [2.3.3 CLI workflow](https://github.com/chd44/codex-swarm/releases/tag/v2.3.3). For the sidebar, download the macOS package above or check out `v3.1.3`.
 
+## Paired benchmark
+
+**In this three-task run, total task time fell 28.9% and estimated worker credits fell 9.4% with 3.3.0. Workers used 42.3% more tokens.** Review finished sooner on all three tasks. The cross-file reference task used 8.8% more worker credits.
+
+This run compared the 2.3.3 release with a local build of 3.3.0. The sidebar download above is 3.1.3.
+
+| Task | 2.3.3 time | 3.3.0 time | 2.3.3 credits | 3.3.0 credits |
+| --- | ---: | ---: | ---: | ---: |
+| Restore study history and compute activity dates | 11m 41s | 6m 55s | 19.03 | 17.40 |
+| Deduplicate logs and apply model-specific prices | 8m 52s | 6m 40s | 14.05 | 9.72 |
+| Validate cross-file references | 8m 44s | 7m 15s | 15.70 | 17.09 |
+| **Total** | **29m 18s** | **20m 51s** | **48.79** | **44.21** |
+
+**Both versions returned all three patches for changes.** All six patches passed the public regression checks and 10 hidden test groups per task. Additional checks still exposed defects. For example, when two records for the same request were 0.8 microseconds apart, both implementations charged the earlier model’s rate.
+
+<details>
+<summary>Why did the timing gap shrink to 4.5% at first rejection?</summary>
+
+In 2.3.3, a developer, a blind reviewer and a regression worker ran in sequence. The regression worker still checked a patch after the blind reviewer rejected it. In 3.3.0, each task used a developer and a blind reviewer. The lead chat ran the fixed regression checks before blind review, then ran the reviewer’s counterexamples.
+
+- **Timing.** From launch to first rejection, the three durations summed to 21m 50s on 2.3.3 and 20m 51s on 3.3.0. The remaining regression work on 2.3.3 took another 7m 28s in total. The tasks ran in parallel, so elapsed time from first launch to last verdict was 11m 41s and 7m 53s respectively.
+- **Usage.** Counting only developers and blind reviewers, estimated worker credits rose from 34.07 to 44.21. Regression workers used another 14.72 credits on 2.3.3. Worker tokens rose from 3,682,834 to 5,240,322. The cached share of input rose from 88.5% to 92.3%. Estimates exclude the lead chat and subsequent scoring. Actual charges may differ. Totals use unrounded measurements.
+- **Method and limits.** On 29 December 2026, both versions ran one development and review round per task on identical copies of real modules, with the same prompts, synthetic inputs and no automatic rework. All workers used GPT-6.2 Sol with high reasoning effort. Workers started with fresh contexts. The lead knew previous failure modes. We ran each task once. All six patches had defects, so we could not measure how often reviewers reject a correct patch.
+
+</details>
+
 <details>
 <summary>Historical comparison · 3.0 RC3 and 2.3.3</summary>
 
