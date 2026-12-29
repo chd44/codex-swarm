@@ -1,6 +1,6 @@
 # Codex Swarm 3.5.0
 
-[简体中文](README.zh-CN.md) · Local build, unpublished
+[简体中文](README.zh-CN.md) · Test branch, unreleased
 
 Run a team of native Codex agents from a local project chat. Follow assignments, messages, handoffs and usage in a read-only pixel dashboard. A connected desktop host can open the board in the right sidebar when the lead creates a plan. Close the tab to leave just a link in the conversation. Reopen the saved run in the original chat. If no panel acknowledged its final state, the lead also gets a private offline HTML replay.
 
@@ -10,11 +10,13 @@ Use Python 3.11+, Node.js 22, Git and a Codex host with native subagents and loc
 
 | Platform | Scope of this build |
 | --- | --- |
-| Native Windows, local NTFS | Read-only coordination plus Git worktrees and native LPAC/Job Object acceptance. Use standard CPython from an ordinary account. No WSL needed. Native Windows verification pending. |
-| Linux | Read-only collaboration and confined checks with Landlock ABI 3+ and libseccomp.so.2. Tested on Ubuntu 24.04 ARM64. x86-64 and real desktop display pending. |
+| Native Windows, local NTFS | Read-only coordination plus Git worktrees and native LPAC/Job Object acceptance. Use standard CPython from an ordinary account. No WSL needed. [Offline write tests](https://github.com/chd44/codex-swarm/actions/runs/52516674400) passed on Windows Server 2025 x64 with CPython 3.11 and 3.14. Windows 10/11 and desktop integration remain unverified. |
+| Linux | Read-only collaboration and confined checks with Landlock ABI 3+ and libseccomp.so.2. Tested on Ubuntu 24.04 ARM64 and [x86-64](https://github.com/chd44/codex-swarm/actions/runs/52511819043). Desktop integration remains unverified. |
 | macOS | Existing workflow including restricted Python checks and Git worktrees. |
 
 Before starting a write plan run `python -IB scripts/swarm.py --check-isolation` from the full package directory. Replace python with python3 on Unix. Require `available` to be true, then run `python -IB tests/check.py --require-write` to verify a real offline Git round trip. A failed probe keeps the host read-only. Use the optional sidebar only on hosts with compatible local plugin and MCP Apps viewer support.
+
+On Windows, the broker stages a disposable read-only runtime. It uses the executable's manifest for static imports when a copied CPython DLL or extension has a byte-identical one. The modified copies no longer carry valid original signatures. The installed interpreter stays untouched. If local policy blocks these copies, keep using read-only mode. Never disable application control.
 
 ## Get started
 

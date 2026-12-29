@@ -1,4 +1,4 @@
-name: Windows native diagnosis
+name: Native write verification
 on:
   push:
     branches:
@@ -7,14 +7,14 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: runtime-350-${{ github.ref }}
+  group: native-350-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   native:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2025]
+        os: [windows-2025, ubuntu-24.04]
         python: ['3.11', '3.14']
     name: ${{ matrix.os }} x64 / Python ${{ matrix.python }}
     runs-on: ${{ matrix.os }}

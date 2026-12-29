@@ -1,6 +1,6 @@
 # Codex Swarm 3.5.0 · 蜂巢
 
-[English](README.md) · 本地候选版，尚未发布
+[English](README.md) · 独立测试分支，尚未发布
 
 在项目聊天里分工、收发消息、核对材料和查看进度。宿主支持插件时可以用右侧的像素看板。没有接入侧栏也可以在聊天里协作，完成后打开离线 HTML 回放。
 
@@ -10,8 +10,8 @@
 
 | 系统 | 写入验收条件 | 实测范围 |
 | --- | --- | --- |
-| Windows 原生 | 普通账户，本地固定 NTFS 磁盘，标准 CPython，Git for Windows，系统支持受限应用容器与任务对象。无需 WSL | 已实现，等待原生 Windows 验证 |
-| Linux | 64 位 ARM 或 x86，内核开放 Landlock ABI 3 以上，提供 libseccomp.so.2 和 /proc | Ubuntu 24.04 ARM64 已实测。x86-64 和真实桌面侧栏待验 |
+| Windows 原生 | 普通账户，本地固定 NTFS 磁盘，标准 CPython，Git for Windows，系统支持受限应用容器与任务对象。无需 WSL | Windows Server 2025 x64 的 [Python 3.11 和 3.14 离线写入](https://github.com/chd44/codex-swarm/actions/runs/52516674400)已通过。Windows 10、11 和真实桌面接入待验 |
+| Linux | 64 位 ARM 或 x86，内核开放 Landlock ABI 3 以上，提供 libseccomp.so.2 和 /proc | Ubuntu 24.04 ARM64 及 [x86-64](https://github.com/chd44/codex-swarm/actions/runs/52511819043) 已实测。真实桌面侧栏待验 |
 | macOS | 允许启动系统受限进程 | 本地回归与系统权限检查 |
 
 **先做自检。** 在解压后的完整包目录执行下面的命令。Linux 和 Mac 用 python3 替换 python。
@@ -22,6 +22,8 @@ python -IB tests/check.py --require-write
 ~~~
 
 第一条会用临时文件检查读写边界、网络和子进程限制。看到 available 为 true 才表示这台机器的隔离自检通过。第二条在临时 Git 项目中执行完整流程，包含故意的失败情形，不调用真实模型。自检失败时仍可用只读协作、历史与回放。不要关闭系统保护来强行验收。
+
+Windows 会在临时副本中调整与 Python 主程序完全相同的重复应用清单，原安装不变。调整后的临时库不再拥有有效的原始签名。若本机只允许运行已签名的库，请保留只读模式，不要关闭系统保护。
 
 **使用示例**
 

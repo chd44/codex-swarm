@@ -85,8 +85,8 @@ def changed_tree(root):
         tree = root / ('drift-' + change)
         tree.mkdir()
         (tree / 'one.py').write_bytes(b'pass')
-        def mutate(source, dest, limit):
-            count = original(source, dest, limit)
+        def mutate(source, dest, limit, **kwargs):
+            count = original(source, dest, limit, **kwargs)
             if change == 'add':
                 (tree / 'two.py').write_bytes(b'pass')
             else:
@@ -140,7 +140,14 @@ def native(root):
     blank = root / 'blank'
     blank.mkdir()
     reject_ordinary_container(blank)
-    assert result(invoke(blank, '--probe'))['stdout'] == 'ok\n'
+    runtime = Path(sys.base_prefix)
+    binaries = [runtime/'python.exe', runtime/f'python3{sys.version_info.minor}.dll',
+                *runtime.glob('*.pyd'), *(runtime/'DLLs').glob('*.pyd')]
+    before = {path:digest(path.read_bytes()) for path in binaries}
+    probe = result(invoke(blank, '--probe'))
+    assert probe['stdout'] == 'ok\n', probe
+    assert probe['meta']['network'] in ('loopback-connect-denied', 'winsock-startup-blocked'), probe
+    print('PASS native Windows network isolation', probe['meta']['network'], flush=True)
     project = root / 'project'
     project.mkdir()
     (project / '.git').write_text('gitdir: unshared\n', encoding='ascii')
@@ -163,6 +170,8 @@ def native(root):
     for check in (b'print("a" * 20000)\n', b'while True: pass\n'):
         (project / 'check.py').write_bytes(check)
         reject(invoke(project, 'check.py', digest(check)))
+    assert all(digest(path.read_bytes()) == value for path, value in before.items())
+    print('PASS installed CPython binaries unchanged', flush=True)
     assert sorted(item.name for item in project.iterdir()) == ['.git', 'check.py', 'example.py']
 
 

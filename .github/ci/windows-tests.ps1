@@ -47,8 +47,9 @@ try {
     Invoke-TestStep 'Python identity' { & $Python -IB -c "import platform,sys; print(platform.machine(),sys.version); assert sys.platform=='win32' and platform.machine().lower() in ('amd64','x86_64')" }
     $failures = @()
     $checks = [ordered]@{
-        probe = { & $Python -IBS skills/codex-swarm/scripts/windows_guard.py --probe }
-
+        probe = { & $Python -IB scripts/swarm.py --check-isolation }
+        package = { & $Python -IB tests/package-check.py }
+        native = { & $Python -IB tests/check.py --require-write }
     }
     foreach ($key in $checks.Keys) {
         try { Invoke-TestStep $key $checks[$key] }
@@ -56,10 +57,11 @@ try {
     }
     if ($failures.Count) {
         # Independent diagnostics retain the first native error even if setup failed.
-        if ($failures -contains 'native') { & $Python -IBS tests/windows-guard.py *>> $log }
+        if (($failures -contains 'native') -and -not (Select-String -Path $log -SimpleMatch 'Checking windows-guard.py' -Quiet)) {
+            & $Python -IBS skills/codex-swarm/scripts/windows_guard.py --probe *>> $log
+        }
         throw ('Unsuccessful checks: ' + ($failures -join ', '))
     }
-    Invoke-TestStep 'native write' { & $Python -IB tests/portable-write.py }
     Add-Content -LiteralPath $log -Value 'PASS standard Windows account'
     exit 0
 } catch {

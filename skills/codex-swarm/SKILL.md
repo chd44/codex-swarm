@@ -11,7 +11,7 @@ description: Codex Swarm 3.5。本机原生工蜂协作、独立验收、蜂后�
 
 - Windows 原生、Linux 与 macOS 都先核对实际环境。收到写入要求时在原工作区执行本技能 scripts/swarm.py --check-isolation，检查返回的 available 和 backend。自检用临时文件，不读取项目源代码。自检没有通过时说明 reason，停止写入派工和验收。不得以普通 Python、Shell 或成员自测结果代替。只读协作仍可用。
 - 只在用户已经授权、工作区有干净 Git 基线时为新计划加 --write。一个作者和一个独立审查员可用 --strategy independent，多个作者用默认分工。文件路径使用正斜杠。checks 中的 python3 -IB checks/test.py 是固定检查的声明格式，Windows 也用此格式，由本机受限解释器执行。必须使用已提交的检查脚本。合回前要求用户确认过的原 revision，过期则停止并重新验收。
-- Linux 使用 Landlock 和 seccomp，支持已知路径和普通项目导入。含 .git 的目录不能整体枚举。Windows 使用无额外能力的受限应用容器与进程限制，运行在临时只读副本。准备副本可能需要数秒。Windows 在本版本仍需原生实测，不得把模拟测试说成平台验证通过。Windows 与 Linux 的代码检查只保证运行时所支持的 Python 标准库范围，第三方库、任意 Shell、访问网络和子进程不在支持范围内。验收限制不代替宿主对各个聊天线程的权限管理。
+- Linux 使用 Landlock 和 seccomp，支持已知路径和普通项目导入。含 .git 的目录不能整体枚举。Windows 使用无额外能力的受限应用容器与进程限制，运行在临时只读副本。准备副本可能需要数十秒。Windows Server 2025 x64 已验证离线写入，不能据此推断个人电脑和真实桌面接入可用。仅在临时副本中处理与主程序一致的重复清单，策略禁止加载该副本时保留只读流程。Windows 与 Linux 的代码检查只保证运行时所支持的 Python 标准库范围，第三方库、任意 Shell、访问网络和子进程不在支持范围内。验收限制不代替宿主对各个聊天线程的权限管理。
 - macOS 与 Linux 以 python3 -IB 启动。Windows 用已核实的 Python 3.11+ 解释器，按安装情况用 python -IB 或 py -3 -IB。PowerShell 中用 & 加带引号的绝对路径启动解释器。工蜂优先沿用派工消息里 python 与 cli 两个绝对路径。不要用项目里的同名程序。
 - Windows 使用本地 NTFS 普通账户。路径加引号。向工作区内的子文件夹打开看板时使用正斜杠相对路径。PowerShell 和 CMD 可以用 --command-file 加 UTF-8 文件名传一个操作对象，和 --command 二选一。仅在本人的私有临时目录内保存，操作后删除该文件。计划可含 UTF-8 BOM。
 - 宿主缺少插件时继续使用聊天内状态和已结束任务的 --replay。不要把 panel 为 sidebar 当成已显示。旧式内置浏览器脚本使用 Unix Shell，Windows 无需调用它。

@@ -1,8 +1,8 @@
 ## 3.5.0 · Native write and review candidate
 - Gate Git worktree assignments on a live system probe. Keep existing task versions and read-only support.
-- Add Linux Landlock with seccomp and a Windows LPAC supervisor with a constrained job. Native Windows acceptance remains pending.
+- Add Linux Landlock with seccomp and a Windows LPAC supervisor with a constrained job. Exercise native offline writes on Windows Server 2025 and Ubuntu 24.04 x64 with CPython 3.11 and 3.14.
 - Bind review to the script, snapshot, host and round. Test conflicts, changed evidence, timeouts, large output and confirmed application.
-- 独立写入与受限验收扩展到 Windows 原生和 Linux。自检失败时保留只读流程，Windows 仍待原生验证。
+- 独立写入与受限验收扩展到 Windows 原生和 Linux。自检失败时保留只读流程。增加 Windows Server 2025 和 Ubuntu 24.04 x64 普通账户下的离线验证。
 
 ## 3.4.0 · Local cross-platform candidate
 - Add read-only coordination, offline replay and optional compatible desktop integration for native Windows and Linux. Windows is pending native verification.

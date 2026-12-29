@@ -37,8 +37,14 @@ python -IB tests/check.py --require-write
 | 平台 | 本版本的执行路径与限制 |
 | --- | --- |
 | Linux | 仅 64 位 x86 或 ARM。需要 Landlock ABI 3 以上、libseccomp.so.2、可读的 /proc 及单线程解释器。每个检查在进入项目代码之前按快照逐项授权读取，过滤系统调用，限制运行时间和地址空间。不能枚举包含 .git 的快照根目录，已知文件路径和普通项目模块导入可用。需要额外系统共享库、第三方扩展或整个目录递归扫描的检查可能失败。 |
-| Windows 原生 | 使用非管理员普通账户、本地固定 NTFS 盘和标准 CPython 安装。代码要求 Windows 10 1709 或更新的 API，能否实际运行仍取决于系统策略和自检。为每次验收创建一次性低权限应用容器，复制 Python 与只读快照，省略 Git 元数据。核验子进程限制、读写权限及本机网络拒绝，限制时间、输出和内存。原生实现待 Windows 验证。 |
+| Windows 原生 | 使用非管理员普通账户、本地固定 NTFS 盘和标准 CPython 安装。代码要求 Windows 10 1709 或更新的 API，能否实际运行仍取决于系统策略和自检。为每次验收创建一次性低权限应用容器，复制 Python 与只读快照，省略 Git 元数据。核验子进程限制、读写权限及本机网络拒绝，限制时间、输出和内存。已在 Windows Server 2025 x64 普通账户验证离线写入。 |
 | macOS | 保留原有 macOS 系统限制。外层运行环境可能禁止创建嵌套沙箱。若当前环境受阻，请保留只读流程。 |
+
+Windows 每次启动前都核对受限应用容器的身份、实际授权、零额外能力、无本机网络豁免、任务对象及禁止子进程的策略。用系统的 [AccessCheck](https://learn.microsoft.com/en-us/windows/win32/api/securitybaseapi/nf-securitybaseapi-accesscheck) 区分普通容器和更受限的容器。对照测试要求普通容器在恢复执行前被拒绝。
+
+标准 CPython 的主程序、核心库和部分扩展包含相同的 Windows 应用清单。受限进程重复加载清单可能在启动时报告访问被拒绝。只在新建的运行时副本中，对与主程序清单逐字节相同、只有一种语言且未使用目标编号的重复清单，按[系统的清单资源规则](https://learn.microsoft.com/en-us/windows/win32/sbscs/using-side-by-side-assemblies-as-a-resource)改用编号 3，保留原文，由主程序清单负责静态加载。修改后的库副本不再具有有效的原始数字签名。不会改写本机 Python、用户项目、系统策略或安装目录。严格签名策略可能阻止启动，此时维持只读。
+
+宿主先在本机创建监听端口并验证可达，检查[本机回环豁免列表](https://learn.microsoft.com/en-us/windows/win32/api/networkisolation/nf-networkisolation-networkisolationgetappcontainerconfig)，不访问公网。若网络组件能初始化，受限进程必须在连接时收到访问被拒绝。若 Windows 的网络组件在初始化时返回 10107，还必须确认宿主能读取而受限进程无权读取系统网络协议目录。单凭初始化错误不算通过。两种结果分别记录，宿主还会检查监听端口没有新的连接。
 
 Windows 版本按单次快照 512 MiB、20,000 个条目设置复制上限，运行时副本 128 MiB、16,000 个条目。受限进程内存上限为 256 MiB。检查进程有 8 秒的执行限制，复制与启动另计。拒绝符号链接、目录联接、硬链接输入、路径别名和 Git 子模块。启动器会清理本轮副本与应用容器配置，若宿主强制终止，可能留下本轮临时目录或应用容器配置。重复测试前先核对归属，不要批量清理其他用户或其他运行的目录。
 

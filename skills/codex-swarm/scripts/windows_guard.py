@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import re
+import select
 import socket
 import stat
 import subprocess
@@ -267,8 +268,9 @@ def identity(result):
     return result.st_dev, result.st_ino, result.st_size, result.st_mtime_ns
 
 
-def copy_file(source, dest, limit):
-    before = checked_stat(source)
+def copy_file(source, dest, limit, *, before=None):
+    if before is None:
+        before = checked_stat(source)
     if not regular_file(before) or before.st_size > limit:
         raise RuntimeError('unsupported file or oversized isolated input')
     with source.open('rb') as incoming, dest.open('xb') as outgoing:
@@ -320,7 +322,7 @@ class CopyBudget:
             raise RuntimeError('isolated input traversed a reparse point')
         state = checked_stat(source)
         if not stat.S_ISDIR(state.st_mode):
-            self.remaining -= copy_file(source, dest, self.remaining)
+            self.remaining -= copy_file(source, dest, self.remaining, before=state)
             return
         dest.mkdir()
         entries = inventory(source, excluded)
@@ -777,11 +779,15 @@ def run():
             raise RuntimeError('isolated copy exceeded preparation limit')
 
         status, out, err, diagnostic = launch(api, sid, runtime, worker, config, root, host, name)
+        if select.select([listener], [], [], 0)[0]:
+            raise RuntimeError('isolated process reached the loopback listener')
         if not diagnostic.startswith(READY):
             raise RuntimeError(f'Windows isolation self-test failed (exit 0x{status:08x}): ' + err.decode('utf-8', 'replace')[-1300:])
         meta = json.loads(diagnostic[len(READY):])
         if not isinstance(meta.get('calls'), list) or not all(isinstance(x, str) for x in meta['calls']):
             raise RuntimeError('invalid isolated execution metadata')
+        if mode == '--probe' and meta.get('network') not in ('loopback-connect-denied', 'winsock-startup-blocked'):
+            raise RuntimeError('missing isolated network probe result')
         if mode == '--probe' and (status != 0 or out != b'ok\n'):
             raise RuntimeError('Windows isolation probe did not pass')
         return {
