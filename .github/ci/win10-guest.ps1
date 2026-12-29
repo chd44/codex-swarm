@@ -9,6 +9,12 @@ if (-not $discRoot) { throw 'Dedicated result disk missing' }
 $file = Join-Path $discRoot.RootDirectory.FullName 'RESULT.BIN'
 if ((Get-Item -LiteralPath $file).Length -ne 65536) { throw 'Invalid result disk' }
 $stream = [IO.FileStream]::new($file, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::Read, 4096, [IO.FileOptions]::WriteThrough)
+# Pair the single-use result volume to the actual boot media. The WMI
+# product string may be replaced by the virtual firmware on hosted machines.
+$pair = [byte[]]::new(32)
+$expected = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'guest.id'))
+if ($expected -cnotmatch '^[a-f0-9]{32}$' -or $stream.Read($pair,0,32) -ne 32 -or
+    [Text.Encoding]::ASCII.GetString($pair) -cne $expected) { throw 'Unpaired test media' }
 $magic = [byte[]]::new(20)
 if ($stream.Read($magic,0,20) -ne 20 -or [Text.Encoding]::ASCII.GetString($magic).Trim() -cne 'SWARM-RESULT-DISK-1') { throw 'Incorrect result marker' }
 function Write-GuestResult([string]$Message) {
@@ -134,12 +140,11 @@ try {
     $root = $PSScriptRoot.TrimEnd('\')
     if ($root -notmatch '^[A-Z]:$') { throw 'Run from the test DVD root' }
     $disc = Get-CimInstance Win32_LogicalDisk -Filter "DeviceID = '$root'"
-    $hardware = Get-CimInstance Win32_ComputerSystemProduct
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
     $principal = [Security.Principal.WindowsPrincipal]::new($identity)
-    Write-GuestResult "Guest identity dvd=$($disc.DriveType -eq 5) label=$($disc.VolumeName -eq 'SWARMTEST') product=$($hardware.Name -eq 'SwarmWin10Test') user=$($identity.Name -ieq ($env:COMPUTERNAME+'\SwarmSetup')) admin=$($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))"
+    Write-GuestResult "Guest identity dvd=$($disc.DriveType -eq 5) label=$($disc.VolumeName -eq 'SWARMTEST') paired=True user=$($identity.Name -ieq ($env:COMPUTERNAME+'\SwarmSetup')) admin=$($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))"
     if ($disc.DriveType -ne 5 -or $disc.VolumeName -cne 'SWARMTEST' -or
-        $hardware.Name -cne 'SwarmWin10Test' -or $identity.Name -ine "$env:COMPUTERNAME\SwarmSetup" -or
+        $identity.Name -ine "$env:COMPUTERNAME\SwarmSetup" -or
         -not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
         throw 'Disposable guest markers are missing'
     }
@@ -169,10 +174,13 @@ try {
     Write-GuestResult 'Win10 Enterprise 22H2 build=19045 productType=1 architecture=AMD64'
 
     $stage = 'evaluation'
+    $edition = (Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -Name EditionID).EditionID
+    if ($edition -notmatch '^Enterprise(N)?Eval$') { throw 'Only the installed enterprise evaluation is eligible' }
     function Read-Evaluation {
         $rows = @(Get-CimInstance SoftwareLicensingProduct -Filter "ApplicationID = '55c92734-d682-4d71-983e-d6ec3f16059f' AND PartialProductKey IS NOT NULL" |
             Where-Object { -not $_.LicenseIsAddon -and $_.Name -match 'Enterprise.*Eval' })
-        if ($rows.Count -ne 1) { throw 'Expected a single Microsoft evaluation edition' }
+        if ($rows.Count -eq 0) { return $null }
+        if ($rows.Count -ne 1) { throw 'Ambiguous Microsoft evaluation edition' }
         return $rows[0]
     }
     $license = Read-Evaluation
@@ -185,15 +193,22 @@ try {
                 Start-Sleep -Seconds 2
                 if (Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue) { break }
             }
-            Start-Sleep -Seconds 5
+            Write-GuestResult "Network route available=$([bool](Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue))"
+            Start-Sleep -Seconds 8
             $license = Read-Evaluation
             if ($license.LicenseStatus -ne 1) {
                 # Only Windows' built-in activation using the installed evaluation.
-                $out = & "$env:WINDIR\System32\cscript.exe" //Nologo "$env:WINDIR\System32\slmgr.vbs" /ato $license.ID 2>&1
+                $out = & "$env:WINDIR\System32\cscript.exe" //Nologo "$env:WINDIR\System32\slmgr.vbs" /ato 2>&1
                 if (($out -join ' ') -match '0x[0-9a-fA-F]{8}') {
                     Write-GuestResult "Activation response $($Matches[0])"
                 }
-                Start-Sleep -Seconds 4
+                Start-Sleep -Seconds 6
+                if (($out -join ' ') -match '0x80072[0-9a-fA-F]{3}' -and (Read-Evaluation).LicenseStatus -ne 1) {
+                    Start-Sleep -Seconds 12
+                    $retry = & "$env:WINDIR\System32\cscript.exe" //Nologo "$env:WINDIR\System32\slmgr.vbs" /ato 2>&1
+                    if (($retry -join ' ') -match '0x[0-9a-fA-F]{8}') { Write-GuestResult "Activation retry $($Matches[0])" }
+                    Start-Sleep -Seconds 5
+                }
             }
         } finally {
             Write-GuestResult 'SWARM_DISCONNECT'

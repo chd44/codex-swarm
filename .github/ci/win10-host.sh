@@ -38,6 +38,7 @@ test -f seed/git/cmd/git.exe && test -f seed/pwsh/pwsh.exe && test -f seed/node/
 python3 - "$repo/.github/ci/win10-answer.xml.in" <<'PY'
 import secrets, sys
 from pathlib import Path
+Path('seed/guest.id').write_text(secrets.token_hex(16), encoding='ascii')
 s = Path(sys.argv[1]).read_text()
 assert s.count('__TEMPORARY__') == 2
 Path('seed/Autounattend.xml').write_text(s.replace('__TEMPORARY__', 'Z9!a' + secrets.token_hex(20)))
@@ -46,7 +47,8 @@ PY
 truncate -s 64M status.raw
 echo 'start=2048, type=6' | sfdisk --quiet status.raw
 mkfs.fat -F 16 -h 2048 -n SWARMLOG --offset=2048 status.raw
-printf 'SWARM-RESULT-DISK-1\n' >result.bin
+cp seed/guest.id result.bin
+printf 'SWARM-RESULT-DISK-1\n' >>result.bin
 truncate -s 65536 result.bin
 mcopy -i status.raw@@1048576 result.bin ::RESULT.BIN
 cat > seed/swarm.cmd <<'CMD'
