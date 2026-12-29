@@ -27,7 +27,7 @@ try {
     $credential = [pscredential]::new("$env:COMPUTERNAME\$name", $secret)
     $pwsh = Join-Path $PSHOME 'pwsh.exe'
     $arguments = "-NoLogo -NoProfile -NonInteractive -File $dir\windows-tests.ps1 -Python ""$python"" -Node ""$node"" -Git ""$git"" -ExpectedUser $name"
-    $process = Start-Process -FilePath $pwsh -WorkingDirectory $dir -Credential $credential -LoadUserProfile -ArgumentList $arguments -PassThru -Wait
+    $process = Start-Process -FilePath $pwsh -WorkingDirectory $dir -Credential $credential -LoadUserProfile -UseNewEnvironment -ArgumentList $arguments -PassThru -Wait
     if (Test-Path -LiteralPath "$dir\results.txt") {
         Get-Content -LiteralPath "$dir\results.txt" -Encoding utf8
     } else {

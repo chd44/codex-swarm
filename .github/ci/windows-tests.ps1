@@ -16,10 +16,18 @@ try {
     $principal = [Security.Principal.WindowsPrincipal]::new($identity)
     if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) -or
         $identity.Name.Split('\')[-1] -ne $ExpectedUser) { throw 'A fresh non-admin account is required' }
-    $env:USERPROFILE = [Environment]::GetFolderPath('UserProfile')
-    $env:HOME = $env:USERPROFILE
-    $env:APPDATA = [Environment]::GetFolderPath('ApplicationData')
-    $env:LOCALAPPDATA = [Environment]::GetFolderPath('LocalApplicationData')
+    # The launcher inherits the runner's shell environment. Resolve this
+    # loaded user's profile by SID, never via the administrator's variables.
+    $profileKey = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\' + $identity.User.Value
+    $homePath = (Get-ItemProperty -LiteralPath $profileKey -Name ProfileImagePath).ProfileImagePath
+    if (-not $homePath -or (Split-Path -Leaf $homePath) -ne $ExpectedUser) { throw 'Unexpected Windows profile' }
+    $env:USERPROFILE = $homePath
+    $env:HOME = $homePath
+    $env:HOMEDRIVE = Split-Path -Qualifier $homePath
+    $env:HOMEPATH = Split-Path -NoQualifier $homePath
+    $env:USERNAME = $ExpectedUser
+    $env:APPDATA = Join-Path $homePath 'AppData\Roaming'
+    $env:LOCALAPPDATA = Join-Path $homePath 'AppData\Local'
     $env:TEMP = Join-Path $env:LOCALAPPDATA 'Temp'
     $env:TMP = $env:TEMP
     $env:Path = @((Split-Path $Python),(Split-Path $Node),(Split-Path $Git),"$env:SystemRoot\System32",$env:SystemRoot) -join ';'
