@@ -36,7 +36,8 @@ def main():
             Path.cwd().parent != Path(os.environ["RUNNER_TEMP"]).resolve() or
             not Path.cwd().name.startswith("swarm-win10.")):
         raise RuntimeError("Disposable runner directory required")
-    if not os.access("/dev/kvm", os.R_OK | os.W_OK) or os.geteuid() == 0:
+    print("KVM access", os.geteuid(), os.getegid(), oct(os.stat("/dev/kvm").st_mode), flush=True)
+    if os.geteuid() == 0:
         raise RuntimeError("Run QEMU as the regular runner with KVM access")
     args = [
         "qemu-system-x86_64", "-machine", "pc,accel=kvm", "-cpu", "host",

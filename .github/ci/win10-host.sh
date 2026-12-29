@@ -10,20 +10,11 @@ umask 077
 repo=$(pwd)
 temp=$(mktemp -d "$RUNNER_TEMP/swarm-win10.XXXXXXXX")
 cleanup() {
-    if [[ -f "$temp/kvm.acl" ]]; then
-        sudo -n setfacl --restore="$temp/kvm.acl" || echo 'Could not restore temporary KVM device ACL' >&2
-    fi
     rm -rf -- "$temp"
     test ! -e "$temp"
     echo 'Guest temporary media and disk removed'
 }
 trap cleanup EXIT
-# Grant this runner access to its own ephemeral KVM device for the job.
-if ! [[ -r /dev/kvm && -w /dev/kvm ]]; then
-    getfacl --absolute-names /dev/kvm > "$temp/kvm.acl"
-    sudo -n setfacl -m "u:$(id -u):rw" /dev/kvm
-fi
-python3 -c 'import fcntl,os; f=os.open("/dev/kvm",os.O_RDWR); os.close(fcntl.ioctl(f,0xae01)); print("KVM ready as non-admin")'
 mkdir "$temp/seed"
 git archive --format=zip -o "$temp/seed/source.zip" HEAD
 git rev-parse HEAD
@@ -53,4 +44,10 @@ Path('seed/Autounattend.xml').write_text(s.replace('__TEMPORARY__', 'Z9!a' + sec
 PY
 genisoimage -quiet -iso-level 3 -J -joliet-long -R -V SWARMTEST -o tools.iso seed/
 qemu-img create -q -f qcow2 system.qcow2 48G
-python3 -IB "$repo/.github/ci/win10-vm.py"
+# Scope the KVM group to this non-root process. Do not change device ACLs
+# or group memberships, which may be refreshed by the hosted runner.
+test "$(stat -c %G /dev/kvm)" = kvm
+test "$(id -u)" != 0
+sudo -n /usr/sbin/runuser -u "$(id -un)" -g kvm -G "$(id -gn)" -- \
+    env RUNNER_TEMP="$RUNNER_TEMP" RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" \
+    /usr/bin/python3 -IB "$repo/.github/ci/win10-vm.py"
