@@ -3,7 +3,6 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import socket
 import subprocess
 import sys
 import traceback
@@ -75,10 +74,24 @@ def probe(request, root):
     must_deny(lambda: subprocess.run([sys.executable, '-IBS', '-c', 'pass'], timeout=2, check=False),
               'create child process', (5, 367, 1260, 1655, 1816))
 
+    try:
+        import socket
+    except ImportError as error:
+        # WSASYSCALLFAILURE by itself is ambiguous. Require an independent
+        # OS denial on the same Winsock catalog that the host just opened.
+        if str(error) != 'WSAStartup failed: error code 10107':
+            raise
+        import winreg
+        def read_catalog():
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, request['catalog'], 0, winreg.KEY_QUERY_VALUE):
+                pass
+        must_deny(read_catalog, 'access host Winsock catalog')
+        return 'winsock-startup-blocked'
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as connection:
         connection.settimeout(1)
         must_deny(lambda: connection.connect(('127.0.0.1', request['port'])),
                   'connect to a reachable local listener', (10013,))
+    return 'loopback-connect-denied'
 
 
 def prepare_execution(request, root):
@@ -137,7 +150,7 @@ def main():
     config, handle = sys.argv[1:]
     request = json.loads(Path(config).read_bytes())
     root = Path(request['root'])
-    probe(request, root)
+    network = probe(request, root)
     data, filename = prepare_execution(request, root)
     sys.stdout.reconfigure(newline='\n')
     sys.stderr.reconfigure(newline='\n')
@@ -147,7 +160,7 @@ def main():
     diagnostic = os.fdopen(fd, 'wb', buffering=0)
     # The broker accepts this marker only on a dedicated inherited pipe.
     diagnostic.write(b'restricted-worker-ready\n')
-    summary = {'calls': []}
+    summary = {'calls': [], 'network': network}
     try:
         if request['mode'] == '--probe':
             print('ok')

@@ -380,7 +380,6 @@ def stage_runtime_manifest(runtime, version):
             if dll == core:
                 raise RuntimeError('unrecognized CPython runtime manifests')
             continue
-        print('Shared process manifest', dll.name, file=sys.stderr)
         handle = require(begin(str(dll), False), 'prepare private runtime resources')
         try:
             require(update(handle, 24, 3, langs[0], manifest, len(manifest)), 'preserve optional manifest')
@@ -547,6 +546,34 @@ def verify_package_access(api, token):
             raise RuntimeError(f'unexpected package access mask 0x{granted.value:x}')
 
 
+def verify_loopback_policy(api, sid):
+    # The new package must not be exempt from Windows loopback isolation.
+    class Entry(C.Structure):
+        _fields_ = [('sid', PTR), ('attributes', DWORD)]
+
+    firewall = C.WinDLL('FirewallAPI', use_last_error=True)
+    kernel = C.WinDLL('kernel32', use_last_error=True)
+    query = bind(firewall, 'NetworkIsolationGetAppContainerConfig', DWORD, DWORD_PTR, PTR)
+    heap = bind(kernel, 'GetProcessHeap', HANDLE)()
+    release = bind(kernel, 'HeapFree', W.BOOL, HANDLE, DWORD, PTR)
+    count, entries = DWORD(), C.POINTER(Entry)()
+    status = query(C.byref(count), C.byref(entries))
+    if status:
+        raise OSError(f'query Windows loopback exemptions: {C.WinError(status)}')
+    if count.value and not entries:
+        raise RuntimeError('missing Windows loopback exemptions')
+    try:
+        for index in range(count.value):
+            item = entries[index]
+            if not item.sid or api.equal_sid(sid, item.sid):
+                raise RuntimeError('could not exclude Windows loopback exemption')
+    finally:
+        if entries:
+            for index in range(count.value):
+                release(heap, 0, entries[index].sid)
+            release(heap, 0, entries)
+
+
 def verify_process(api, stack, process, sid, job):
     token = api.token(process, stack, duplicate=True)
     for kind, expected in ((29, 1), (30, 0)):
@@ -557,6 +584,7 @@ def verify_process(api, stack, process, sid, job):
     actual_sid = PTR.from_buffer(sid_info)
     require(api.equal_sid(sid, actual_sid), 'verify isolated package SID')
     verify_package_access(api, token)
+    verify_loopback_policy(api, sid)
     membership = W.BOOL()
     require(api.in_job(process, job, C.byref(membership)), 'IsProcessInJob')
     if not membership.value:
@@ -728,6 +756,10 @@ def run():
             case_file.write_bytes(case)
         witness = stage / 'read-only.txt'
         witness.write_bytes(b'swarm read-only')
+        import winreg
+        catalog = r'SYSTEM\CurrentControlSet\Services\WinSock2\Parameters\Protocol_Catalog9'
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, catalog, 0, winreg.KEY_QUERY_VALUE):
+            pass
         listener = stack.enter_context(socket.socket(socket.AF_INET, socket.SOCK_STREAM))
         listener.bind(('127.0.0.1', 0))
         listener.listen()
@@ -739,7 +771,7 @@ def run():
             'mode': mode, 'sha256': digest, 'case': str(case_file),
             'root': str(root), 'original': str(original), 'has_git': (original / '.git').exists(),
             'external': str(external), 'witness': str(witness),
-            'port': listener.getsockname()[1], 'write_test': '.' + name,
+            'catalog': catalog, 'port': listener.getsockname()[1], 'write_test': '.' + name,
         }, ensure_ascii=True), encoding='ascii')
         if time.monotonic() > deadline:
             raise RuntimeError('isolated copy exceeded preparation limit')
