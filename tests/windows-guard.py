@@ -101,9 +101,45 @@ def changed_tree(root):
             raise AssertionError('concurrent ' + change + ' went undetected')
 
 
+def reject_ordinary_container(cwd):
+    # Test-only control. Create a normal AppContainer with the opt-out
+    # disabled. The broker must reject it before ANY instruction can run.
+    control = """
+import ctypes as C
+import runpy
+import sys
+helpers = runpy.run_path(sys.argv[1])
+windows = helpers['Windows']
+class OrdinaryContainer(windows):
+    def __init__(self):
+        super().__init__()
+        attribute = self.attribute
+        def update(attrs, flags, key, value, length, previous, count):
+            if key == helpers['ALL_APPLICATION_PACKAGES_POLICY']:
+                value = C.byref(helpers['DWORD'](0))
+            return attribute(attrs, flags, key, value, length, previous, count)
+        self.attribute = update
+        self.resume = lambda *_: sys.exit('ordinary container reached ResumeThread')
+run = helpers['run']
+run.__globals__['Windows'] = OrdinaryContainer
+sys.argv = [sys.argv[1], '--probe']
+try:
+    run()
+except RuntimeError as exc:
+    if str(exc) not in ('unexpected package access mask 0x1', 'unexpected package access mask 0x3'):
+        raise
+    print('PASS rejected ordinary AppContainer before resume')
+else:
+    raise AssertionError('ordinary container was accepted')
+"""
+    subprocess.run([sys.executable, '-IBS', '-c', control, str(BROKER)], cwd=cwd,
+                   timeout=45, check=True)
+
+
 def native(root):
     blank = root / 'blank'
     blank.mkdir()
+    reject_ordinary_container(blank)
     assert result(invoke(blank, '--probe'))['stdout'] == 'ok\n'
     project = root / 'project'
     project.mkdir()

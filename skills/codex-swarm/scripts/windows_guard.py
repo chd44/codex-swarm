@@ -117,6 +117,9 @@ class Windows:
         self.open_token = bind(security, 'OpenProcessToken', bool_, HANDLE, DWORD, PTR)
         self.token_info = bind(security, 'GetTokenInformation', bool_,
                                HANDLE, C.c_int, PTR, DWORD, DWORD_PTR)
+        self.duplicate_token = bind(security, 'DuplicateToken', bool_, HANDLE, C.c_int, PTR)
+        self.access_check = bind(security, 'AccessCheck', bool_, PTR, HANDLE, DWORD,
+                                 PTR, PTR, DWORD_PTR, DWORD_PTR, PTR)
         self.equal_sid = bind(security, 'EqualSid', bool_, PTR, PTR)
         self.sid_to_string = bind(security, 'ConvertSidToStringSidW', bool_, PTR, PTR)
         self.create_profile = bind(userenv, 'CreateAppContainerProfile', C.c_long,
@@ -188,16 +191,17 @@ class Windows:
             raise RuntimeError('Windows directory unavailable')
         return Path(buffer.value)
 
-    def token(self, process, stack):
+    def token(self, process, stack, *, duplicate=False):
         token = HANDLE()
-        require(self.open_token(process, 0x0008, C.byref(token)), 'OpenProcessToken')
+        access = 0x0008 | (0x0002 if duplicate else 0)  # QUERY, optionally DUPLICATE.
+        require(self.open_token(process, access, C.byref(token)), 'OpenProcessToken')
         stack.callback(self.close, token)
         return token
 
     def token_data(self, token, kind):
         # TOKEN_ELEVATION and Boolean token properties are fixed-size
         # DWORDs. Query those directly, without a NULL-buffer length probe.
-        fixed = kind in (20, 29, 46)
+        fixed = kind in (20, 29)
         size = DWORD()
         result = C.create_string_buffer(C.sizeof(DWORD) if fixed else 256)
         if not self.token_info(token, kind, result, len(result), C.byref(size)):
@@ -453,15 +457,39 @@ def worker_profile(api, name, sid, host):
     return root, app_data
 
 
+def verify_package_access(api, token):
+    # Win32 rejects GetTokenInformation class 46 on some supported builds.
+    # Ask the kernel which object-specific rights the suspended child has.
+    # The normal user pass allows both bits. The package pass must allow
+    # ALL RESTRICTED APPLICATION PACKAGES (2), never ALL APPLICATION PACKAGES (1).
+    descriptor = ('O:SYG:SYD:P(A;;0x3;;;WD)'
+                  '(A;;0x1;;;S-1-15-2-1)(A;;0x2;;;S-1-15-2-2)')
+    with ExitStack() as stack:
+        security, client = PTR(), HANDLE()
+        require(api.parse_descriptor(descriptor, 1, C.byref(security), None), 'parse LPAC test DACL')
+        stack.callback(api.local_free, security)
+        require(api.duplicate_token(token, 2, C.byref(client)), 'DuplicateToken')
+        stack.callback(api.close, client)
+        mapping = (DWORD * 4)(1, 2, 0, 3)
+        privileges = C.create_string_buffer(1024)
+        length, granted, allowed = DWORD(len(privileges)), DWORD(), W.BOOL()
+        require(api.access_check(security, client, 0x02000000, mapping, privileges,
+                                 C.byref(length), C.byref(granted), C.byref(allowed)),
+                'AccessCheck MAXIMUM_ALLOWED')
+        if not allowed.value or granted.value != 2:
+            raise RuntimeError(f'unexpected package access mask 0x{granted.value:x}')
+
+
 def verify_process(api, stack, process, sid, job):
-    token = api.token(process, stack)
-    for kind, expected in ((29, 1), (30, 0), (46, 1)):
+    token = api.token(process, stack, duplicate=True)
+    for kind, expected in ((29, 1), (30, 0)):
         value = api.token_data(token, kind)
         if DWORD.from_buffer(value).value != expected:
             raise RuntimeError(f'Unexpected LPAC token class {kind}, expected {expected}')
     sid_info = api.token_data(token, 31)
     actual_sid = PTR.from_buffer(sid_info)
     require(api.equal_sid(sid, actual_sid), 'verify isolated package SID')
+    verify_package_access(api, token)
     membership = W.BOOL()
     require(api.in_job(process, job, C.byref(membership)), 'IsProcessInJob')
     if not membership.value:
