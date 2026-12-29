@@ -1,0 +1,9 @@
+          <CreatePartitions>
+            <CreatePartition wcm:action="add"><Order>1</Order><Type>Primary</Type><Extend>true</Extend></CreatePartition>
+          </CreatePartitions>
+          <ModifyPartitions>
+            <ModifyPartition wcm:action="add">
+              <Order>1</Order><PartitionID>1</PartitionID><Active>true</Active>
+              <Format>NTFS</Format><Label>SwarmTemp</Label><Letter>C</Letter>
+            </ModifyPartition>
+          </ModifyPartitions>

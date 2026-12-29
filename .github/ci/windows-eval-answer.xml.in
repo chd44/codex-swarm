@@ -11,21 +11,13 @@
       <DiskConfiguration>
         <Disk wcm:action="add">
           <DiskID>0</DiskID><WillWipeDisk>false</WillWipeDisk>
-          <CreatePartitions>
-            <CreatePartition wcm:action="add"><Order>1</Order><Type>Primary</Type><Extend>true</Extend></CreatePartition>
-          </CreatePartitions>
-          <ModifyPartitions>
-            <ModifyPartition wcm:action="add">
-              <Order>1</Order><PartitionID>1</PartitionID><Active>true</Active>
-              <Format>NTFS</Format><Label>SwarmTemp</Label><Letter>C</Letter>
-            </ModifyPartition>
-          </ModifyPartitions>
+__PARTITIONS__
         </Disk>
         <WillShowUI>OnError</WillShowUI>
       </DiskConfiguration>
       <ImageInstall><OSImage>
         <InstallFrom><MetaData wcm:action="add"><Key>/IMAGE/INDEX</Key><Value>1</Value></MetaData></InstallFrom>
-        <InstallTo><DiskID>0</DiskID><PartitionID>1</PartitionID></InstallTo>
+        <InstallTo><DiskID>0</DiskID><PartitionID>__OS_PARTITION__</PartitionID></InstallTo>
         <WillShowUI>OnError</WillShowUI>
       </OSImage></ImageInstall>
       <UserData><AcceptEula>true</AcceptEula><FullName>SwarmSetup</FullName><Organization>Test</Organization></UserData>

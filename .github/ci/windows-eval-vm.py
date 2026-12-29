@@ -1,11 +1,13 @@
 """Boot only our transient test disk. Keep the offline guest away from the host."""
 from pathlib import Path
+from contextlib import contextmanager
 import json
 import os
 import re
 import signal
 import socket
 import subprocess
+import sys
 import time
 
 
@@ -47,26 +49,83 @@ def setup_progress():
     return False
 
 
-def main():
-    if (os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted" or
+@contextmanager
+def virtual_tpm(target):
+    if target == "10":
+        yield
+        return
+    Path("tpm").mkdir(mode=0o700)
+    with subprocess.Popen([
+        "swtpm", "socket", "--tpm2", "--tpmstate", "dir=tpm", "--ctrl",
+        "type=unixio,path=tpm.sock", "--terminate",
+    ], stdin=subprocess.DEVNULL) as tpm:
+        try:
+            for _ in range(100):
+                if tpm.poll() is not None:
+                    raise RuntimeError("Could not start software TPM")
+                if Path("tpm.sock").exists():
+                    break
+                time.sleep(.1)
+            else:
+                raise TimeoutError("Software TPM unavailable")
+            yield
+        finally:
+            if tpm.poll() is None:
+                tpm.terminate()
+                try:
+                    tpm.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    tpm.kill()
+
+
+def machine(target):
+    if target == "10":
+        return [
+            "-machine", "pc,accel=kvm", "-smp", "4", "-m", "6656",
+            "-drive", "file=system.qcow2,index=0,if=ide,format=qcow2,cache=writeback",
+            "-drive", "file=status.raw,index=1,if=ide,format=raw,cache=writethrough",
+            "-drive", "file=windows.iso,index=2,if=ide,media=cdrom,format=raw,readonly=on",
+            "-drive", "file=tools.iso,index=3,if=ide,media=cdrom,format=raw,readonly=on",
+            "-boot", "order=c,once=d",
+        ]
+    return [
+        "-machine", "q35,accel=kvm,smm=on", "-smp", "4,sockets=1,cores=4,threads=1", "-m", "8192",
+        "-global", "driver=cfi.pflash01,property=secure,value=on",
+        "-drive", "if=pflash,unit=0,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.ms.fd",
+        "-drive", "if=pflash,unit=1,format=raw,file=vars.fd",
+        "-chardev", "socket,id=chrtpm,path=tpm.sock", "-tpmdev", "emulator,id=tpm0,chardev=chrtpm",
+        "-device", "tpm-crb,tpmdev=tpm0",
+        "-drive", "if=none,id=osdisk,file=system.qcow2,format=qcow2,cache=writeback",
+        "-device", "ide-hd,drive=osdisk,bus=ide.0,bootindex=1",
+        "-drive", "if=none,id=results,file=status.raw,format=raw,cache=writethrough",
+        "-device", "ide-hd,drive=results,bus=ide.1",
+        "-drive", "if=none,id=setup,file=windows.iso,media=cdrom,format=raw,readonly=on",
+        "-device", "ide-cd,drive=setup,bus=ide.2,bootindex=2",
+        "-drive", "if=none,id=tools,file=tools.iso,media=cdrom,format=raw,readonly=on",
+        "-device", "ide-cd,drive=tools,bus=ide.3",
+    ]
+
+
+def main(target):
+    if (target not in ("10", "11") or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted" or
             Path.cwd().parent != Path(os.environ["RUNNER_TEMP"]).resolve() or
-            not Path.cwd().name.startswith("swarm-win10.")):
+            not Path.cwd().name.startswith(f"swarm-win{target}.")):
         raise RuntimeError("Disposable runner directory required")
     print("KVM access", os.geteuid(), os.getegid(), oct(os.stat("/dev/kvm").st_mode), flush=True)
     if os.geteuid() == 0:
         raise RuntimeError("Run QEMU as the regular runner with KVM access")
     args = [
-        "qemu-system-x86_64", "-machine", "pc,accel=kvm", "-cpu", "host",
-        "-smp", "4", "-m", "6656", "-S", "-netdev", "user,id=private,ipv6=off",
+        "qemu-system-x86_64", *machine(target), "-cpu", "host",
+        "-S", "-netdev", "user,id=private,ipv6=off",
         "-device", "e1000,id=guestnic,netdev=private", "-display", "none", "-vga", "std",
-        "-smbios", "type=1,manufacturer=QEMU,product=SwarmWin10Test",
-        "-drive", "file=system.qcow2,index=0,if=ide,format=qcow2,cache=writeback",
-        "-drive", "file=status.raw,index=1,if=ide,format=raw,cache=writethrough",
-        "-drive", "file=windows.iso,index=2,if=ide,media=cdrom,format=raw,readonly=on",
-        "-drive", "file=tools.iso,index=3,if=ide,media=cdrom,format=raw,readonly=on",
-        "-boot", "order=c,once=d", "-qmp", "unix:vm.sock,server=on,wait=off",
-        "-serial", "file:serial.log",
+        "-smbios", f"type=1,manufacturer=QEMU,product=SwarmWin{target}Test",
+        "-qmp", "unix:vm.sock,server=on,wait=off", "-serial", "file:serial.log",
     ]
+    with virtual_tpm(target):
+        run_guest(args, target)
+
+
+def run_guest(args, target):
     started = time.monotonic()
     next_progress = 40
     def stop(*_):
@@ -81,6 +140,12 @@ def main():
             time.sleep(.1)
         network(False)
         monitor("cont")
+        if target == "11":
+            # Only the initial DVD boot prompts for a key. On reboot the
+            # installed Windows Boot Manager takes priority over the DVD.
+            for _ in range(22):
+                time.sleep(.6)
+                monitor("send-key", keys=[{"type": "qcode", "data": "spc"}])
         marker = b"SWARM-RESULT-DISK-1\n"
         assert len(marker) == 20
         with open("status.raw", "rb") as disk:
@@ -101,7 +166,7 @@ def main():
             if connected is not None and elapsed - connected > 200:
                 network(False)
                 raise TimeoutError("Official activation exceeded its time window")
-            if elapsed > 1800 or (elapsed > 850 and not pos) or (elapsed > 950 and not verified):
+            if elapsed > 2700 or (elapsed > 1250 and not pos) or (elapsed > 1480 and not verified):
                 raise TimeoutError("Guest setup or test did not finish")
             if not login_seen and Path("serial.log").exists():
                 if not specialize and b"SWARM_SPECIALIZE" in Path("serial.log").read_bytes():
@@ -112,7 +177,7 @@ def main():
                     login_seen = True
             with open("status.raw", "rb") as stream:
                 stream.seek(offset + pos)
-                lines = stream.read(65536 - len(marker) - pos).split(b"\0", 1)[0]
+                lines = stream.read(65536 - 32 - len(marker) - pos).split(b"\0", 1)[0]
                 for raw in lines.splitlines(keepends=True):
                     if not raw.endswith(b"\n"):
                         break
@@ -141,12 +206,12 @@ def main():
                         if not verified or connected is not None:
                             raise RuntimeError("No proof of activation and disconnection")
                         started_test = True
-                    if line == "SWARM_WIN10_FAIL":
-                        raise RuntimeError("Windows 10 guest test failed")
-                    if line == "SWARM_WIN10_PASS":
+                    if line == f"SWARM_WIN{target}_FAIL":
+                        raise RuntimeError(f"Windows {target} guest test failed")
+                    if line == f"SWARM_WIN{target}_PASS":
                         if not verified or not started_test or connected is not None:
                             raise RuntimeError("Missing guest evidence")
-                        print("PASS Windows 10 guest finished all checks", flush=True)
+                        print(f"PASS Windows {target} guest finished all checks", flush=True)
                         return
             if Path("serial.log").exists() and b"SWARM_BOOT_ERROR" in Path("serial.log").read_bytes():
                 raise RuntimeError("Guest bootstrap returned an error")
@@ -155,7 +220,7 @@ def main():
                 if not pos:
                     try:
                         expired = setup_progress()
-                        if expired and connected is None and not disconnected and not started_test:
+                        if target == "10" and expired and connected is None and not disconnected and not started_test:
                             # Windows can request its own evaluation activation at
                             # first sign-in. Only connect on an explicit license warning.
                             network(True)
@@ -177,4 +242,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    main(sys.argv[1])

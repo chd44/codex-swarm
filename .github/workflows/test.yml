@@ -11,6 +11,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   native:
+    if: "!contains(github.event.head_commit.message, '[guest-only]')"
     strategy:
       fail-fast: false
       matrix:
@@ -71,12 +72,14 @@ jobs:
 
   # Only an expressly requested evaluation run on the designated test branch
   # may install this time-limited edition. Never start a VM on a pull request.
-  # A normal regression run does not create or activate a Windows 10 guest.
-  windows-10:
-    name: Windows 10 Enterprise 22H2 / x64 / Python 3.11 and 3.14
-    if: github.actor == 'chd44' && github.repository == 'chd44/codex-swarm' && github.ref == 'refs/heads/ci/native-350-20261229' && github.event_name == 'push' && contains(github.event.head_commit.message, '[win10-eval]')
+  # A normal regression run does not create or activate a Windows guest.
+  windows-evaluation:
+    name: Windows ${{ contains(github.event.head_commit.message, '[win11-eval]') && '11 Enterprise 26H2' || '10 Enterprise 22H2' }} / x64 / Python 3.11 and 3.14
+    env:
+      SWARM_EVAL_WINDOWS: ${{ contains(github.event.head_commit.message, '[win11-eval]') && '11' || '10' }}
+    if: github.actor == 'chd44' && github.repository == 'chd44/codex-swarm' && github.ref == 'refs/heads/ci/native-350-20261229' && github.event_name == 'push' && (contains(github.event.head_commit.message, '[win10-eval]') != contains(github.event.head_commit.message, '[win11-eval]'))
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@v6
         with:
@@ -87,30 +90,43 @@ jobs:
           df -h /
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends qemu-system-x86 qemu-utils ntfs-3g mtools dosfstools fdisk genisoimage tesseract-ocr tesseract-ocr-eng
+          if [[ "$SWARM_EVAL_WINDOWS" == 11 ]]; then
+            sudo apt-get install -y -qq --no-install-recommends ovmf swtpm python3-virt-firmware
+          fi
       - name: Validate PowerShell bootstrap syntax
         shell: pwsh
         run: |
-          $failures = $null
-          $null = [System.Management.Automation.Language.Parser]::ParseFile(
-            (Resolve-Path .github/ci/win10-guest.ps1).Path, [ref]$null, [ref]$failures)
-          if ($failures.Count) { throw $failures[0] }
-      - name: Install Windows 10 and verify evaluation activation
+          foreach ($file in @('windows-eval-guest.ps1','windows-tests.ps1')) {
+            $failures = $null
+            $null = [System.Management.Automation.Language.Parser]::ParseFile(
+              (Resolve-Path ".github/ci/$file").Path, [ref]$null, [ref]$failures)
+            if ($failures.Count) { throw $failures[0] }
+          }
+      - name: Verify media and start the disposable x64 client
         run: |
           state="$RUNNER_TEMP/swarm-guest"
           mkdir -m 700 "$state"
-          (set +e; bash .github/ci/win10-host.sh; echo "$?" > "$state/status") >"$state/output" 2>&1 < /dev/null &
+          (set +e; bash .github/ci/windows-eval-host.sh; echo "$?" > "$state/status") >"$state/output" 2>&1 < /dev/null &
+          while ! grep -q '^Guest booting from verified' "$state/output" 2>/dev/null; do
+            if test -f "$state/status"; then cat "$state/output"; exit 1; fi
+            sleep 5
+          done
+          grep -E '(OK$|^KVM |^Guest booting)' "$state/output"
+      - name: Install Windows and verify evaluation activation
+        run: |
+          state="$RUNNER_TEMP/swarm-guest"
           while ! grep -q '^Guest PASS Windows evaluation licensed and offline' "$state/output" 2>/dev/null; do
             if test -f "$state/status"; then cat "$state/output"; exit 1; fi
             sleep 5
           done
-          grep -E '^(KVM |Guest (Win10 |Windows evaluation |virtual link|PASS Windows evaluation|Windows network))' "$state/output"
+          grep -E '^(KVM |Guest (Win1[01] |Windows evaluation |virtual link|PASS Windows evaluation|Windows network))' "$state/output"
       - name: Check isolated writes on the licensed disconnected client
         run: |
           state="$RUNNER_TEMP/swarm-guest"
           while ! test -f "$state/status"; do sleep 5; done
           cat "$state/output"
           test "$(cat "$state/status")" = 0
-          grep -q '^PASS Windows 10 guest finished all checks' "$state/output"
+          grep -q "^PASS Windows $SWARM_EVAL_WINDOWS guest finished all checks" "$state/output"
           grep -q '^Guest temporary media and disk removed' "$state/output"
       - name: Remove temporary progress logs
         if: always()

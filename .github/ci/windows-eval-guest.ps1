@@ -23,7 +23,9 @@ function Write-GuestResult([string]$Message) {
     $stream.Write($data, 0, $data.Length)
     $stream.Flush($true)
 }
-Write-GuestResult 'Win10 PowerShell bootstrap'
+$target = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'target.txt'))
+if ($target -notin @('10','11')) { throw 'Unexpected Windows target' }
+Write-GuestResult "Win$target PowerShell bootstrap"
 
 function Invoke-GuestRound([string]$Version, [string]$Suffix) {
     $stage = 'install'
@@ -72,7 +74,7 @@ function Invoke-GuestRound([string]$Version, [string]$Suffix) {
             '-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'RemoteSigned',
             '-File', "$work\windows-tests.ps1", '-Python', $python,
             '-Node', $node, '-Git', $git, '-ExpectedUser', $user,
-            '-Architecture', 'x64', '-Target', '10'
+            '-Architecture', 'x64', '-Target', $target
         )
         $process = Start-Process -FilePath $pwsh -WorkingDirectory $work -Credential $credential `
             -LoadUserProfile -UseNewEnvironment -ArgumentList $arguments -PassThru -Wait
@@ -85,7 +87,7 @@ function Invoke-GuestRound([string]$Version, [string]$Suffix) {
         $lines = @(Get-Content -LiteralPath $log -Encoding UTF8)
         # The guest only has synthetic data. Avoid exposing account names and paths.
         foreach ($line in $lines) {
-            if ($line -match '^(Runtime |PASS |Checking |Desktop |.{0,6}assert |.+Error: |# (tests|pass|fail|skipped) |Windows AppContainer |OK|Ran \d+ tests|not ok |[A-Za-z]+Error: |[A-Za-z]+Exception: |\{"platform"|READ-ONLY)') {
+            if ($line -cmatch '^(Windows standard account, |Runtime |PASS |Checking |Desktop |.{0,6}assert |.+Error: |# (tests|pass|fail|skipped) |Windows AppContainer |OK$|Ran \d+ tests|not ok |[A-Za-z]+Error: |[A-Za-z]+Exception: |\{"platform"|READ-ONLY)') {
                 $clean = ($line.Replace($user, 'fixture') -replace '[A-Za-z]:\\\S+', '[path]') -replace '[^\x20-\x7e]', '?'
                 Write-GuestResult "Python $Version $($clean.Substring(0,[Math]::Min(330,$clean.Length)))"
             }
@@ -102,7 +104,7 @@ function Invoke-GuestRound([string]$Version, [string]$Suffix) {
         foreach ($check in @('unpack', 'fixture Git repository', 'index', 'Python identity', 'Node identity', 'probe', 'package', 'native')) {
             if ($lines -cnotcontains "Checking $check") { $allChecksStarted = $false }
         }
-        $expectedRuntime = '^Runtime Python win-amd64 ' + [regex]::Escape($Version) + '\.[0-9]+\b.* build 19045 type 1$'
+        $expectedRuntime = '^Runtime Python win-amd64 ' + [regex]::Escape($Version) + '\.[0-9]+\b.* build ' + $os.BuildNumber + ' type 1$'
         $pythonConfirmed = [bool]($lines -cmatch $expectedRuntime)
         foreach ($check in @('probe', 'package', 'native')) {
             if ($lines -cmatch ('^' + $check + ' returned -?[0-9]+$')) {
@@ -111,11 +113,14 @@ function Invoke-GuestRound([string]$Version, [string]$Suffix) {
         }
         Write-GuestResult "Python $Version tests exit=$($process.ExitCode) runtime=$pythonConfirmed"
         if ($process.ExitCode -ne 0 -or -not $pythonConfirmed -or -not $allChecksStarted -or
-            $lines -cnotcontains 'Windows standard account, target=10 runtime=x64 administrator=false' -or
+            $lines -cnotcontains "Windows standard account, target=$target runtime=x64 administrator=false" -or
             $lines -cnotcontains 'PASS standard Windows account') {
             throw 'Test evidence incomplete or failing'
         }
-        foreach ($marker in @('PASS installed CPython binaries unchanged',
+        foreach ($marker in @('Runtime Windows native=x64 process=x64',
+                                'PASS host loopback before Node startup',
+                                'PASS Windows guard runtime win-amd64 -> win-amd64',
+                                'PASS installed CPython binaries unchanged',
                                 'Windows AppContainer native acceptance passed',
                                 'PASS rejected ordinary AppContainer before resume',
                                 'PASS write plan, fixed script, counterexample, independent approval, stale rejection, confirmed apply')) {
@@ -158,7 +163,7 @@ try {
     }
 } catch {
     Write-GuestResult "Guest identity failed at $($_.InvocationInfo.ScriptLineNumber)"
-    Write-GuestResult 'SWARM_WIN10_FAIL'
+    Write-GuestResult "SWARM_WIN${target}_FAIL"
     $stream.Dispose()
     exit 1
 }
@@ -168,21 +173,37 @@ $stage = 'serial'
 $previousTemp = $env:TEMP
 $previousTmp = $env:TMP
 try {
-    Write-GuestResult 'Win10 guest START'
+    Write-GuestResult "Win$target guest START"
 
     $stage = 'guest-identity'
     $os = Get-CimInstance Win32_OperatingSystem
     $processors = @(Get-CimInstance Win32_Processor)
-    if ($os.ProductType -ne 1 -or $os.BuildNumber -cne '19045' -or
-        $os.Caption -notmatch '\bWindows 10 Enterprise\b' -or $os.SystemDrive -ine 'C:' -or
+    $version = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
+    Write-GuestResult "Win$target $($os.Caption) $($version.DisplayVersion) build=$($os.BuildNumber).$($version.UBR) productType=$($os.ProductType) architecture=$env:PROCESSOR_ARCHITECTURE CPU=$($processors[0].Architecture)"
+    if ($os.ProductType -ne 1 -or $os.SystemDrive -ine 'C:' -or
+        $os.Caption -notmatch "\bWindows $target Enterprise\b" -or
+        ($target -eq '10' -and $os.BuildNumber -cne '19045') -or
+        ($target -eq '11' -and [int]$os.BuildNumber -lt 22000) -or
         $processors.Count -eq 0 -or @($processors | Where-Object Architecture -ne 9).Count -ne 0 -or
         $env:PROCESSOR_ARCHITECTURE -cne 'AMD64' -or -not [Environment]::Is64BitProcess) {
-        throw 'Expected a Windows 10 Enterprise 22H2 19045 x64 guest'
+        throw 'Expected the selected Windows Enterprise x64 client'
     }
-    Write-GuestResult 'Win10 Enterprise 22H2 build=19045 productType=1 architecture=AMD64'
+    if ($target -eq '11') {
+        $stage = 'hardware'
+        $secure = Confirm-SecureBootUEFI
+        $tpm = Get-CimInstance -Namespace root\cimv2\security\microsofttpm -ClassName Win32_Tpm
+        $spec = ($tpm.SpecVersion -split ',')[0].Trim()
+        $disk = Get-Partition -DriveLetter C | Get-Disk
+        $memory = (Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory
+        $cores = ($processors | Measure-Object -Property NumberOfCores -Sum).Sum
+        Write-GuestResult "Win11 SecureBoot=$secure TPM=$spec disk=$($disk.PartitionStyle) sizeGiB=$($disk.Size / 1GB) cores=$cores memoryMiB=$([int]($memory / 1MB))"
+        if (-not $secure -or $spec -ne '2.0' -or $disk.PartitionStyle -ne 'GPT' -or
+            $disk.Size -lt 64GB -or $cores -lt 2 -or $memory -lt 4GB) { throw 'Unexpected VM hardware' }
+    }
 
     $stage = 'evaluation'
-    $edition = (Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -Name EditionID).EditionID
+    $edition = $version.EditionID
+    Write-GuestResult "Windows evaluation edition=$edition"
     if ($edition -notmatch '^Enterprise(N)?Eval$') { throw 'Only the installed enterprise evaluation is eligible' }
     function Read-Evaluation {
         $rows = @(Get-CimInstance SoftwareLicensingProduct -Filter "ApplicationID = '55c92734-d682-4d71-983e-d6ec3f16059f' AND PartialProductKey IS NOT NULL" |
@@ -230,7 +251,8 @@ try {
     Start-Sleep -Seconds 3
     if (Get-NetAdapter | Where-Object Status -eq 'Up') { throw 'Guest networking still active' }
     if (Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue) { throw 'Guest default route is still present' }
-    Write-GuestResult 'Windows network disconnected'
+    if (Get-NetRoute -DestinationPrefix '::/0' -ErrorAction SilentlyContinue) { throw 'Guest IPv6 route is still present' }
+    Write-GuestResult 'Windows network disconnected, no active adapter or default routes'
     $stage = 'license-check'
     $license = Read-Evaluation
     Write-GuestResult "Windows evaluation final status=$($license.LicenseStatus) reason=$('0x{0:X8}' -f $license.LicenseStatusReason)"
@@ -270,13 +292,13 @@ try {
     $passed314 = Invoke-GuestRound '3.14' '314'
     $passed = $passed311 -and $passed314
 } catch {
-    Write-GuestResult "Win10 guest error=$stage line=$($_.InvocationInfo.ScriptLineNumber) type=$($_.Exception.GetType().Name)"
+    Write-GuestResult "Win$target guest error=$stage line=$($_.InvocationInfo.ScriptLineNumber) type=$($_.Exception.GetType().Name)"
 } finally {
     $env:TEMP = $previousTemp
     $env:TMP = $previousTmp
     try {
-        if ($passed) { Write-GuestResult 'SWARM_WIN10_PASS' }
-        else { Write-GuestResult 'SWARM_WIN10_FAIL' }
+        if ($passed) { Write-GuestResult "SWARM_WIN${target}_PASS" }
+        else { Write-GuestResult "SWARM_WIN${target}_FAIL" }
     } finally {
         $stream.Dispose()
     }

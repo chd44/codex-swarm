@@ -68,12 +68,18 @@ try {
         $failures += 'Node identity'
         Add-Content -LiteralPath $log -Value $_.Exception.Message
     }
-    if ($Target -eq '11' -and $Architecture -eq 'x64') {
+    # Target denotes the Windows version. An x64 process can run on either
+    # native x64 or Arm64 Windows 11. Only the latter needs an Arm64 worker.
+    $nativeOS = [Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant()
+    Add-Content -LiteralPath $log -Value "Runtime Windows native=$nativeOS process=$Architecture"
+    if ($nativeOS -eq 'arm64' -and $Target -eq '11' -and $Architecture -eq 'x64') {
         if (-not $ArmPython) { throw 'Missing native ARM64 interpreter for the restricted worker' }
         Invoke-TestStep 'native ARM64 companion' { & $ArmPython -IB -c "import sys,sysconfig; print('Runtime companion',sysconfig.get_platform(),sys.version); assert sysconfig.get_platform()=='win-arm64'" }
         $env:SWARM_ARM64_PYTHON = $Python
         Invoke-TestStep 'reject wrong worker architecture' { & $Python -IB -c "import subprocess,sys; r=subprocess.run([sys.executable,'-IBS','skills/codex-swarm/scripts/windows_guard.py','--probe'],capture_output=True); assert r.returncode and b'expected an ARM64 CPython image' in r.stderr and not r.stdout,r; print('PASS wrong worker architecture rejected')" }
         $env:SWARM_ARM64_PYTHON = $ArmPython
+    } elseif ($nativeOS -ne $Architecture -or $ArmPython) {
+        throw 'Runtime and native architecture do not match the requested test'
     }
     $targetArgs = @('--require-write')
     if ($Target -ne 'Server') { $targetArgs += @('--windows-client', $Target) }
