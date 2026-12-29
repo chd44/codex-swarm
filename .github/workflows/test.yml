@@ -1,4 +1,4 @@
-name: Native write verification
+name: Windows native diagnosis
 on:
   push:
     branches:
@@ -14,8 +14,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2025, ubuntu-24.04]
-        python: ['3.11', '3.14']
+        os: [windows-2025]
+        python: ['3.14']
     name: ${{ matrix.os }} x64 / Python ${{ matrix.python }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 18

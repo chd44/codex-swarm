@@ -44,7 +44,8 @@ function git(cwd,args,{index,input,objects}={}) {
   const env={...process.env,LC_ALL:'C'};
   for(const key of Object.keys(env))
     if(/^GIT_/i.test(key)&&key.toUpperCase()!=='GIT_CEILING_DIRECTORIES')delete env[key];
-  env.GIT_CONFIG_GLOBAL=os.devNull;
+  // Git for Windows accepts NUL, not the Win32 device path returned by os.devNull.
+  env.GIT_CONFIG_GLOBAL=windows?'NUL':os.devNull;
   env.GIT_CONFIG_NOSYSTEM='1';
   env.GIT_TERMINAL_PROMPT='0';
   env.GIT_OPTIONAL_LOCKS='0';

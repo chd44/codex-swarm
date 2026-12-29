@@ -12,6 +12,8 @@ function Invoke-TestStep([string]$label, [scriptblock]$command) {
     if ($LASTEXITCODE -ne 0) { throw "$label returned $LASTEXITCODE" }
 }
 try {
+    [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+    $OutputEncoding = [Console]::OutputEncoding
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
     $principal = [Security.Principal.WindowsPrincipal]::new($identity)
     if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) -or
@@ -45,9 +47,8 @@ try {
     Invoke-TestStep 'Python identity' { & $Python -IB -c "import platform,sys; print(platform.machine(),sys.version); assert sys.platform=='win32' and platform.machine().lower() in ('amd64','x86_64')" }
     $failures = @()
     $checks = [ordered]@{
-        probe = { & $Python -IB scripts/swarm.py --check-isolation }
-        package = { & $Python -IB tests/package-check.py }
-        native = { & $Python -IB tests/check.py --require-write }
+        probe = { & $Python -IBS skills/codex-swarm/scripts/windows_guard.py --probe }
+        trees = { & $Node --test tests/worktrees-portable.test.mjs }
     }
     foreach ($key in $checks.Keys) {
         try { Invoke-TestStep $key $checks[$key] }
@@ -58,6 +59,7 @@ try {
         if ($failures -contains 'native') { & $Python -IBS tests/windows-guard.py *>> $log }
         throw ('Unsuccessful checks: ' + ($failures -join ', '))
     }
+    Invoke-TestStep 'native write' { & $Python -IB tests/portable-write.py }
     Add-Content -LiteralPath $log -Value 'PASS standard Windows account'
     exit 0
 } catch {

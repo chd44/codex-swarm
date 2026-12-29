@@ -195,13 +195,21 @@ class Windows:
         return token
 
     def token_data(self, token, kind):
+        # TOKEN_ELEVATION and Boolean token properties are fixed-size
+        # DWORDs. Query those directly, without a NULL-buffer length probe.
+        fixed = kind in (20, 29, 46)
         size = DWORD()
-        self.token_info(token, kind, None, 0, C.byref(size))
-        if C.get_last_error() != 122 or not 0 < size.value <= 65536:
-            raise RuntimeError(f'GetTokenInformation class {kind} is unavailable')
-        result = C.create_string_buffer(size.value)
-        require(self.token_info(token, kind, result, len(result), C.byref(size)),
-                f'GetTokenInformation class {kind}')
+        result = C.create_string_buffer(C.sizeof(DWORD) if fixed else 256)
+        if not self.token_info(token, kind, result, len(result), C.byref(size)):
+            error = C.get_last_error()
+            if fixed or error != 122 or not len(result) < size.value <= 65536:
+                raise OSError(f'GetTokenInformation class {kind}: {C.WinError(error)}')
+            result = C.create_string_buffer(size.value)
+            require(self.token_info(token, kind, result, len(result), C.byref(size)),
+                    f'GetTokenInformation class {kind}')
+        minimum = C.sizeof(PTR) if kind in (1, 31) else C.sizeof(DWORD)
+        if not minimum <= size.value <= len(result):
+            raise RuntimeError(f'Invalid GetTokenInformation class {kind} result length {size.value}')
         return result
 
     def sid_string(self, sid):
