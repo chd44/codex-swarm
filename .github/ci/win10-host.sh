@@ -28,10 +28,11 @@ download() {
 download windows.iso 'https://software-static.download.prss.microsoft.com/dbazure/988969d5-f34g-4e03-ac9d-1f9786c66750/19045.2006.220908-0225.22h2_release_svc_refresh_CLIENTENTERPRISEEVAL_OEMRET_x64FRE_en-us.iso' ef7312733a9f5d7d51cfa04ac497671995674ca5e1058d5164d6028f0938d668
 download seed/py311.exe https://www.python.org/ftp/python/3.11.9/python-3.11.9-amd64.exe 5ee42c4eee1e6b4464bb23722f90b45303f79442df63083f05322f1785f5fdde
 download seed/py314.exe https://www.python.org/ftp/python/3.14.11/python-3.14.11-amd64.exe 6151191bc5710e215e92edd214056313415330105e563c8028b78054539dabae
-download node.zip https://nodejs.org/dist/v22.23.5/node-v22.23.5-win-x64.zip 4a191082e9706866830379d577d2cc8a50c776fcd9436a8d061b063ed0d9a0e3
+download node.zip https://nodejs.org/dist/v22.24.0/node-v22.24.0-win-x64.zip 4263b6f719b291ceec663d4416100e745429f3981e76eb97d362409e635e3366
 download git.zip https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.2/MinGit-2.56.1.2-64-bit.zip e9a9cad9be796c049d2bf709aadb728d85615011675b8e0c67548bda66f30d28
 download pwsh.zip https://github.com/PowerShell/PowerShell/releases/download/v7.7.1/PowerShell-7.7.1-win-x64.zip 8f4c3878c8da9a5a599c23294fd585ab3c4269a4ec140cf18b7904cdca132a48
 unzip -qj node.zip '*/node.exe' -d seed/node
+sha256sum seed/node/node.exe | cut -d' ' -f1 > seed/node.sha256
 unzip -q git.zip -d seed/git
 unzip -q pwsh.zip -d seed/pwsh
 test -f seed/git/cmd/git.exe && test -f seed/pwsh/pwsh.exe && test -f seed/node/node.exe || exit 1

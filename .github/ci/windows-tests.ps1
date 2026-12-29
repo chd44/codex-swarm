@@ -48,7 +48,13 @@ try {
     Invoke-TestStep 'fixture Git repository' { & $Git init --quiet --template= }
     Invoke-TestStep 'index' { & $Git -c core.autocrlf=false add . }
     Invoke-TestStep 'Python identity' { & $Python -IB -c "import sys,sysconfig; w=sys.getwindowsversion(); arch=sysconfig.get_platform(); print('Runtime Python',arch,sys.version,'build',w.build,'type',w.product_type); assert arch=={'x64':'win-amd64','arm64':'win-arm64'}['$Architecture'] and {'Server':w.product_type==3,'10':w.product_type==1 and w.build in (19044,19045),'11':w.product_type==1 and w.build>=22000}['$Target']" }
-    Invoke-TestStep 'Node identity' { & $Node -e "console.log('Runtime Node',process.version,process.arch); if(process.arch!=='$Architecture') process.exit(1)" }
+    $failures = @()
+    try {
+        Invoke-TestStep 'Node identity' { & $Python -IB .github/ci/node-check.py $Node $Architecture }
+    } catch {
+        $failures += 'Node identity'
+        Add-Content -LiteralPath $log -Value $_.Exception.Message
+    }
     if ($Target -eq '11' -and $Architecture -eq 'x64') {
         if (-not $ArmPython) { throw 'Missing native ARM64 interpreter for the restricted worker' }
         Invoke-TestStep 'native ARM64 companion' { & $ArmPython -IB -c "import sys,sysconfig; print('Runtime companion',sysconfig.get_platform(),sys.version); assert sysconfig.get_platform()=='win-arm64'" }
@@ -56,7 +62,6 @@ try {
         Invoke-TestStep 'reject wrong worker architecture' { & $Python -IB -c "import subprocess,sys; r=subprocess.run([sys.executable,'-IBS','skills/codex-swarm/scripts/windows_guard.py','--probe'],capture_output=True); assert r.returncode and b'expected an ARM64 CPython image' in r.stderr and not r.stdout,r; print('PASS wrong worker architecture rejected')" }
         $env:SWARM_ARM64_PYTHON = $ArmPython
     }
-    $failures = @()
     $targetArgs = @('--require-write')
     if ($Target -ne 'Server') { $targetArgs += @('--windows-client', $Target) }
     $checks = [ordered]@{

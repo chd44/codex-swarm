@@ -90,6 +90,14 @@ function Invoke-GuestRound([string]$Version, [string]$Suffix) {
                 Write-GuestResult "Python $Version $($clean.Substring(0,[Math]::Min(330,$clean.Length)))"
             }
         }
+        if ($process.ExitCode -ne 0) {
+            foreach ($line in ($lines | Select-Object -Last 40)) {
+                $clean = ($line.Replace($user, 'fixture') -replace '[A-Za-z]:\\\S+', '[path]') -replace '[^\x20-\x7e]', '?'
+                if ($clean -and $clean -notmatch '(?i)secret|credential|token|password|private.key') {
+                    Write-GuestResult "Failure $Version $($clean.Substring(0,[Math]::Min(330,$clean.Length)))"
+                }
+            }
+        }
         $allChecksStarted = $true
         foreach ($check in @('unpack', 'fixture Git repository', 'index', 'Python identity', 'Node identity', 'probe', 'package', 'native')) {
             if ($lines -cnotcontains "Checking $check") { $allChecksStarted = $false }
@@ -251,6 +259,12 @@ try {
     $node = Join-Path $toolRoot 'node\node.exe'
     $pwsh = Join-Path $toolRoot 'pwsh\pwsh.exe'
 
+    $stage = 'runtime-integrity'
+    $nodeHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $node).Hash
+    if ($nodeHash -ine [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'node.sha256')).Trim()) {
+        throw 'Staged Node binary does not match the archive'
+    }
+    Write-GuestResult 'PASS Windows Node binary matches distribution'
     $stage = 'run-rounds'
     $passed311 = Invoke-GuestRound '3.11' '311'
     $passed314 = Invoke-GuestRound '3.14' '314'
