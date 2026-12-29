@@ -93,11 +93,53 @@ function Invoke-GuestRound([string]$Version, [string]$Suffix) {
             '-Node', $node, '-Git', $git, '-ExpectedUser', $user,
             '-Architecture', 'x64', '-Target', $target
         )
-        $process = Start-Process -FilePath $pwsh -WorkingDirectory $work -Credential $credential `
+        $program = $pwsh
+        $log = Join-Path $work 'results.txt'
+        if ($target -eq '11') {
+            # A machine-only environment can lack SystemRoot and a usable
+            # profile before .NET enters the test script. Populate both in
+            # the new user's process first. The script independently checks
+            # the token, SID-backed profile and native OS architecture.
+            $program = Join-Path $os.WindowsDirectory 'System32\cmd.exe'
+            $profiles = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList').ProfilesDirectory
+            $profileDir = Join-Path ([Environment]::ExpandEnvironmentVariables($profiles)) $user
+            $wrapper = Join-Path $work 'standard.cmd'
+            $startup = Join-Path $work 'startup.txt'
+            $command = $arguments -join ' '
+            if ($os.WindowsDirectory -ine 'C:\Windows' -or $profileDir -ine "C:\Users\$user" -or
+                $user -cnotmatch '^swt[a-f0-9]{12}$' -or $command -match '[^\w. :\\-]') {
+                throw 'Unexpected disposable client paths'
+            }
+            $batch = @(
+                '@echo off', 'setlocal DisableDelayedExpansion',
+                'set "SystemRoot=C:\Windows"', 'set "WINDIR=C:\Windows"', 'set "SystemDrive=C:"',
+                'set "ComSpec=C:\Windows\System32\cmd.exe"',
+                'set "PATH=C:\Windows\System32;C:\Windows;C:\Windows\System32\WindowsPowerShell\v1.0"',
+                ('set "USERPROFILE={0}"' -f $profileDir), ('set "USERNAME={0}"' -f $user),
+                'set "HOME=%USERPROFILE%"', 'set "HOMEDRIVE=C:"', ('set "HOMEPATH=\Users\{0}"' -f $user),
+                'set "APPDATA=%USERPROFILE%\AppData\Roaming"', 'set "LOCALAPPDATA=%USERPROFILE%\AppData\Local"',
+                'set "TEMP=%LOCALAPPDATA%\Temp"', 'set "TMP=%TEMP%"',
+                'if not exist "%USERPROFILE%\" exit /b 81',
+                'if not exist "%TEMP%\" mkdir "%TEMP%"',
+                'if not exist "%TEMP%\" exit /b 82',
+                "echo Starting standard user PowerShell >$startup",
+                ('"{0}" {1} <nul >>{2} 2>&1' -f $pwsh, $command, $startup),
+                'exit /b %errorlevel%'
+            )
+            Set-Content -LiteralPath $wrapper -Value $batch -Encoding Ascii
+            $arguments = @('/d', '/q', '/c', $wrapper)
+        }
+        $process = Start-Process -FilePath $program -WorkingDirectory $work -Credential $credential `
             -LoadUserProfile -UseNewEnvironment -ArgumentList $arguments -PassThru -Wait
 
-        $log = Join-Path $work 'results.txt'
         if (-not (Test-Path -LiteralPath $log -PathType Leaf)) {
+            if ($target -eq '11' -and (Test-Path -LiteralPath $startup -PathType Leaf)) {
+                foreach ($msg in (Get-Content -LiteralPath $startup -TotalCount 12)) {
+                    if ($msg -match 'password|token|secret|@|credential|[a-z0-9]{32}') { continue }
+                    $clean = ($msg.Replace($user, 'fixture') -replace '[A-Za-z]:\\\S+', '[path]') -replace '[^\x20-\x7e]', '?'
+                    Write-GuestResult "Failure $Version startup $($clean.Substring(0,[Math]::Min(220,$clean.Length)))"
+                }
+            }
             Write-GuestResult "Python $Version tests exit=$($process.ExitCode) log=missing"
             throw 'Test log missing'
         }
