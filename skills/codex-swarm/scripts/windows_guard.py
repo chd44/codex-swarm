@@ -458,7 +458,7 @@ def verify_process(api, stack, process, sid, job):
     for kind, expected in ((29, 1), (30, 0), (46, 1)):
         value = api.token_data(token, kind)
         if DWORD.from_buffer(value).value != expected:
-            raise RuntimeError('expected a zero-capability LPAC token')
+            raise RuntimeError(f'Unexpected LPAC token class {kind}, expected {expected}')
     sid_info = api.token_data(token, 31)
     actual_sid = PTR.from_buffer(sid_info)
     require(api.equal_sid(sid, actual_sid), 'verify isolated package SID')
@@ -518,7 +518,10 @@ def launch(api, sid, executable, worker, config, root, host, name):
         startup.StartupInfo.hStdError = stderr
         startup.lpAttributeList = C.cast(values, PTR)
         system_root = api.system_root()
+        # Windows needs the launching account's LocalAppData to resolve
+        # the fresh container profile. Do not inherit the host environment.
         environment = {
+            'LOCALAPPDATA': str(api.user_temp().parent),
             'SystemRoot': str(system_root),
             'WINDIR': str(system_root),
             'PATH': str(executable.parent) + ';' + str(system_root / 'System32'),
@@ -641,7 +644,7 @@ def run():
 
         status, out, err, diagnostic = launch(api, sid, runtime, worker, config, root, host, name)
         if not diagnostic.startswith(READY):
-            raise RuntimeError('Windows isolation self-test failed: ' + err.decode('utf-8', 'replace')[-800:])
+            raise RuntimeError(f'Windows isolation self-test failed (exit 0x{status:08x}): ' + err.decode('utf-8', 'replace')[-1300:])
         meta = json.loads(diagnostic[len(READY):])
         if not isinstance(meta.get('calls'), list) or not all(isinstance(x, str) for x in meta['calls']):
             raise RuntimeError('invalid isolated execution metadata')

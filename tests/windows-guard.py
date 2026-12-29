@@ -76,6 +76,31 @@ def copy_boundary(root):
         raise AssertionError('copy budget did not block input')
 
 
+def changed_tree(root):
+    # Simulate a concurrent filesystem edit after the first file is copied.
+    helpers = runpy.run_path(str(BROKER))
+    copy_budget = helpers['CopyBudget']
+    original = helpers['copy_file']
+    for change in ('add', 'replace'):
+        tree = root / ('drift-' + change)
+        tree.mkdir()
+        (tree / 'one.py').write_bytes(b'pass')
+        def mutate(source, dest, limit):
+            count = original(source, dest, limit)
+            if change == 'add':
+                (tree / 'two.py').write_bytes(b'pass')
+            else:
+                source.write_bytes(b'changed')
+            return count
+        copy_budget.copy.__globals__['copy_file'] = mutate
+        try:
+            copy_budget(128, 4, time.monotonic() + 5).copy(tree, root / ('staged-' + change), set())
+        except RuntimeError as exc:
+            assert 'directory changed' in str(exc), exc
+        else:
+            raise AssertionError('concurrent ' + change + ' went undetected')
+
+
 def native(root):
     blank = root / 'blank'
     blank.mkdir()
@@ -110,6 +135,7 @@ def main():
         root = Path(directory).resolve(strict=True)
         check_metadata_denial(root)
         copy_boundary(root)
+        changed_tree(root)
         if sys.platform == 'win32':
             native(root)
             print('Windows AppContainer native acceptance passed')
