@@ -45,9 +45,14 @@ try {
     Invoke-TestStep 'fixture Git repository' { & $Git init --quiet --template= }
     Invoke-TestStep 'index' { & $Git -c core.autocrlf=false add . }
     Invoke-TestStep 'Python identity' { & $Python -IB -c "import platform,sys; print(platform.machine(),sys.version); assert sys.platform=='win32' and platform.machine().lower() in ('amd64','x86_64')" }
+    $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+    $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+    $dev = Join-Path $vs 'Common7\Tools\VsDevCmd.bat'
+    $build = 'call "' + $dev + '" -no_logo -arch=x64 -host_arch=x64 && cl /nologo /MT /O1 .github\ci\loader-check.c /Fe:..\loader-check.exe /link /MANIFEST:NO'
+    Invoke-TestStep 'compile local runtime diagnostic' { & $env:ComSpec /d /c $build }
     $failures = @()
     $checks = [ordered]@{
-        probe = { & $Python -IBS skills/codex-swarm/scripts/windows_guard.py --probe }
+        probe = { & $Python -IBS .github/ci/loader-check.py --probe }
         trees = { & $Node --test tests/worktrees-portable.test.mjs }
     }
     foreach ($key in $checks.Keys) {
