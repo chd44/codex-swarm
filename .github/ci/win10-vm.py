@@ -38,11 +38,13 @@ def setup_progress():
     if Path("screen.ppm").is_file():
         read = subprocess.run(["tesseract", "screen.ppm", "stdout"], capture_output=True,
                               timeout=10, text=True, errors="replace")
-        lines = [line.strip() for line in read.stdout.splitlines() if re.search(
-            r"windows|error|unattend|cannot|install|setup|starting|getting|preparing|disk|"
-            r"select|region|network|keyboard|ready|restarting|language|copying|boot|0x[0-9a-f]{4,}|[0-9]%",
-            line, re.I) and not re.search(r"password|account|@|[a-zA-Z0-9]{24}", line, re.I)]
-        print("Guest display", " | ".join(lines)[:380] or "booting", flush=True)
+        # Only report short setup messages on the blank disposable desktop.
+        lines = [line.strip() for line in read.stdout.splitlines()
+                 if len(line.strip()) > 2 and not re.search(
+                     r"password|account|@|secret|key\b|[a-zA-Z0-9]{20}|user(name)?\s*:", line, re.I)]
+        print("Guest display", " | ".join(lines)[:620] or "booting", flush=True)
+        return bool(re.search(r"Windows License is expired", read.stdout, re.I))
+    return False
 
 
 def main():
@@ -87,6 +89,8 @@ def main():
         offset = initial.index(marker) + len(marker)
         del initial
         login_seen = False
+        specialize = False
+        automatic = False
         pos = 0
         connected = None
         disconnected = False
@@ -97,9 +101,12 @@ def main():
             if connected is not None and elapsed - connected > 200:
                 network(False)
                 raise TimeoutError("Official activation exceeded its time window")
-            if elapsed > 1800 or (elapsed > 830 and not pos) or (elapsed > 950 and not verified):
+            if elapsed > 1800 or (elapsed > 850 and not pos) or (elapsed > 950 and not verified):
                 raise TimeoutError("Guest setup or test did not finish")
             if not login_seen and Path("serial.log").exists():
+                if not specialize and b"SWARM_SPECIALIZE" in Path("serial.log").read_bytes():
+                    specialize = True
+                    print("Guest specialize command started", flush=True)
                 if b"SWARM_BOOT_CMD" in Path("serial.log").read_bytes():
                     print("Guest login command started", flush=True)
                     login_seen = True
@@ -115,6 +122,9 @@ def main():
                         continue
                     print("Guest", line[:600], flush=True)
                     if line == "SWARM_REQUEST_ACTIVATION":
+                        if automatic and connected is not None and not disconnected:
+                            automatic = False
+                            continue
                         if connected is not None or disconnected or started_test:
                             raise RuntimeError("Unexpected connection request")
                         network(True)
@@ -144,7 +154,13 @@ def main():
                 print("Guest elapsed seconds", elapsed, flush=True)
                 if not pos:
                     try:
-                        setup_progress()
+                        expired = setup_progress()
+                        if expired and connected is None and not disconnected and not started_test:
+                            # Windows can request its own evaluation activation at
+                            # first sign-in. Only connect on an explicit license warning.
+                            network(True)
+                            connected = elapsed
+                            automatic = True
                     except (OSError, subprocess.SubprocessError):
                         print("Guest display unavailable", flush=True)
                 next_progress = elapsed + 45

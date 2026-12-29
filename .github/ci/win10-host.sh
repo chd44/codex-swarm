@@ -54,8 +54,13 @@ cat > seed/swarm.cmd <<'CMD'
 echo SWARM_BOOT_CMD>COM1
 if /i not "%USERNAME%"=="SwarmSetup" exit /b 1
 if /i not "%COMPUTERNAME%"=="SWARMTEST" exit /b 1
-C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "%~dp0win10-guest.ps1" >C:\swarm-setup.log 2>&1
-if errorlevel 1 echo SWARM_BOOT_ERROR>COM1
+for %%L in (D E F G H) do if exist %%L:\win10-guest.ps1 set "disc=%%L:"
+if not defined disc goto failure
+C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "%disc%\win10-guest.ps1" >C:\swarm-setup.log 2>&1
+if not errorlevel 1 exit /b 0
+:failure
+echo SWARM_BOOT_ERROR>COM1
+exit /b 1
 CMD
 sed -i 's/$/\r/' seed/swarm.cmd
 genisoimage -quiet -iso-level 3 -J -joliet-long -R -V SWARMTEST -o tools.iso seed/
@@ -64,6 +69,28 @@ qemu-img create -q -f qcow2 system.qcow2 48G
 # or group memberships, which may be refreshed by the hosted runner.
 test "$(stat -c %G /dev/kvm)" = kvm
 test "$(id -u)" != 0
-sudo -n /usr/sbin/runuser -u "$(id -un)" -g kvm -G "$(id -gn)" -- \
+if ! sudo -n /usr/sbin/runuser -u "$(id -un)" -g kvm -G "$(id -gn)" -- \
     env RUNNER_TEMP="$RUNNER_TEMP" RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" \
     /usr/bin/python3 -IB "$repo/.github/ci/win10-vm.py"
+then
+    # After QEMU stops, check only our own setup logs in a read-only guest
+    # partition image. Do not mount the guest or publish its files.
+    if qemu-img convert -O raw --image-opts 'driver=raw,offset=1048576,file.driver=qcow2,file.file.driver=file,file.file.filename=system.qcow2' partition.img; then
+        python3 - <<'PY'
+import re,subprocess
+for path in ('/swarm.cmd', '/swarm-setup.log', '/Windows/Panther/UnattendGC/setupact.log',
+             '/Windows/Panther/UnattendGC/setuperr.log', '/Windows/Panther/setuperr.log'):
+    item = subprocess.run(['ntfscat', 'partition.img', path], capture_output=True, timeout=20)
+    print('Guest diagnostic', path, 'bytes', len(item.stdout), 'status', item.returncode)
+    if path == '/swarm.cmd':
+        continue
+    data = item.stdout.decode('utf-16' if item.stdout.startswith(b'\xff\xfe') else 'utf-8', 'ignore')
+    lines = [line for line in data.splitlines() if re.search(
+        r'error|fail|firstlogon|swarm\.cmd|logoncommand|not recognized|cannot|unattend|incorrect|invalid|permission|missing|denied',line,re.I)
+        and not re.search(r'password|account|username|passphrase|@|[a-f0-9]{20}|productkey|secret',line,re.I)]
+    for line in lines[-12:]:
+        print('Guest setup',line[:220])
+PY
+    fi
+    exit 1
+fi

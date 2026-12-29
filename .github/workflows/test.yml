@@ -24,7 +24,7 @@ jobs:
           test -c /dev/kvm
           df -h /
           sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends qemu-system-x86 qemu-utils mtools dosfstools fdisk genisoimage tesseract-ocr tesseract-ocr-eng
+          sudo apt-get install -y -qq --no-install-recommends qemu-system-x86 qemu-utils ntfs-3g mtools dosfstools fdisk genisoimage tesseract-ocr tesseract-ocr-eng
       - name: Validate PowerShell bootstrap syntax
         shell: pwsh
         run: |
