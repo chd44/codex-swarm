@@ -1,4 +1,4 @@
-name: Native write verification
+name: Windows desktop diagnosis
 on:
   push:
     branches:
@@ -7,20 +7,16 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: native-350-${{ github.ref }}
-  cancel-in-progress: true
+  group: desktop-350-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
   native:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2025, ubuntu-24.04]
-        python: ['3.11', '3.14']
+        os: [windows-11-arm]
+        python: ['3.14']
         arch: [x64]
-        include:
-          - {os: windows-11-arm, python: '3.11', arch: arm64}
-          - {os: windows-11-arm, python: '3.14', arch: arm64}
-          - {os: windows-11-arm, python: '3.14', arch: x64}
     name: ${{ matrix.os }} / ${{ matrix.arch }} / Python ${{ matrix.python }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 18
@@ -61,16 +57,20 @@ jobs:
           python -IB tests/console/failures.py
           python -IB tests/console/pipeline.py
 
-  guest-check:
-    name: Check temporary x64 guest host
+  windows-10:
+    name: Windows 10 Enterprise LTSC 2021 / x64 / Python 3.11 and 3.14
+    if: github.repository == 'chd44/codex-swarm' && github.ref == 'refs/heads/ci/native-350-20261229' && github.event_name == 'push'
     runs-on: ubuntu-24.04
-    timeout-minutes: 3
+    timeout-minutes: 40
     steps:
-      - name: Check KVM and disk capacity
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Prepare the temporary hypervisor
         run: |
-          df -h / /mnt
-          if test -c /dev/kvm; then
-            sudo python3 -c 'import os, fcntl; k=os.open("/dev/kvm",os.O_RDWR); print("KVM API",fcntl.ioctl(k,0xae00)); os.close(fcntl.ioctl(k,0xae01)); print("KVM ready")'
-          else
-            echo "KVM absent"
-          fi
+          test -c /dev/kvm
+          df -h /
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends qemu-system-x86 qemu-utils genisoimage tesseract-ocr tesseract-ocr-eng
+      - name: Install the evaluation client offline and verify two runtimes
+        run: bash .github/ci/win10-host.sh

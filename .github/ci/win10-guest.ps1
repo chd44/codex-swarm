@@ -1,0 +1,206 @@
+# Run only from the mounted test DVD on the disposable Windows guest.
+# Windows PowerShell 5.1 provisions the guest; the bundled pwsh runs the tests.
+$ErrorActionPreference = 'Stop'
+$port = $null
+
+function Write-GuestSerial([string]$Message) {
+    if ($null -ne $port -and $port.IsOpen) {
+        $port.WriteLine($Message)
+    } else {
+        Write-Host $Message
+    }
+}
+
+function Invoke-GuestRound([string]$Version, [string]$Suffix) {
+    $stage = 'install'
+    $account = $null
+    $password = $null
+    $roundPassed = $false
+    $work = Join-Path $toolRoot "r$Suffix"
+    $pythonDirectory = Join-Path $toolRoot "py$Suffix"
+    $python = Join-Path $pythonDirectory 'python.exe'
+    Write-GuestSerial "Python $Version INSTALL"
+    try {
+        $installer = Join-Path $PSScriptRoot "py$Suffix.exe"
+        $installerLog = Join-Path $toolRoot "tmp\py$Suffix.log"
+        $installArgs = @(
+            '/quiet', '/norestart', '/log', $installerLog,
+            'InstallAllUsers=1', "TargetDir=$pythonDirectory",
+            'Include_launcher=0', 'Include_pip=0', 'Include_test=0',
+            'Include_doc=0', 'Include_tcltk=0', 'Include_dev=0', 'Include_tools=0',
+            'AssociateFiles=0', 'Shortcuts=0', 'PrependPath=0', 'AppendPath=0'
+        )
+        $setup = Start-Process -FilePath $installer -WorkingDirectory $tmp -ArgumentList $installArgs -Wait -PassThru
+        if ($setup.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $python -PathType Leaf)) {
+            Write-GuestSerial "Python $Version installer exit=$($setup.ExitCode)"
+            throw 'Python installation failed'
+        }
+
+        $stage = 'prepare'
+        $user = 'swt' + [guid]::NewGuid().ToString('N').Substring(0, 12)
+        $password = ConvertTo-SecureString ('Z!9a' + [guid]::NewGuid().ToString('N')) -AsPlainText -Force
+        $account = New-LocalUser -Name $user -Password $password -AccountExpires (Get-Date).AddHours(2)
+        $users = Get-LocalGroup -SID 'S-1-5-32-545'
+        if (-not (Get-LocalGroupMember -Group $users | Where-Object SID -eq $account.SID)) {
+            Add-LocalGroupMember -Group $users -Member $account
+        }
+
+        New-Item -ItemType Directory -Path $work | Out-Null
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'source.zip') -Destination $work
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'windows-tests.ps1') -Destination $work
+        & $icacls $work /grant ('*' + $account.SID.Value + ':(OI)(CI)M') | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw 'Cannot grant access to the test directory' }
+
+        $stage = 'tests'
+        Write-GuestSerial "Python $Version TEST"
+        $credential = [pscredential]::new("$env:COMPUTERNAME\$user", $password)
+        $arguments = @(
+            '-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'RemoteSigned',
+            '-File', "$work\windows-tests.ps1", '-Python', $python,
+            '-Node', $node, '-Git', $git, '-ExpectedUser', $user,
+            '-Architecture', 'x64', '-Target', '10'
+        )
+        $process = Start-Process -FilePath $pwsh -WorkingDirectory $work -Credential $credential `
+            -LoadUserProfile -UseNewEnvironment -ArgumentList $arguments -PassThru -Wait
+
+        $log = Join-Path $work 'results.txt'
+        if (-not (Test-Path -LiteralPath $log -PathType Leaf)) {
+            Write-GuestSerial "Python $Version tests exit=$($process.ExitCode) log=missing"
+            throw 'Test log missing'
+        }
+        $lines = @(Get-Content -LiteralPath $log -Encoding UTF8)
+        # The guest only has synthetic data. Avoid exposing account names and paths.
+        foreach ($line in $lines) {
+            if ($line -match '^(Runtime |PASS |Checking |# (tests|pass|fail|skipped) |Windows AppContainer |OK|Ran \d+ tests|not ok |[A-Za-z]+Error: |[A-Za-z]+Exception: |\{"platform"|READ-ONLY)') {
+                $clean = ($line.Replace($user, 'fixture') -replace '[A-Za-z]:\\\S+', '[path]') -replace '[^\x20-\x7e]', '?'
+                Write-GuestSerial "Python $Version $($clean.Substring(0,[Math]::Min(330,$clean.Length)))"
+            }
+        }
+        $allChecksStarted = $true
+        foreach ($check in @('unpack', 'fixture Git repository', 'index', 'Python identity', 'Node identity', 'probe', 'package', 'native')) {
+            if ($lines -cnotcontains "Checking $check") { $allChecksStarted = $false }
+        }
+        $expectedRuntime = '^Runtime Python win-amd64 ' + [regex]::Escape($Version) + '\.[0-9]+\b.* build 19044 type 1$'
+        $pythonConfirmed = [bool]($lines -cmatch $expectedRuntime)
+        foreach ($check in @('probe', 'package', 'native')) {
+            if ($lines -cmatch ('^' + $check + ' returned -?[0-9]+$')) {
+                Write-GuestSerial "Python $Version failed $check"
+            }
+        }
+        Write-GuestSerial "Python $Version tests exit=$($process.ExitCode) runtime=$pythonConfirmed"
+        if ($process.ExitCode -ne 0 -or -not $pythonConfirmed -or -not $allChecksStarted -or
+            $lines -cnotcontains 'Windows standard account, target=10 runtime=x64 administrator=false' -or
+            $lines -cnotcontains 'PASS standard Windows account') {
+            throw 'Test evidence incomplete or failing'
+        }
+        foreach ($marker in @('PASS installed CPython binaries unchanged',
+                                'Windows AppContainer native acceptance passed',
+                                'PASS rejected ordinary AppContainer before resume',
+                                'PASS write plan, fixed script, counterexample, independent approval, stale rejection, confirmed apply')) {
+            if ($lines -cnotcontains $marker) { throw 'Missing acceptance marker' }
+        }
+        $roundPassed = $true
+    } catch {
+        Write-GuestSerial "Python $Version error=$stage line=$($_.InvocationInfo.ScriptLineNumber) type=$($_.Exception.GetType().Name)"
+    } finally {
+        if ($account) {
+            try {
+                # Remaining guest files and profiles belong to the single-use VM disk.
+                Remove-LocalUser -SID $account.SID
+            } catch {
+                $roundPassed = $false
+                Write-GuestSerial "Python $Version error=account-cleanup"
+            }
+        }
+        if ($password) { $password.Dispose() }
+    }
+    if ($roundPassed) {
+        Write-GuestSerial "Python $Version PASS"
+    } else {
+        Write-GuestSerial "Python $Version FAIL"
+    }
+    return $roundPassed
+}
+
+try {
+    $root = $PSScriptRoot.TrimEnd('\')
+    if ($root -notmatch '^[A-Z]:$') { throw 'Run from the test DVD root' }
+    $disc = Get-CimInstance Win32_LogicalDisk -Filter "DeviceID = '$root'"
+    $hardware = Get-CimInstance Win32_ComputerSystemProduct
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $principal = [Security.Principal.WindowsPrincipal]::new($identity)
+    if ($disc.DriveType -ne 5 -or $disc.VolumeName -cne 'SWARMTEST' -or
+        $hardware.Name -cne 'SwarmWin10Test' -or $identity.Name -ine "$env:COMPUTERNAME\SwarmSetup" -or
+        -not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+        throw 'Disposable guest markers are missing'
+    }
+} catch {
+    # Avoid touching a serial device before all disposable-guest markers match.
+    Write-Host 'SWARM_WIN10_FAIL'
+    exit 1
+}
+
+$passed = $false
+$stage = 'serial'
+$previousTemp = $env:TEMP
+$previousTmp = $env:TMP
+try {
+    $port = [System.IO.Ports.SerialPort]::new('COM1', 115200)
+    $port.Encoding = [Text.Encoding]::ASCII
+    $port.NewLine = "`r`n"
+    $port.WriteTimeout = 5000
+    $port.Open()
+    Write-GuestSerial 'Win10 guest START'
+
+    $stage = 'guest-identity'
+    $os = Get-CimInstance Win32_OperatingSystem
+    $processors = @(Get-CimInstance Win32_Processor)
+    if ($os.ProductType -ne 1 -or $os.BuildNumber -cne '19044' -or
+        $os.Caption -notmatch '\bWindows 10 Enterprise(?: N)? LTSC\b' -or $os.SystemDrive -ine 'C:' -or
+        $processors.Count -eq 0 -or @($processors | Where-Object Architecture -ne 9).Count -ne 0 -or
+        $env:PROCESSOR_ARCHITECTURE -cne 'AMD64' -or -not [Environment]::Is64BitProcess) {
+        throw 'Expected a Windows 10 Enterprise LTSC 19044 x64 guest'
+    }
+    Write-GuestSerial 'Win10 Enterprise LTSC build=19044 productType=1 architecture=AMD64'
+
+    $stage = 'stage-tools'
+    $toolRoot = 'C:\SwarmTools'
+    if (Test-Path -LiteralPath $toolRoot) { throw 'The test root already exists' }
+    foreach ($file in @('source.zip', 'windows-tests.ps1', 'git\cmd\git.exe', 'node\node.exe', 'pwsh\pwsh.exe', 'py311.exe', 'py314.exe')) {
+        if (-not (Test-Path -LiteralPath (Join-Path $PSScriptRoot $file) -PathType Leaf)) {
+            throw 'Test media is incomplete'
+        }
+    }
+    $icacls = Join-Path $os.WindowsDirectory 'System32\icacls.exe'
+    New-Item -ItemType Directory -Path $toolRoot | Out-Null
+    & $icacls $toolRoot /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot protect the staged tools' }
+    foreach ($tool in @('git', 'node', 'pwsh')) {
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot $tool) -Destination $toolRoot -Recurse
+    }
+    $tmp = Join-Path $toolRoot 'tmp'
+    New-Item -ItemType Directory -Path $tmp | Out-Null
+    $env:TEMP = $tmp
+    $env:TMP = $tmp
+    $git = Join-Path $toolRoot 'git\cmd\git.exe'
+    $node = Join-Path $toolRoot 'node\node.exe'
+    $pwsh = Join-Path $toolRoot 'pwsh\pwsh.exe'
+
+    $stage = 'run-rounds'
+    $passed311 = Invoke-GuestRound '3.11' '311'
+    $passed314 = Invoke-GuestRound '3.14' '314'
+    $passed = $passed311 -and $passed314
+} catch {
+    Write-GuestSerial "Win10 guest error=$stage line=$($_.InvocationInfo.ScriptLineNumber) type=$($_.Exception.GetType().Name)"
+} finally {
+    $env:TEMP = $previousTemp
+    $env:TMP = $previousTmp
+    try {
+        if ($passed) { Write-GuestSerial 'SWARM_WIN10_PASS' }
+        else { Write-GuestSerial 'SWARM_WIN10_FAIL' }
+    } finally {
+        if ($port) { $port.Dispose() }
+    }
+}
+if ($passed) { exit 0 }
+exit 1

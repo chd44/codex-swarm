@@ -4,7 +4,7 @@ param(
     [Parameter(Mandatory)] [string]$Git,
     [Parameter(Mandatory)] [string]$ExpectedUser,
     [Parameter(Mandatory)] [ValidateSet('arm64','x64')] [string]$Architecture,
-    [Parameter(Mandatory)] [ValidateSet('Server','11')] [string]$Target
+    [Parameter(Mandatory)] [ValidateSet('Server','10','11')] [string]$Target
 )
 $ErrorActionPreference = 'Stop'
 $log = Join-Path $PSScriptRoot 'results.txt'
@@ -46,8 +46,11 @@ try {
     Set-Location -LiteralPath "$PSScriptRoot\repo"
     Invoke-TestStep 'fixture Git repository' { & $Git init --quiet --template= }
     Invoke-TestStep 'index' { & $Git -c core.autocrlf=false add . }
-    Invoke-TestStep 'Python identity' { & $Python -IB -c "import sys,sysconfig; w=sys.getwindowsversion(); arch=sysconfig.get_platform(); print('Runtime Python',arch,sys.version,'build',w.build,'type',w.product_type); assert arch=={'x64':'win-amd64','arm64':'win-arm64'}['$Architecture'] and (w.product_type==3 if '$Target'=='Server' else w.product_type==1 and w.build>=22000)" }
+    Invoke-TestStep 'Python identity' { & $Python -IB -c "import sys,sysconfig; w=sys.getwindowsversion(); arch=sysconfig.get_platform(); print('Runtime Python',arch,sys.version,'build',w.build,'type',w.product_type); assert arch=={'x64':'win-amd64','arm64':'win-arm64'}['$Architecture'] and {'Server':w.product_type==3,'10':w.product_type==1 and w.build==19044,'11':w.product_type==1 and w.build>=22000}['$Target']" }
     Invoke-TestStep 'Node identity' { & $Node -e "console.log('Runtime Node',process.version,process.arch); if(process.arch!=='$Architecture') process.exit(1)" }
+    if ($Target -eq '11' -and $Architecture -eq 'x64') {
+        Invoke-TestStep 'emulation memory experiment' { & $Python -IBS .github/ci/measure-win11.py --probe }
+    }
     $failures = @()
     $checks = [ordered]@{
         probe = { & $Python -IB scripts/swarm.py --check-isolation }
