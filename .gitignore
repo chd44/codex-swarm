@@ -1,0 +1,11 @@
+work/
+session.json
+state.json
+*.log
+.DS_Store
+__pycache__/
+*.py[cod]
+node_modules/
+dist/
+.env
+.env.*

@@ -1,0 +1,122 @@
+"""Native Windows isolated Python acceptance, with portable copy-boundary checks."""
+import hashlib
+import json
+from pathlib import Path
+import runpy
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import time
+
+
+SCRIPTS = Path(__file__).resolve().parents[1] / 'skills' / 'codex-swarm' / 'scripts'
+BROKER = SCRIPTS / 'windows_guard.py'
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def invoke(cwd, *args, input=None):
+    return subprocess.run(
+        [sys.executable, '-IBS', str(BROKER), *args], cwd=cwd,
+        input=input, capture_output=True, timeout=45,
+    )
+
+
+def result(process):
+    assert process.returncode == 0, process.stderr.decode(errors='replace')
+    row = json.loads(process.stdout)
+    assert row['restricted'] is True, row
+    return row
+
+
+def reject(process):
+    assert process.returncode != 0 and not process.stdout, process
+
+
+def check_metadata_denial(root):
+    worker = runpy.run_path(str(SCRIPTS / 'windows_guard_worker.py'))
+    verify = worker['read_git_metadata']
+    probe = root / '.git'
+    verify(probe)  # non-existent
+    for kind in ('file', 'directory'):
+        if kind == 'directory':
+            probe.mkdir()
+        else:
+            probe.write_bytes(b'gitdir: example')
+        try:
+            verify(probe)
+        except RuntimeError as exc:
+            assert 'readable' in str(exc)
+        else:
+            raise AssertionError(f'readable Git {kind} passed the denial check')
+        finally:
+            probe.rmdir() if kind == 'directory' else probe.unlink()
+
+
+def copy_boundary(root):
+    helpers = runpy.run_path(str(BROKER))
+    copy_budget = helpers['CopyBudget']
+    source = root / 'source'
+    source.mkdir()
+    (source / '.GIT').write_bytes(b'private')
+    (source / 'x.py').write_bytes(b'print(1)')
+    copied = root / 'copied'
+    copy_budget(128, 4, time.monotonic() + 5).copy(source, copied, {'.git'})
+    assert sorted(item.name for item in copied.iterdir()) == ['x.py']
+    assert (copied / 'x.py').read_bytes() == b'print(1)'
+    for max_bytes, max_files in ((2, 4), (128, 1)):
+        try:
+            copy_budget(max_bytes, max_files, time.monotonic() + 5).copy(
+                source, root / f'limited-{max_bytes}', {'.git'},
+            )
+        except RuntimeError:
+            continue
+        raise AssertionError('copy budget did not block input')
+
+
+def native(root):
+    blank = root / 'blank'
+    blank.mkdir()
+    assert result(invoke(blank, '--probe'))['stdout'] == 'ok\n'
+    project = root / 'project'
+    project.mkdir()
+    (project / '.git').write_text('gitdir: unshared\n', encoding='ascii')
+    (project / 'example.py').write_text('def twice(x): return x * 2\n', encoding='ascii')
+    source = b'from example import twice\nimport os\nassert not os.path.exists(".git")\nprint(twice(3))\n'
+    (project / 'check.py').write_bytes(source)
+    row = result(invoke(project, 'check.py', digest(source)))
+    assert row['exit'] == 0 and row['stdout'] == '6\n', row
+    reject(invoke(project, 'check.py', '0' * 64))
+    (project / '.git').unlink()
+    (project / '.git').mkdir()
+    (project / '.git/config').write_bytes(b'private')
+    assert result(invoke(project, 'check.py', digest(source)))['stdout'] == '6\n'
+    case = b'from example import twice\nprint(twice(4))\n'
+    row = result(invoke(project, '--case', digest(case), input=case))
+    assert row['exit'] == 0 and row['meta']['calls'] == ['example.py:twice'], row
+    bad_fixture = b'raise ValueError("fixture")\n'
+    row = result(invoke(project, '--case', digest(bad_fixture), input=bad_fixture))
+    assert row['exit'] == 1 and row['meta']['fixture'] == {'type': 'ValueError', 'line': 1}, row
+    for check in (b'print("a" * 20000)\n', b'while True: pass\n'):
+        (project / 'check.py').write_bytes(check)
+        reject(invoke(project, 'check.py', digest(check)))
+    assert sorted(item.name for item in project.iterdir()) == ['.git', 'check.py', 'example.py']
+
+
+def main():
+    with TemporaryDirectory(prefix='swarm-win-acceptance-') as directory:
+        root = Path(directory).resolve(strict=True)
+        check_metadata_denial(root)
+        copy_boundary(root)
+        if sys.platform == 'win32':
+            native(root)
+            print('Windows AppContainer native acceptance passed')
+        else:
+            reject(invoke(root, '--probe'))
+            print('Portable isolation checks passed; Windows native acceptance requires Windows')
+
+
+if __name__ == '__main__':
+    main()

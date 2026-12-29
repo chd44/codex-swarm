@@ -1,0 +1,55 @@
+name: Native write verification
+on:
+  push:
+    branches:
+      - 'ci/native-350-*'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: native-350-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, ubuntu-24.04]
+        python: ['3.11', '3.14']
+    name: ${{ matrix.os }} x64 / Python ${{ matrix.python }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          architecture: x64
+      - name: Check architecture and runtimes
+        run: |
+          python -IB -c "import platform,sys; print(platform.platform(),platform.machine(),sys.version); assert platform.machine().lower() in ('amd64','x86_64') and sys.maxsize > 2**32"
+          node --version
+          git --version
+      - name: Verify as a standard Windows user with its own profile
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./.github/ci/windows-standard.ps1
+      - name: Linux x64 package and native policy
+        if: runner.os == 'Linux'
+        run: |
+          uname -sm
+          python -IB scripts/swarm.py --check-isolation
+          python -IB tests/package-check.py
+          python -IB tests/check.py --require-write
+      - name: Linux x64 history, permissions, recovery and integration
+        if: runner.os == 'Linux'
+        run: |
+          python -IB tests/console/cli.test.py
+          python -IB tests/console/permissions.py
+          python -IB tests/console/failures.py
+          python -IB tests/console/pipeline.py

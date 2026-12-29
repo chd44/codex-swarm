@@ -1,0 +1,20 @@
+{
+  "name": "codex-swarm",
+  "version": "3.5.0",
+  "description": "Coordinate native Codex subagents in chat, check patches in Git worktrees and replay handoffs on a read-only pixel dashboard.",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node scripts/test.mjs"
+  },
+  "keywords": [
+    "codex",
+    "ai-agents",
+    "multi-agent",
+    "git-worktree",
+    "pixel-art",
+    "swarm"
+  ]
+}

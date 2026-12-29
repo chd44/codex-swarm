@@ -1,0 +1,58 @@
+param(
+    [Parameter(Mandatory)] [string]$Python,
+    [Parameter(Mandatory)] [string]$Node,
+    [Parameter(Mandatory)] [string]$Git,
+    [Parameter(Mandatory)] [string]$ExpectedUser
+)
+$ErrorActionPreference = 'Stop'
+$log = Join-Path $PSScriptRoot 'results.txt'
+function Invoke-TestStep([string]$label, [scriptblock]$command) {
+    Add-Content -LiteralPath $log -Value "Checking $label"
+    . $command *>> $log
+    if ($LASTEXITCODE -ne 0) { throw "$label returned $LASTEXITCODE" }
+}
+try {
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $principal = [Security.Principal.WindowsPrincipal]::new($identity)
+    if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) -or
+        $identity.Name.Split('\')[-1] -ne $ExpectedUser) { throw 'A fresh non-admin account is required' }
+    $env:USERPROFILE = [Environment]::GetFolderPath('UserProfile')
+    $env:HOME = $env:USERPROFILE
+    $env:APPDATA = [Environment]::GetFolderPath('ApplicationData')
+    $env:LOCALAPPDATA = [Environment]::GetFolderPath('LocalApplicationData')
+    $env:TEMP = Join-Path $env:LOCALAPPDATA 'Temp'
+    $env:TMP = $env:TEMP
+    $env:Path = @((Split-Path $Python),(Split-Path $Node),(Split-Path $Git),"$env:SystemRoot\System32",$env:SystemRoot) -join ';'
+    $env:GIT_CONFIG_NOSYSTEM = '1'
+    $env:GIT_CONFIG_GLOBAL = 'NUL'
+    $env:GIT_TERMINAL_PROMPT = '0'
+    $env:PYTHONUTF8 = '1'
+    New-Item -ItemType Directory -Path $env:TEMP -Force | Out-Null
+    Set-Content -LiteralPath $log -Encoding utf8 -Value 'Windows x64, temporary standard user, administrator = false'
+    Set-Location -LiteralPath $PSScriptRoot
+    Invoke-TestStep 'unpack' { & $Python -IB -m zipfile -e source.zip repo }
+    Set-Location -LiteralPath "$PSScriptRoot\repo"
+    Invoke-TestStep 'fixture Git repository' { & $Git init --quiet --template= }
+    Invoke-TestStep 'index' { & $Git -c core.autocrlf=false add . }
+    Invoke-TestStep 'Python identity' { & $Python -IB -c "import platform,sys; print(platform.machine(),sys.version); assert sys.platform=='win32' and platform.machine().lower() in ('amd64','x86_64')" }
+    $failures = @()
+    $checks = [ordered]@{
+        probe = { & $Python -IB scripts/swarm.py --check-isolation }
+        package = { & $Python -IB tests/package-check.py }
+        native = { & $Python -IB tests/check.py --require-write }
+    }
+    foreach ($key in $checks.Keys) {
+        try { Invoke-TestStep $key $checks[$key] }
+        catch { Add-Content -LiteralPath $log -Value $_.Exception.Message; $failures += $key }
+    }
+    if ($failures.Count) {
+        # Independent diagnostics retain the first native error even if setup failed.
+        if ($failures -contains 'native') { & $Python -IBS tests/windows-guard.py *>> $log }
+        throw ('Unsuccessful checks: ' + ($failures -join ', '))
+    }
+    Add-Content -LiteralPath $log -Value 'PASS standard Windows account'
+    exit 0
+} catch {
+    Add-Content -LiteralPath $log -Value ($_ | Out-String)
+    exit 1
+}

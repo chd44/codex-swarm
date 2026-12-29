@@ -1,0 +1,104 @@
+# Codex Swarm 3.5.0 · 蜂巢
+
+[English](README.md) · 本地候选版，尚未发布
+
+在项目聊天里分工、收发消息、核对材料和查看进度。宿主支持插件时可以用右侧的像素看板。没有接入侧栏也可以在聊天里协作，完成后打开离线 HTML 回放。
+
+## 代码写入与独立验收
+
+作者在单独的 Git 工作副本里修改代码。审查员看到的是提交复核时冻结的一份代码。只有指定的 Python 检查和已登记的反例都符合预期，审查通过，且用户确认的版本仍然一致时，才允许把改动合回原目录。合回不会替你提交或推送。
+
+| 系统 | 写入验收条件 | 实测范围 |
+| --- | --- | --- |
+| Windows 原生 | 普通账户，本地固定 NTFS 磁盘，标准 CPython，Git for Windows，系统支持受限应用容器与任务对象。无需 WSL | 已实现，等待原生 Windows 验证 |
+| Linux | 64 位 ARM 或 x86，内核开放 Landlock ABI 3 以上，提供 libseccomp.so.2 和 /proc | Ubuntu 24.04 ARM64 已实测。x86-64 和真实桌面侧栏待验 |
+| macOS | 允许启动系统受限进程 | 本地回归与系统权限检查 |
+
+**先做自检。** 在解压后的完整包目录执行下面的命令。Linux 和 Mac 用 python3 替换 python。
+
+~~~sh
+python -IB scripts/swarm.py --check-isolation
+python -IB tests/check.py --require-write
+~~~
+
+第一条会用临时文件检查读写边界、网络和子进程限制。看到 available 为 true 才表示这台机器的隔离自检通过。第二条在临时 Git 项目中执行完整流程，包含故意的失败情形，不调用真实模型。自检失败时仍可用只读协作、历史与回放。不要关闭系统保护来强行验收。
+
+**使用示例**
+
+> 用 $codex-swarm 在这个干净的 Git 项目中修复 parser.py 的重复计数。允许一名作者在独立工作树修改，一名新审查员独立复核。用仓库已提交的 checks/events.py 做固定检查，再核对一个边界输入。先展示差异和证据，等我确认后再合回。
+
+按项目实际文件替换示例路径。最多允许 5 个预先提交的 Python 脚本，不执行任意 Shell 命令。应使用已有授权的可信项目，成员实际权限仍由宿主决定。隔离只覆盖验收子进程。具体运行限制见[系统验收说明](docs/ISOLATION.zh-CN.md)。
+
+## 解压和准备
+
+使用完整包 `codex-swarm-v3.5.0-desktop.zip`，对照同目录的 `SHA256SUMS.txt` 核对文件。PowerShell 可用 `Get-FileHash .\codex-swarm-v3.5.0-desktop.zip`，Linux 可用 `sha256sum codex-swarm-v3.5.0-desktop.zip`，Mac 可用 `shasum -a 256 codex-swarm-v3.5.0-desktop.zip`。
+
+准备 Python 3.11 或更高版本、Node.js 22、Git 和支持原生子代理、本机会话记录的 Codex。先把 ZIP 解压到自己有权限、可以长期保留的目录。以下命令在解压出的 `codex-swarm-v3.5.0` 内运行。首次安装在下面两种方式中选一种，两者共用同一个技能位置。
+
+### 方式一 · 只装技能
+
+不需要本地插件。安装器把 `~/.agents/skills/codex-swarm` 指向解压目录里的技能。已有其他安装时会停下，不会替换用户文件。安装后请保留解压目录。
+
+**Windows PowerShell 或 CMD**
+
+用普通账户和本地 NTFS 磁盘。不要使用网络盘、同步占位文件或管理员终端。路径过长时推荐解压到较短的目录。若安装的是 Windows Python 启动器，可把下面的 `python` 换成 `py -3`。
+
+```powershell
+python --version
+node --version
+python -IB tests/check.py
+python -IB install.py codex
+python -IB scripts/swarm.py --version
+```
+
+**Ubuntu、其他 Linux 或 macOS**
+
+```sh
+python3 --version
+node --version
+python3 -IB tests/check.py
+python3 -IB install.py codex
+python3 -IB scripts/swarm.py --version
+```
+
+离线测试使用临时目录和模拟记录，不会在真实聊天派工。确认测试成功后再安装。版本查询应显示 `codex-swarm 3.5.0`。另有只含技能的 `codex-swarm-v3.5.0.zip`，适合手动管理技能时使用。它不含侧栏安装器。
+
+### 方式二 · 同时安装技能和侧栏
+
+先在支持本机插件与 MCP Apps 文件查看器的 Codex 里完成首次启动。Windows 和 Linux 需要把环境变量 `SWARM_CODEX_CLI` 指向配套的命令行程序绝对路径。必须支持本地插件登记，Windows 须为实际的 .exe 文件。下面的路径仅为示例，先换成本机路径。Mac 会自动查找默认位置。
+
+```powershell
+$env:SWARM_CODEX_CLI = 'C:\实际目录\codex.exe'
+python -IB scripts/sidebar_install.py install
+python -IB scripts/sidebar_install.py check
+```
+
+CMD 用 `set "SWARM_CODEX_CLI=C:\实际目录\codex.exe"` 设置变量，随后执行上面两条 Python 命令。
+
+```sh
+# Linux 需要这一行，Mac 使用默认位置时跳过
+export SWARM_CODEX_CLI="/实际目录/codex"
+python3 -IB scripts/sidebar_install.py install
+python3 -IB scripts/sidebar_install.py check
+```
+
+安装器会登记本地插件并管理版本目录。保留首次安装和后续版本的文件。旧聊天可能要等桌面重新建立连接才能看到看板。缺少插件能力时可在未占用技能位置的情况下使用方式一，不要强制重载插件或覆盖旧安装。
+
+## 使用与回看
+
+安装后，在已授权的项目中新开聊天。下面的示例会实际使用一个子代理和对应的额度。
+
+> 用 $codex-swarm 派一名只读工蜂，统计 README.md 的二级标题，列出对应行号。不要修改项目文件。
+
+- 开始时如果宿主已接入，看板会在侧栏展开。关闭后可在原聊天说「重新打开这次蜂巢」。指定旧任务时带运行编号，打开旧任务不会改变最新任务指针。
+- 没有侧栏时，待任务结束后在原聊天说「给我离线回放」。已结束且没有最终画面回执时，默认优先给离线链接。回放包含展示过的任务、评论、结果和用量，任何能读文件的人都能看到，请留在本地。
+- 只查状态可用 `--history`、`--status 运行目录` 或原聊天的 `--chat-status`。在原聊天用 `--run 运行目录 --board-link` 获取链接，`--run 运行目录 --replay` 明确导出。未结束、使用 `--no-panel` 或旧浏览器入口的任务不导出。
+- PowerShell 和 CMD 可用 `--command-file "指令.json"` 代替内联 `--command`。文件使用 UTF-8，只放一个 JSON 对象。旧浏览器控制脚本只适用于 Unix Shell。
+
+## 停用和回退
+
+- 只装技能时，先确认技能位置是指向本次解压目录的链接。停用时只移除这个目录链接，保留源目录和项目记录。遇到实体目录或指向其他版本的链接，停止操作。
+- 通过安装器装侧栏时，在当前发行目录 `~/.local/share/codex-swarm/releases/v3.5.0` 下运行 `python3 -IB switch.py rollback` 切回上一个已验证的版本。首次安装没有旧版时，用 `python3 -IB switch.py uninstall` 停用。Windows 把 python3 换成 python，继续保留原来的 SWARM_CODEX_CLI 设置。
+- 保留项目下 `work/codex-swarm` 及原版安装目录。旧任务用创建它的版本继续。隔离检查失败时不得改用普通命令放行。
+
+更多细节见[技能说明](skills/codex-swarm/SKILL.md)、[验证流程](docs/VERIFY.md)及[素材来源](docs/ASSETS.md)。

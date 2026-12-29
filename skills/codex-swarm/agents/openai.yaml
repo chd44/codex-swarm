@@ -1,0 +1,4 @@
+interface:
+  display_name: "Codex Swarm 3.5"
+  short_description: "跨平台分工、独立工作树、受限验收、看板和离线回放"
+  default_prompt: "用 $codex-swarm 核对当前项目和任务状态。已授权的新计划用 Swarm 对话侧栏显示，不自动打开浏览器。"
