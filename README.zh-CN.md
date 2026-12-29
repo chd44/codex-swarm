@@ -1,14 +1,21 @@
 # Codex Swarm · 蜂巢
 
-[English](README.md) · [安装 2.3.3](#快速安装) · [体验演示](docs/DEMOS.md) · [分工规则](#什么时候用哪一档) · [更新记录](CHANGELOG.md)
+[English](README.md) · [安装 3.1.3](https://github.com/chd44/codex-swarm/blob/v3.1.3/README.zh-CN.md#安装与回退) · [2.3.3 演示](docs/DEMOS.md)
 
-**[3.0 RC3 · 候选版](https://github.com/chd44/codex-swarm/releases/tag/v3.0.0-rc.3)** · [下载试用 ZIP](https://github.com/chd44/codex-swarm/releases/download/v3.0.0-rc.3/codex-swarm-v3.0.0-rc.3.zip) · [SHA-256](https://github.com/chd44/codex-swarm/releases/download/v3.0.0-rc.3/SHA256SUMS.txt) · [安装与回退](https://github.com/chd44/codex-swarm/blob/v3.0.0-rc.3/README.zh-CN.md#安装与回退)
+## [3.1.3 · 对话侧栏版](https://github.com/chd44/codex-swarm/releases/tag/v3.1.3)
 
-**蜂巢开始工作，看板就会在 Codex 右侧打开。** 在支持的桌面聊天中启动新计划，可以直接看到原生工蜂的进度、交付和回放。RC3 适合在 macOS 上使用 Python 检查的可信 Git 项目，看板只读。安装技能后用 `$codex-swarm` 调用，安装不会添加内置的 `/swarm` 命令。
+用 Codex 原生子代理分工，在右侧的像素蜂巢查看进度、留言、交接回放和用量。启动新计划时看板自动展开。关闭后，消息里只留「打开蜂巢看板」链接。任务结束后，在原聊天点击同一条链接就能回看。
 
-**[v2.3.3 正式版 · build132](https://github.com/chd44/codex-swarm/releases/tag/v2.3.3)** · [下载技能 ZIP](https://github.com/chd44/codex-swarm/releases/download/v2.3.3/codex-swarm-v2.3.3.zip) · [校验文件](https://github.com/chd44/codex-swarm/releases/download/v2.3.3/SHA256SUMS.txt) · [离线演示 ZIP](https://github.com/chd44/codex-swarm/raw/refs/heads/main/docs/demos/codex-swarm-v2.3.3-demo.zip)
+[**下载 macOS 侧栏版**](https://github.com/chd44/codex-swarm/releases/download/v3.1.3/codex-swarm-v3.1.3-macos.zip) · [版本说明](https://github.com/chd44/codex-swarm/releases/tag/v3.1.3) · [SHA-256](https://github.com/chd44/codex-swarm/releases/download/v3.1.3/SHA256SUMS.txt) · [3.1.3 源码](https://github.com/chd44/codex-swarm/tree/v3.1.3)
 
-同一任务会复用运行中的看板。只查状态或历史不会弹窗。想跳过就说“这次不展示看板”，或在创建计划时加 `--no-panel`。普通终端无法直接打开 Codex 面板。内置浏览器不可用时继续用聊天，不会启动 Chrome 或其他外部浏览器。
+安装需要 macOS、Python 3.11 以上版本、Node.js 22 和支持本地插件的 Codex 桌面应用。先看[环境要求、升级和回退步骤](https://github.com/chd44/codex-swarm/blob/v3.1.3/README.zh-CN.md#安装与回退)，再解压 macOS 安装包，在解压目录执行 `python3 -IB scripts/sidebar_install.py install`，然后新开项目聊天。纯技能 ZIP 不会登记侧栏插件。
+
+> 用 `$codex-swarm` 派一名只读工蜂，统计 README.md 里有多少个二级标题。请核对结果，不要修改项目。
+
+**版本提示**　最新版为 3.1.3。仓库 `main` 分支的文件和下面的指南保留 [2.3.3 的旧版命令行工作流](https://github.com/chd44/codex-swarm/releases/tag/v2.3.3)。使用新版侧栏请下载上方 macOS 包，或检出 `v3.1.3` 标签。
+
+<details>
+<summary>历史对照 · 3.0 RC3 与 2.3.3</summary>
 
 ## 3.0 改进了什么
 
@@ -41,7 +48,9 @@
 
 </details>
 
-## 稳定版 2.3.3 使用指南
+</details>
+
+## 2.3.3 使用指南
 
 **Codex Swarm 是一款本地协作技能。** 在一个 Codex 聊天里交代目标，在像素蜂巢里跟踪每个岗位的工作、交接和验收证据。 简单任务留在当前聊天。复杂任务可以并行分工，也可以由一人开发、两人独立检查。最后由你决定是否把改动合回工作区。
 

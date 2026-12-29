@@ -1,14 +1,21 @@
 # Codex Swarm
 
-[简体中文](README.zh-CN.md) · [Install 2.3.3](#quick-start) · [Try the demos](docs/DEMOS.md) · [Choose a strategy](#choosing-a-strategy) · [Changelog](CHANGELOG.md)
+[简体中文](README.zh-CN.md) · [3.1.3 setup](https://github.com/chd44/codex-swarm/blob/v3.1.3/README.md#install-the-sidebar) · [2.3.3 demos](docs/DEMOS.md)
 
-**[3.0 RC3 · Release candidate](https://github.com/chd44/codex-swarm/releases/tag/v3.0.0-rc.3)** · [Try the skill ZIP](https://github.com/chd44/codex-swarm/releases/download/v3.0.0-rc.3/codex-swarm-v3.0.0-rc.3.zip) · [SHA-256](https://github.com/chd44/codex-swarm/releases/download/v3.0.0-rc.3/SHA256SUMS.txt) · [Install and roll back](https://github.com/chd44/codex-swarm/blob/v3.0.0-rc.3/README.md#installation-and-rollback)
+## [3.1.3 · Desktop sidebar](https://github.com/chd44/codex-swarm/releases/tag/v3.1.3)
 
-**Start a Swarm plan and the pixel dashboard opens beside your chat.** In supported Codex desktop chats, watch native workers pick up tasks, deliver results and replay handoffs in the built-in browser pane. RC3 targets macOS and trusted Git projects with Python checks. The dashboard is read-only. Swarm is an installed skill invoked with `$codex-swarm`. It does not register a built-in `/swarm` command.
+Run a team of native Codex agents from a local project chat. Follow assignments, messages, handoffs and usage in a read-only pixel dashboard. The board opens in the right sidebar when the lead creates a plan. Close the tab to leave just a link in the conversation. Click it in the original chat to return to the same run, even after the work is done.
 
-**[v2.3.3 · Stable · build132](https://github.com/chd44/codex-swarm/releases/tag/v2.3.3)** · [Skill ZIP](https://github.com/chd44/codex-swarm/releases/download/v2.3.3/codex-swarm-v2.3.3.zip) · [SHA-256](https://github.com/chd44/codex-swarm/releases/download/v2.3.3/SHA256SUMS.txt) · [Offline demo ZIP](https://github.com/chd44/codex-swarm/raw/refs/heads/main/docs/demos/codex-swarm-v2.3.3-demo.zip)
+[**Download for macOS**](https://github.com/chd44/codex-swarm/releases/download/v3.1.3/codex-swarm-v3.1.3-macos.zip) · [Release notes](https://github.com/chd44/codex-swarm/releases/tag/v3.1.3) · [SHA-256](https://github.com/chd44/codex-swarm/releases/download/v3.1.3/SHA256SUMS.txt) · [Tagged source](https://github.com/chd44/codex-swarm/tree/v3.1.3)
 
-The same run reuses its active viewer. Status and history queries stay quiet. Ask to skip the dashboard or use `--no-panel`. A terminal cannot open the Codex pane on its own. If the integration is unavailable, work continues in chat without opening an external browser.
+On macOS, use Python 3.11+, Node.js 22 and a compatible Codex desktop app. Extract the macOS package, run `python3 -IB scripts/sidebar_install.py install` from the extracted folder, then open a new project chat. [Check prerequisites, upgrades and rollback](https://github.com/chd44/codex-swarm/blob/v3.1.3/README.md#install-the-sidebar) before installing. The smaller skill-only ZIP does not register the sidebar.
+
+> Use `$codex-swarm` to assign one read-only worker to count the level-two headings in README.md. Verify the result without editing the project.
+
+**Which version is here?** The latest release is 3.1.3. The files on `main` and the guide below cover the previous [2.3.3 CLI workflow](https://github.com/chd44/codex-swarm/releases/tag/v2.3.3). For the sidebar, download the macOS package above or check out `v3.1.3`.
+
+<details>
+<summary>Historical comparison · 3.0 RC3 and 2.3.3</summary>
 
 ## What changes in 3.0
 
@@ -41,7 +48,9 @@ Summed time fell 50.5% and estimated worker credits fell 30.1%. Total tokens ros
 
 </details>
 
-## Using stable 2.3.3
+</details>
+
+## Using 2.3.3
 
 **Codex Swarm is a local skill that coordinates agents in one Codex chat.** Follow the bees on a pixel-art dashboard to see who owns each task, what they handed over and how it was checked. Small requests stay in your chat. For larger jobs, agents can work in parallel or independently test a single patch. You decide which changes reach your working copy.
 
