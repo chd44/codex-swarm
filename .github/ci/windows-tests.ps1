@@ -2,7 +2,9 @@ param(
     [Parameter(Mandatory)] [string]$Python,
     [Parameter(Mandatory)] [string]$Node,
     [Parameter(Mandatory)] [string]$Git,
-    [Parameter(Mandatory)] [string]$ExpectedUser
+    [Parameter(Mandatory)] [string]$ExpectedUser,
+    [Parameter(Mandatory)] [ValidateSet('arm64','x64')] [string]$Architecture,
+    [Parameter(Mandatory)] [ValidateSet('Server','11')] [string]$Target
 )
 $ErrorActionPreference = 'Stop'
 $log = Join-Path $PSScriptRoot 'results.txt'
@@ -38,13 +40,14 @@ try {
     $env:GIT_TERMINAL_PROMPT = '0'
     $env:PYTHONUTF8 = '1'
     New-Item -ItemType Directory -Path $env:TEMP -Force | Out-Null
-    Set-Content -LiteralPath $log -Encoding utf8 -Value 'Windows x64, temporary standard user, administrator = false'
+    Set-Content -LiteralPath $log -Encoding utf8 -Value "Windows standard account, target=$Target runtime=$Architecture administrator=false"
     Set-Location -LiteralPath $PSScriptRoot
     Invoke-TestStep 'unpack' { & $Python -IB -m zipfile -e source.zip repo }
     Set-Location -LiteralPath "$PSScriptRoot\repo"
     Invoke-TestStep 'fixture Git repository' { & $Git init --quiet --template= }
     Invoke-TestStep 'index' { & $Git -c core.autocrlf=false add . }
-    Invoke-TestStep 'Python identity' { & $Python -IB -c "import platform,sys; print(platform.machine(),sys.version); assert sys.platform=='win32' and platform.machine().lower() in ('amd64','x86_64')" }
+    Invoke-TestStep 'Python identity' { & $Python -IB -c "import sys,sysconfig; w=sys.getwindowsversion(); arch=sysconfig.get_platform(); print('Runtime Python',arch,sys.version,'build',w.build,'type',w.product_type); assert arch=={'x64':'win-amd64','arm64':'win-arm64'}['$Architecture'] and (w.product_type==3 if '$Target'=='Server' else w.product_type==1 and w.build>=22000)" }
+    Invoke-TestStep 'Node identity' { & $Node -e "console.log('Runtime Node',process.version,process.arch); if(process.arch!=='$Architecture') process.exit(1)" }
     $failures = @()
     $checks = [ordered]@{
         probe = { & $Python -IB scripts/swarm.py --check-isolation }

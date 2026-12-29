@@ -16,29 +16,36 @@ jobs:
       matrix:
         os: [windows-2025, ubuntu-24.04]
         python: ['3.11', '3.14']
-    name: ${{ matrix.os }} x64 / Python ${{ matrix.python }}
+        arch: [x64]
+        include:
+          - {os: windows-11-arm, python: '3.11', arch: arm64}
+          - {os: windows-11-arm, python: '3.14', arch: arm64}
+          - {os: windows-11-arm, python: '3.14', arch: x64}
+    name: ${{ matrix.os }} / ${{ matrix.arch }} / Python ${{ matrix.python }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 18
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: '22'
-      - uses: actions/setup-python@v5
+          architecture: ${{ matrix.arch }}
+          package-manager-cache: false
+      - uses: actions/setup-python@v6
         with:
           python-version: ${{ matrix.python }}
-          architecture: x64
+          architecture: ${{ matrix.arch }}
       - name: Check architecture and runtimes
         run: |
-          python -IB -c "import platform,sys; print(platform.platform(),platform.machine(),sys.version); assert platform.machine().lower() in ('amd64','x86_64') and sys.maxsize > 2**32"
+          python -IB -c "import platform,sys; print(platform.platform(),platform.machine(),sys.version); assert sys.maxsize > 2**32 and (sys.platform=='win32' or platform.machine()=='x86_64')"
           node --version
           git --version
       - name: Verify as a standard Windows user with its own profile
         if: runner.os == 'Windows'
         shell: pwsh
-        run: ./.github/ci/windows-standard.ps1
+        run: ./.github/ci/windows-standard.ps1 -Architecture ${{ matrix.arch }} -Target '${{ matrix.os == 'windows-11-arm' && '11' || 'Server' }}'
       - name: Linux x64 package and native policy
         if: runner.os == 'Linux'
         run: |
@@ -53,3 +60,17 @@ jobs:
           python -IB tests/console/permissions.py
           python -IB tests/console/failures.py
           python -IB tests/console/pipeline.py
+
+  guest-check:
+    name: Check temporary x64 guest host
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Check KVM and disk capacity
+        run: |
+          df -h / /mnt
+          if test -c /dev/kvm; then
+            sudo python3 -c 'import os, fcntl; k=os.open("/dev/kvm",os.O_RDWR); print("KVM API",fcntl.ioctl(k,0xae00)); os.close(fcntl.ioctl(k,0xae01)); print("KVM ready")'
+          else
+            echo "KVM absent"
+          fi
