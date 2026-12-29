@@ -1,4 +1,4 @@
-name: Windows 11 x64 with native ARM64 worker
+name: Native write verification
 on:
   push:
     branches:
@@ -7,16 +7,20 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: mixed-350-${{ github.ref }}
+  group: native-350-${{ github.ref }}
   cancel-in-progress: false
 jobs:
   native:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-11-arm]
-        python: ['3.14']
+        os: [windows-2025, ubuntu-24.04]
+        python: ['3.11', '3.14']
         arch: [x64]
+        include:
+          - {os: windows-11-arm, python: '3.11', arch: arm64}
+          - {os: windows-11-arm, python: '3.14', arch: arm64}
+          - {os: windows-11-arm, python: '3.14', arch: x64}
     name: ${{ matrix.os }} / ${{ matrix.arch }} / Python ${{ matrix.python }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 18

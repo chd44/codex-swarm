@@ -144,7 +144,9 @@ def native(root):
     runtime = Path(sys.base_prefix)
     binaries = [runtime/'python.exe', runtime/f'python3{sys.version_info.minor}.dll',
                 *runtime.glob('*.pyd'), *(runtime/'DLLs').glob('*.pyd')]
-    companion = os.environ.get('SWARM_ARM64_PYTHON')
+    broker = runpy.run_path(str(BROKER))
+    companion = (os.environ.get('SWARM_ARM64_PYTHON')
+                 if broker['emulated_x64'](broker['Windows']()) else None)
     if companion:
         other = Path(companion).parent
         binaries += [other/'python.exe', other/f'python3{sys.version_info.minor}.dll',

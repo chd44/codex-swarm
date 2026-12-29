@@ -10,11 +10,13 @@ Use Python 3.11+, Node.js 22, Git and a Codex host with native subagents and loc
 
 | Platform | Scope of this build |
 | --- | --- |
-| Native Windows, local NTFS | Read-only coordination plus Git worktrees and native LPAC/Job Object acceptance. Use standard CPython from an ordinary account. No WSL needed. [Offline write tests](https://github.com/chd44/codex-swarm/actions/runs/52516674400) passed on Windows Server 2025 x64 with CPython 3.11 and 3.14. Windows 10/11 and desktop integration remain unverified. |
+| Native Windows, local NTFS | Read-only coordination plus Git worktrees and native LPAC/Job Object acceptance. Use standard CPython from an ordinary account. No WSL needed. [Offline write tests](https://github.com/chd44/codex-swarm/actions/runs/52516674400) passed on Windows Server 2025 x64 with CPython 3.11 and 3.14. [Windows 11 Enterprise ARM64](https://github.com/chd44/codex-swarm/actions/runs/52518639301/job/162482132963) also passed with native Python. Desktop integration remains unverified. |
 | Linux | Read-only collaboration and confined checks with Landlock ABI 3+ and libseccomp.so.2. Tested on Ubuntu 24.04 ARM64 and [x86-64](https://github.com/chd44/codex-swarm/actions/runs/52511819043). Desktop integration remains unverified. |
 | macOS | Existing workflow including restricted Python checks and Git worktrees. |
 
 Before starting a write plan run `python -IB scripts/swarm.py --check-isolation` from the full package directory. Replace python with python3 on Unix. Require `available` to be true, then run `python -IB tests/check.py --require-write` to verify a real offline Git round trip. A failed probe keeps the host read-only. Use the optional sidebar only on hosts with compatible local plugin and MCP Apps viewer support.
+
+On Windows 11 ARM64, prefer native ARM64 Python and Node.js. For an [x64 caller on Windows 11 ARM64](https://github.com/chd44/codex-swarm/actions/runs/52520653535/job/162488968644), use a separate trusted ARM64 CPython installation with the same major and minor version. Set `SWARM_ARM64_PYTHON` to its absolute python.exe path in that terminal before testing. Only the restricted worker uses the companion installation. The launcher does not search the project for another interpreter.
 
 On Windows, the broker stages a disposable read-only runtime. It uses the executable's manifest for static imports when a copied CPython DLL or extension has a byte-identical one. The modified copies no longer carry valid original signatures. The installed interpreter stays untouched. If local policy blocks these copies, keep using read-only mode. Never disable application control.
 
@@ -31,6 +33,8 @@ python -IB tests/check.py
 python -IB install.py codex
 python -IB scripts/swarm.py --version
 ```
+
+To test a specific desktop release before installation, use `python -IB tests/check.py --windows-client 10` or `--windows-client 11`. This rejects Windows Server and mismatched builds and requires isolated writes.
 
 On Ubuntu, other Linux distributions or macOS, use these commands.
 

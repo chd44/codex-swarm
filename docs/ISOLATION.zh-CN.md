@@ -40,6 +40,8 @@ python -IB tests/check.py --require-write
 | Windows 原生 | 使用非管理员普通账户、本地固定 NTFS 盘和标准 CPython 安装。代码要求 Windows 10 1709 或更新的 API，能否实际运行仍取决于系统策略和自检。为每次验收创建一次性低权限应用容器，复制 Python 与只读快照，省略 Git 元数据。核验子进程限制、读写权限及本机网络拒绝，限制时间、输出和内存。已在 Windows Server 2025 x64 普通账户验证离线写入。 |
 | macOS | 保留原有 macOS 系统限制。外层运行环境可能禁止创建嵌套沙箱。若当前环境受阻，请保留只读流程。 |
 
+在 Windows 11 ARM64 上，x64 版 CPython 可能在隔离进程初始化时返回 0xc0000017。空白探针增加内存后仍然失败。应优先改用原生 ARM64 环境。若必须保留 x64 启动程序，可在可信终端中把 SWARM_ARM64_PYTHON 设为独立安装的同版本 ARM64 python.exe 绝对路径。不得使用项目自带或下载来源不明的解释器。系统先核实运行环境，再把指定安装中的文件复制到一次性目录，核对解释器与核心库的处理器架构。原生环境忽略这个变量。不会从当前目录、用户注册表或 PATH 里猜测另一套解释器。原有的内存、时限、进程和权限检查保持不变。
+
 Windows 每次启动前都核对受限应用容器的身份、实际授权、零额外能力、无本机网络豁免、任务对象及禁止子进程的策略。用系统的 [AccessCheck](https://learn.microsoft.com/en-us/windows/win32/api/securitybaseapi/nf-securitybaseapi-accesscheck) 区分普通容器和更受限的容器。对照测试要求普通容器在恢复执行前被拒绝。
 
 标准 CPython 的主程序、核心库和部分扩展包含相同的 Windows 应用清单。受限进程重复加载清单可能在启动时报告访问被拒绝。只在新建的运行时副本中，对与主程序清单逐字节相同、只有一种语言且未使用目标编号的重复清单，按[系统的清单资源规则](https://learn.microsoft.com/en-us/windows/win32/sbscs/using-side-by-side-assemblies-as-a-resource)改用编号 3，保留原文，由主程序清单负责静态加载。修改后的库副本不再具有有效的原始数字签名。不会改写本机 Python、用户项目、系统策略或安装目录。严格签名策略可能阻止启动，此时维持只读。

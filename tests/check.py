@@ -12,7 +12,23 @@ ROOT = Path(__file__).resolve().parents[1]
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--require-write', action='store_true', help='require a real native write and review round trip')
+    parser.add_argument('--windows-client', choices=['10', '11'],
+                        help='require the named Windows desktop version and a real write round trip')
     args = parser.parse_args()
+    if args.windows_client:
+        if sys.platform != 'win32':
+            sys.exit('Windows desktop acceptance requires Windows.')
+        import sysconfig
+        os_version = sys.getwindowsversion()
+        major, build = os_version.major, os_version.build
+        edition = '11' if build >= 22000 else '10'
+        if (os_version.product_type != 1 or major != 10 or build < 10240
+                or edition != args.windows_client):
+            sys.exit(f'Expected Windows {args.windows_client} desktop. Detected type '
+                     f'{os_version.product_type}, Windows {major}, build {build}.')
+        print('Desktop Windows', edition, 'build', build, 'type', os_version.product_type,
+              'Python', sys.version.split()[0], sysconfig.get_platform(), flush=True)
+        args.require_write = True
     if sys.version_info < (3, 11):
         sys.exit('Use Python 3.11 or newer.')
     node = next((Path(p) / 'node.exe' for p in os.get_exec_path() if Path(p).is_absolute()

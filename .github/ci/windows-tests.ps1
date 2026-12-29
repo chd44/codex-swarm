@@ -57,10 +57,12 @@ try {
         $env:SWARM_ARM64_PYTHON = $ArmPython
     }
     $failures = @()
+    $targetArgs = @('--require-write')
+    if ($Target -ne 'Server') { $targetArgs += @('--windows-client', $Target) }
     $checks = [ordered]@{
         probe = { & $Python -IB scripts/swarm.py --check-isolation }
         package = { & $Python -IB tests/package-check.py }
-        native = { & $Python -IB tests/check.py --require-write }
+        native = { & $Python -IB tests/check.py @targetArgs }
     }
     foreach ($key in $checks.Keys) {
         try { Invoke-TestStep $key $checks[$key] }

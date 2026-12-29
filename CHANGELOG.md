@@ -1,4 +1,6 @@
 ## 3.5.0 · Native write and review candidate
+- Test the Windows 11 ARM64 client and support an explicitly selected native interpreter for restricted checks started by x64 Python on Arm. Reject incompatible worker binaries before launch.
+- Windows 11 ARM64 已测原生写入。x64 Python 启动时可明确指定同版本 ARM64 Python 作为隔离解释器，保持原有权限和资源上限。
 - Gate Git worktree assignments on a live system probe. Keep existing task versions and read-only support.
 - Add Linux Landlock with seccomp and a Windows LPAC supervisor with a constrained job. Exercise native offline writes on Windows Server 2025 and Ubuntu 24.04 x64 with CPython 3.11 and 3.14.
 - Bind review to the script, snapshot, host and round. Test conflicts, changed evidence, timeouts, large output and confirmed application.
