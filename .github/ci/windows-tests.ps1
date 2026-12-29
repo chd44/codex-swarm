@@ -35,6 +35,18 @@ try {
     $env:LOCALAPPDATA = Join-Path $homePath 'AppData\Local'
     $env:TEMP = Join-Path $env:LOCALAPPDATA 'Temp'
     $env:TMP = $env:TEMP
+    # A machine-only profile created by Start-Process can lack SystemRoot.
+    # Winsock expands its provider path against this variable, even offline.
+    $systemDir = [Environment]::SystemDirectory
+    $windowsDir = Split-Path -Parent $systemDir
+    if (-not [IO.Path]::IsPathFullyQualified($systemDir) -or
+        -not (Test-Path -LiteralPath (Join-Path $systemDir 'mswsock.dll'))) { throw 'Invalid system directory' }
+    $hadSystemRoot = $env:SystemRoot -eq $windowsDir
+    $env:SystemRoot = $windowsDir
+    $env:WINDIR = $windowsDir
+    $env:SystemDrive = Split-Path -Qualifier $windowsDir
+    $env:ComSpec = Join-Path $systemDir 'cmd.exe'
+    $env:PATHEXT = '.COM;.EXE;.BAT;.CMD'
     $env:Path = @((Split-Path $Python),(Split-Path $Node),(Split-Path $Git),"$env:SystemRoot\System32",$env:SystemRoot) -join ';'
     $env:GIT_CONFIG_NOSYSTEM = '1'
     $env:GIT_CONFIG_GLOBAL = 'NUL'
@@ -42,6 +54,7 @@ try {
     $env:PYTHONUTF8 = '1'
     New-Item -ItemType Directory -Path $env:TEMP -Force | Out-Null
     Set-Content -LiteralPath $log -Encoding utf8 -Value "Windows standard account, target=$Target runtime=$Architecture administrator=false"
+    Add-Content -LiteralPath $log -Value "Runtime initial SystemRoot correct=$hadSystemRoot"
     Set-Location -LiteralPath $PSScriptRoot
     Invoke-TestStep 'unpack' { & $Python -IB -m zipfile -e source.zip repo }
     Set-Location -LiteralPath "$PSScriptRoot\repo"
