@@ -331,7 +331,7 @@ class CopyBudget:
             raise RuntimeError('directory changed while isolating input')
 
 
-def stage_runtime_manifest(dll):
+def stage_runtime_manifest(runtime, version):
     # Only the new, private staging copy is touched. The original interpreter
     # and its application manifest stay intact. CPython duplicates its
     # application manifest on the core DLL, where a second static SxS
@@ -370,24 +370,27 @@ def stage_runtime_manifest(dll):
         finally:
             free(module)
 
-    manifest, langs = read(dll, 2)
-    if manifest is None:
-        return
-    primary, _ = read(dll.with_name('python.exe'), 1)
-    print('Runtime manifest', len(manifest), langs, hashlib.sha256(manifest).hexdigest(),
-          'process manifest', len(primary or b''), primary == manifest, file=sys.stderr)
-    if not primary or len(langs) != 1 or read(dll, 3)[0] is not None:
-        raise RuntimeError('unrecognized CPython runtime manifests')
-    handle = require(begin(str(dll), False), 'prepare private runtime resources')
-    try:
-        require(update(handle, 24, 3, langs[0], manifest, len(manifest)), 'preserve optional manifest')
-        require(update(handle, 24, 2, langs[0], None, 0), 'use process manifest for static imports')
-    except BaseException:
-        end(handle, True)
-        raise
-    require(end(handle, False), 'finish private runtime resources')
-    if read(dll, 2)[0] is not None or read(dll, 3) != (manifest, langs):
-        raise RuntimeError('unexpected staged manifest data')
+    primary, _ = read(runtime / 'python.exe', 1)
+    core = runtime / (version + '.dll')
+    for dll in (core, *runtime.glob('*.pyd'), *(runtime / 'DLLs').glob('*.pyd')):
+        manifest, langs = read(dll, 2)
+        if manifest is None:
+            continue
+        if not primary or manifest != primary or len(langs) != 1 or read(dll, 3)[0] is not None:
+            if dll == core:
+                raise RuntimeError('unrecognized CPython runtime manifests')
+            continue
+        print('Shared process manifest', dll.name, file=sys.stderr)
+        handle = require(begin(str(dll), False), 'prepare private runtime resources')
+        try:
+            require(update(handle, 24, 3, langs[0], manifest, len(manifest)), 'preserve optional manifest')
+            require(update(handle, 24, 2, langs[0], None, 0), 'use process manifest for static imports')
+        except BaseException:
+            end(handle, True)
+            raise
+        require(end(handle, False), 'finish private runtime resources')
+        if read(dll, 2)[0] is not None or read(dll, 3) != (manifest, langs):
+            raise RuntimeError('unexpected staged manifest data')
 
 
 def copy_runtime(destination, deadline):
@@ -402,7 +405,6 @@ def copy_runtime(destination, deadline):
     destination.mkdir()
     for name in ('python.exe', 'python3.dll', version + '.dll'):
         budget.copy(base / name, destination / name, set())
-    stage_runtime_manifest(destination / (version + '.dll'))
     for item in base.glob('vcruntime*.dll'):
         budget.copy(item, destination / item.name, set())
     library = base / 'Lib'
@@ -425,6 +427,7 @@ def copy_runtime(destination, deadline):
         budget.copy(base / 'DLLs', destination / 'DLLs', {'__pycache__', '.git'})
         paths.append('DLLs')
     (destination / (version + '._pth')).write_text('\n'.join(paths) + '\n', encoding='ascii')
+    stage_runtime_manifest(destination, version)
     return destination / 'python.exe'
 
 

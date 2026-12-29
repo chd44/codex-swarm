@@ -1,6 +1,4 @@
 """Trusted bootstrap for the staged, suspended AppContainer interpreter."""
-import ctypes
-from ctypes import wintypes
 import hashlib
 import json
 import os
@@ -26,16 +24,11 @@ def open_read_write(path):
 
 
 def check_native_write_access(path, requested):
-    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
-    create = kernel.CreateFileW
-    create.argtypes = (wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p,
-                       wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE)
-    create.restype = wintypes.HANDLE
-    handle = create(str(path), requested, 7, None, 3, 0x80, None)
-    if handle == ctypes.c_void_p(-1).value:
-        raise ctypes.WinError(ctypes.get_last_error())
-    kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
-    kernel.CloseHandle(handle)
+    # Use CPython's built-in CreateFileW binding, with no extra DLLs.
+    import _winapi
+    handle = _winapi.CreateFile(str(path), requested, 7, _winapi.NULL,
+                                _winapi.OPEN_EXISTING, 0x80, _winapi.NULL)
+    _winapi.CloseHandle(handle)
 
 
 def list_directory(path):
