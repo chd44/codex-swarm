@@ -10,7 +10,7 @@ Use Python 3.11+, Node.js 22, Git and a Codex host with native subagents and loc
 
 | Platform | Scope of this build |
 | --- | --- |
-| Native Windows, local NTFS | Read-only coordination plus Git worktrees and native LPAC/Job Object acceptance. Use standard CPython from an ordinary account. No WSL needed. Tested with CPython 3.11 and 3.14 on [Windows 10 Enterprise 22H2 x64](https://github.com/chd44/codex-swarm/actions/runs/52539023451), [Windows 11 Enterprise ARM64 and Windows Server 2025 x64](https://github.com/chd44/codex-swarm/actions/runs/52523296442). Windows 11 on x64 hardware is untested. Desktop integration remains unverified. |
+| Native Windows, local NTFS | Read-only coordination plus Git worktrees and native LPAC/Job Object acceptance. Use standard CPython from an ordinary account. No WSL needed. Tested with CPython 3.11 and 3.14 on [Windows 10 Enterprise 22H2 x64](https://github.com/chd44/codex-swarm/actions/runs/52539023451), [Windows 11 Enterprise 26H2 x64 in a KVM guest](https://github.com/chd44/codex-swarm/actions/runs/52642060057/job/162906042967), [Windows 11 Enterprise ARM64 and Windows Server 2025 x64](https://github.com/chd44/codex-swarm/actions/runs/52523296442). Windows 11 x64 physical PCs and Codex desktop integration remain unverified. |
 | Linux | Read-only collaboration and confined checks with Landlock ABI 3+ and libseccomp.so.2. Tested on Ubuntu 24.04 ARM64 and [x86-64](https://github.com/chd44/codex-swarm/actions/runs/52511819043). Desktop integration remains unverified. |
 | macOS | Existing workflow including restricted Python checks and Git worktrees. |
 

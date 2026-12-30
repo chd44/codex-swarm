@@ -1,4 +1,6 @@
 ## 3.5.0 · Native write and review candidate
+- Verify native x64 writes and isolation on a Windows 11 Enterprise 26H2 evaluation VM. Distinguish native x64 from x64 on Arm and launch the test shell with the standard user's Windows profile.
+- Windows 11 企业版 26H2 x64 虚拟机通过原生写入和隔离验收。测试脚本区分原生 x64 和 ARM64 系统上的 x64 兼容模式，并在启动测试前加载普通账户的 Windows 环境。
 - Verify isolated writes on Windows 10 Enterprise 22H2 x64 and Windows 11 Enterprise ARM64. Resolve system paths for fresh Windows accounts and check host loopback before running the suite.
 - Windows 10 企业版 22H2 x64 通过离线写入验收。修正临时普通账户的 Windows 系统路径，并在验收前核实本机回环通信。
 - Test the Windows 11 ARM64 client and support an explicitly selected native interpreter for restricted checks started by x64 Python on Arm. Reject incompatible worker binaries before launch.

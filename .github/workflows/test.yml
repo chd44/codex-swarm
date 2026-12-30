@@ -11,7 +11,6 @@ concurrency:
   cancel-in-progress: false
 jobs:
   native:
-    if: "!contains(github.event.head_commit.message, '[guest-only]')"
     strategy:
       fail-fast: false
       matrix:
@@ -74,7 +73,7 @@ jobs:
   # may install this time-limited edition. Never start a VM on a pull request.
   # A normal regression run does not create or activate a Windows guest.
   windows-evaluation:
-    name: Windows ${{ contains(github.event.head_commit.message, '[win11-eval]') && '11 Enterprise 26H2' || '10 Enterprise 22H2' }} / x64 / Python 3.11 and 3.14
+    name: ${{ contains(github.event.head_commit.message, '[win11-eval]') && 'Windows 11 Enterprise 26H2' || contains(github.event.head_commit.message, '[win10-eval]') && 'Windows 10 Enterprise 22H2' || 'Optional Windows evaluation' }} / x64 / Python 3.11 and 3.14
     env:
       SWARM_EVAL_WINDOWS: ${{ contains(github.event.head_commit.message, '[win11-eval]') && '11' || '10' }}
     if: github.actor == 'chd44' && github.repository == 'chd44/codex-swarm' && github.ref == 'refs/heads/ci/native-350-20261229' && github.event_name == 'push' && (contains(github.event.head_commit.message, '[win10-eval]') != contains(github.event.head_commit.message, '[win11-eval]'))

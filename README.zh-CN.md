@@ -10,7 +10,7 @@
 
 | 系统 | 写入验收条件 | 实测范围 |
 | --- | --- | --- |
-| Windows 原生 | 普通账户，本地固定 NTFS 磁盘，标准 CPython，Git for Windows，系统支持受限应用容器与任务对象。无需 WSL | [Windows 10 企业版 22H2 x64](https://github.com/chd44/codex-swarm/actions/runs/52539023451) 和 [Windows 11 企业版 ARM64、Windows Server 2025 x64](https://github.com/chd44/codex-swarm/actions/runs/52523296442) 的 Python 3.11 和 3.14 均通过离线写入。Windows 11 x64 硬件和真实桌面接入待验 |
+| Windows 原生 | 普通账户，本地固定 NTFS 磁盘，标准 CPython，Git for Windows，系统支持受限应用容器与任务对象。无需 WSL | [Windows 10 企业版 22H2 x64](https://github.com/chd44/codex-swarm/actions/runs/52539023451)、[Windows 11 企业版 26H2 x64 虚拟机](https://github.com/chd44/codex-swarm/actions/runs/52642060057/job/162906042967) 和 [Windows 11 企业版 ARM64、Windows Server 2025 x64](https://github.com/chd44/codex-swarm/actions/runs/52523296442) 的 Python 3.11 和 3.14 均通过离线写入。Windows 11 x64 实体机和 Codex 桌面接入待验 |
 | Linux | 64 位 ARM 或 x86，内核开放 Landlock ABI 3 以上，提供 libseccomp.so.2 和 /proc | Ubuntu 24.04 ARM64 及 [x86-64](https://github.com/chd44/codex-swarm/actions/runs/52511819043) 已实测。真实桌面侧栏待验 |
 | macOS | 允许启动系统受限进程 | 本地回归与系统权限检查 |
 
