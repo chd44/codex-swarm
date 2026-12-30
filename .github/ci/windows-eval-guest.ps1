@@ -44,6 +44,28 @@ function Write-GuestResult([string]$Message) {
 }
 Write-GuestResult "Win$target PowerShell bootstrap"
 
+function Invoke-ProfileProcess($StartInfo, [string]$Executable, [string]$Arguments) {
+    $StartInfo.FileName = $Executable
+    $StartInfo.Arguments = $Arguments
+    $child = [Diagnostics.Process]::Start($StartInfo)
+    try {
+        $child.StandardInput.Close()
+        $stdout = $child.StandardOutput.ReadToEndAsync()
+        $stderr = $child.StandardError.ReadToEndAsync()
+        $child.WaitForExit()
+        if ($child.ExitCode -ne 0) {
+            foreach ($msg in (($stderr.Result + $stdout.Result) -split '\r?\n' | Select-Object -First 12)) {
+                if (-not $msg -or $msg -match 'password|token|secret|@|credential|[a-z0-9]{32}') { continue }
+                $clean = ($msg.Replace($user, 'fixture') -replace '[A-Za-z]:\\\S+', '[path]') -replace '[^\x20-\x7e]', '?'
+                Write-GuestResult "Failure $Version startup $($clean.Substring(0,[Math]::Min(220,$clean.Length)))"
+            }
+        }
+        return [pscustomobject]@{ ExitCode = $child.ExitCode }
+    } finally {
+        $child.Dispose()
+    }
+}
+
 function Invoke-GuestRound([string]$Version, [string]$Suffix) {
     $stage = 'install'
     $account = $null
@@ -93,53 +115,57 @@ function Invoke-GuestRound([string]$Version, [string]$Suffix) {
             '-Node', $node, '-Git', $git, '-ExpectedUser', $user,
             '-Architecture', 'x64', '-Target', $target
         )
-        $program = $pwsh
         $log = Join-Path $work 'results.txt'
         if ($target -eq '11') {
-            # A machine-only environment can lack SystemRoot and a usable
-            # profile before .NET enters the test script. Populate both in
-            # the new user's process first. The script independently checks
-            # the token, SID-backed profile and native OS architecture.
-            $program = Join-Path $os.WindowsDirectory 'System32\cmd.exe'
-            $profiles = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList').ProfilesDirectory
-            $profileDir = Join-Path ([Environment]::ExpandEnvironmentVariables($profiles)) $user
-            $wrapper = Join-Path $work 'standard.cmd'
-            $startup = Join-Path $work 'startup.txt'
-            $command = $arguments -join ' '
-            if ($os.WindowsDirectory -ine 'C:\Windows' -or $profileDir -ine "C:\Users\$user" -or
-                $user -cnotmatch '^swt[a-f0-9]{12}$' -or $command -match '[^\w. :\\-]') {
-                throw 'Unexpected disposable client paths'
-            }
-            $batch = @(
-                '@echo off', 'setlocal DisableDelayedExpansion',
-                'set "SystemRoot=C:\Windows"', 'set "WINDIR=C:\Windows"', 'set "SystemDrive=C:"',
-                'set "ComSpec=C:\Windows\System32\cmd.exe"',
-                'set "PATH=C:\Windows\System32;C:\Windows;C:\Windows\System32\WindowsPowerShell\v1.0"',
-                ('set "USERPROFILE={0}"' -f $profileDir), ('set "USERNAME={0}"' -f $user),
-                'set "HOME=%USERPROFILE%"', 'set "HOMEDRIVE=C:"', ('set "HOMEPATH=\Users\{0}"' -f $user),
-                'set "APPDATA=%USERPROFILE%\AppData\Roaming"', 'set "LOCALAPPDATA=%USERPROFILE%\AppData\Local"',
-                'set "TEMP=%LOCALAPPDATA%\Temp"', 'set "TMP=%TEMP%"',
-                'if not exist "%USERPROFILE%\" exit /b 81',
-                'if not exist "%TEMP%\" mkdir "%TEMP%"',
-                'if not exist "%TEMP%\" exit /b 82',
-                "echo Starting standard user PowerShell >$startup",
-                ('"{0}" {1} <nul >>{2} 2>&1' -f $pwsh, $command, $startup),
-                'exit /b %errorlevel%'
-            )
-            Set-Content -LiteralPath $wrapper -Value $batch -Encoding Ascii
-            $arguments = @('/d', '/q', '/c', $wrapper)
-        }
-        $process = Start-Process -FilePath $program -WorkingDirectory $work -Credential $credential `
-            -LoadUserProfile -UseNewEnvironment -ArgumentList $arguments -PassThru -Wait
+            # Let Windows construct the environment for this user's loaded
+            # profile. On .NET Framework, accessing EnvironmentVariables
+            # would instead materialize a copy of the provisioning user's block.
+            $start = [Diagnostics.ProcessStartInfo]::new()
+            $start.UseShellExecute = $false
+            $start.LoadUserProfile = $true
+            $start.UserName = $user
+            $start.Domain = $env:COMPUTERNAME
+            $start.Password = $password
+            $start.WorkingDirectory = $work
+            $start.CreateNoWindow = $true
+            $start.RedirectStandardOutput = $true
+            $start.RedirectStandardError = $true
+            $start.RedirectStandardInput = $true
 
-        if (-not (Test-Path -LiteralPath $log -PathType Leaf)) {
-            if ($target -eq '11' -and (Test-Path -LiteralPath $startup -PathType Leaf)) {
-                foreach ($msg in (Get-Content -LiteralPath $startup -TotalCount 12)) {
-                    if ($msg -match 'password|token|secret|@|credential|[a-z0-9]{32}') { continue }
-                    $clean = ($msg.Replace($user, 'fixture') -replace '[A-Za-z]:\\\S+', '[path]') -replace '[^\x20-\x7e]', '?'
-                    Write-GuestResult "Failure $Version startup $($clean.Substring(0,[Math]::Min(220,$clean.Length)))"
-                }
+            # Compare the two launch modes in the same account. Record only
+            # whether the system directory, profile and write access are valid.
+            $probe = Join-Path $work 'profile-test.py'
+            @'
+from pathlib import Path
+import os, sys
+root = os.environ.get('SystemRoot', '')
+profile = os.environ.get('USERPROFILE', '')
+flags = [root.lower()==r'c:\windows', bool(profile) and Path(profile).name.lower()==sys.argv[1], os.access('.',os.W_OK)]
+Path(sys.argv[2]).write_text(' '.join(str(int(flag)) for flag in flags), encoding='ascii')
+'@ | Set-Content -LiteralPath $probe -Encoding Ascii
+            $stage = 'profile'
+            if ($Suffix -eq '311') {
+                try {
+                    $machine = Start-Process -FilePath $python -WorkingDirectory $work -Credential $credential `
+                        -ArgumentList @('-IB', $probe, $user, 'machine.txt') -LoadUserProfile -UseNewEnvironment -PassThru -Wait
+                    $flags = Get-Content -LiteralPath "$work\machine.txt" -ErrorAction SilentlyContinue
+                    if ($flags -notmatch '^[01] [01] [01]$') { $flags = 'unavailable' }
+                    Write-GuestResult "Python $Version machine-only exit=$($machine.ExitCode) systemRoot/profile/write=$flags"
+                } catch { Write-GuestResult "Python $Version machine-only unavailable" }
             }
+            $check = Invoke-ProfileProcess $start $python "-IB $probe $user profile.txt"
+            $flags = Get-Content -LiteralPath "$work\profile.txt" -ErrorAction SilentlyContinue
+            if ($flags -notmatch '^[01] [01] [01]$') { $flags = 'unavailable' }
+            Write-GuestResult "Python $Version loaded-profile exit=$($check.ExitCode) systemRoot/profile/write=$flags"
+            if ($check.ExitCode -ne 0 -or $flags -ne '1 1 1') { throw 'Missing user environment' }
+
+            $stage = 'tests'
+            $process = Invoke-ProfileProcess $start $pwsh ($arguments -join ' ')
+        } else {
+            $process = Start-Process -FilePath $pwsh -WorkingDirectory $work -Credential $credential `
+                -LoadUserProfile -UseNewEnvironment -ArgumentList $arguments -PassThru -Wait
+        }
+        if (-not (Test-Path -LiteralPath $log -PathType Leaf)) {
             Write-GuestResult "Python $Version tests exit=$($process.ExitCode) log=missing"
             throw 'Test log missing'
         }
@@ -187,6 +213,8 @@ function Invoke-GuestRound([string]$Version, [string]$Suffix) {
         }
         $roundPassed = $true
     } catch {
+        $nativeError = $_.Exception.GetBaseException().NativeErrorCode
+        if ($nativeError) { Write-GuestResult "Python $Version nativeError=$nativeError" }
         Write-GuestResult "Python $Version error=$stage line=$($_.InvocationInfo.ScriptLineNumber) type=$($_.Exception.GetType().Name)"
     } finally {
         if ($account) {
