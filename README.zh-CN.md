@@ -1,24 +1,34 @@
 # Codex Swarm · 蜂巢
 
-[English](README.md) · [安装 3.1.3](https://github.com/chd44/codex-swarm/blob/v3.1.3/README.zh-CN.md#安装与回退) · [2.3.3 演示](docs/DEMOS.md)
+[English](README.md) · [安装 3.5.0](https://github.com/chd44/codex-swarm/blob/v3.5.0/README.zh-CN.md#解压和准备) · [2.3.3 演示](docs/DEMOS.md)
 
-## [3.1.3 · 对话侧栏版](https://github.com/chd44/codex-swarm/releases/tag/v3.1.3)
+## [3.5.0 · Windows、Linux 和 macOS 原生写入与隔离验收](https://github.com/chd44/codex-swarm/releases/tag/v3.5.0)
 
-用 Codex 原生子代理分工，在右侧的像素蜂巢查看进度、留言、交接回放和用量。启动新计划时看板自动展开。关闭后，消息里只留「打开蜂巢看板」链接。任务结束后，在原聊天点击同一条链接就能回看。
+[**下载完整 ZIP**](https://github.com/chd44/codex-swarm/releases/download/v3.5.0/codex-swarm-v3.5.0-desktop.zip) · [安装与升级](https://github.com/chd44/codex-swarm/blob/v3.5.0/README.zh-CN.md#解压和准备) · [SHA-256](https://github.com/chd44/codex-swarm/releases/download/v3.5.0/SHA256SUMS.txt) · [版本说明](https://github.com/chd44/codex-swarm/releases/tag/v3.5.0) · [源码](https://github.com/chd44/codex-swarm/tree/v3.5.0)
 
-[**下载 macOS 侧栏版**](https://github.com/chd44/codex-swarm/releases/download/v3.1.3/codex-swarm-v3.1.3-macos.zip) · [版本说明](https://github.com/chd44/codex-swarm/releases/tag/v3.1.3) · [SHA-256](https://github.com/chd44/codex-swarm/releases/download/v3.1.3/SHA256SUMS.txt) · [3.1.3 源码](https://github.com/chd44/codex-swarm/tree/v3.1.3)
+在 Codex 聊天中分工，让一名成员在独立 Git 工作树里修改代码，另一名成员检查同一份改动。蜂巢在系统隔离环境中运行指定脚本和反例。审核通过后，只有你确认的版本才能合回。**Windows 可直接在 PowerShell 或 CMD 中使用，无需 WSL。**
 
-安装需要 macOS、Python 3.11 以上版本、Node.js 22 和支持本地插件的 Codex 桌面应用。先看[环境要求、升级和回退步骤](https://github.com/chd44/codex-swarm/blob/v3.1.3/README.zh-CN.md#安装与回退)，再解压 macOS 安装包，在解压目录执行 `python3 -IB scripts/sidebar_install.py install`，然后新开项目聊天。纯技能 ZIP 不会登记侧栏插件。
+| 系统 | 已通过离线写入和隔离验收的环境 |
+| --- | --- |
+| Windows 10 | [企业版 22H2 x64](https://github.com/chd44/codex-swarm/actions/runs/52539023451/job/162551678719)，微软评估版虚拟机 |
+| Windows 11 | [企业版 26H2 原生 x64](https://github.com/chd44/codex-swarm/actions/runs/52642060057/job/162906042967)，微软评估版虚拟机。另测 [ARM64 原生](https://github.com/chd44/codex-swarm/actions/runs/52647875812) 和 [ARM64 系统运行 x64 Python](https://github.com/chd44/codex-swarm/actions/runs/52647875812/job/162925593295) |
+| Windows Server | [2025 x64](https://github.com/chd44/codex-swarm/actions/runs/52647875812) |
+| Linux | Ubuntu 24.04 [x86-64](https://github.com/chd44/codex-swarm/actions/runs/52647875812) 和 ARM64 |
+| macOS | Apple 芯片 Mac，本机系统沙箱 |
+
+三个系统共用一个完整包。准备 Python 3.11 以上版本、Node.js 22、Git 和支持原生子代理的 Codex。Windows 请使用普通账户、标准 CPython 和本地 NTFS 磁盘。Linux 需要 Landlock ABI 3 以上、`libseccomp.so.2` 和 `/proc`。写入前请先做[隔离自检](https://github.com/chd44/codex-swarm/blob/v3.5.0/README.zh-CN.md#代码写入与独立验收)。自检未通过时仍可只读协作和查看回放。
+
+宿主支持侧栏时，可以在右侧的像素看板查看进度、留言、交接和用量。Windows 和 Linux 已验证离线协作、代码写入、隔离检查和确认合回。真实 Codex 会话和可选侧栏仍待验证。Windows 10、11 的 x64 测试使用企业版虚拟机，未覆盖实体机、家庭版或专业版。
 
 > 用 `$codex-swarm` 派一名只读工蜂，统计 README.md 里有多少个二级标题。请核对结果，不要修改项目。
 
-**版本提示**　最新版为 3.1.3。仓库 `main` 分支的文件和下面的指南保留 [2.3.3 的旧版命令行工作流](https://github.com/chd44/codex-swarm/releases/tag/v2.3.3)。使用新版侧栏请下载上方 macOS 包，或检出 `v3.1.3` 标签。
+**版本选择**　使用 3.5.0 请下载上方完整包，或检出 `v3.5.0` 标签。仓库 `main` 分支的代码和下方[旧版使用指南](#233-使用指南)保留 [2.3.3 命令行工作流](https://github.com/chd44/codex-swarm/releases/tag/v2.3.3)。
 
 ## 新旧版实测
 
 **这次实测中，3.3.0 的累计用时比 2.3.3 缩短了 28.9%，工蜂估算积分少了 9.4%，工蜂总 Token 多了 42.3%。** 三项任务都更早完成验收，其中跨文件引用检查多用了 8.8% 的工蜂积分。
 
-这次测试用的是 2.3.3 正式版和 3.3.0 本地测试版。上方提供下载的侧栏版为 3.1.3。
+这次测试用的是 2.3.3 正式版和 3.3.0 本地测试版。这组数据不代表 3.5.0 的运行表现。
 
 | 任务 | 2.3.3 用时 | 3.3.0 用时 | 2.3.3 积分 | 3.3.0 积分 |
 | --- | ---: | ---: | ---: | ---: |
@@ -102,6 +112,8 @@
 
 ## 快速安装
 
+本节命令安装旧版 2.3.3。使用新版请从上方下载完整包，按 [3.5.0 安装说明](https://github.com/chd44/codex-swarm/blob/v3.5.0/README.zh-CN.md#解压和准备) 操作。
+
 准备 macOS、Linux 或 WSL、Node.js 18+、Python 3.10+，并确保终端能找到已登录且支持 `codex app-server` 的 Codex CLI。使用快照验收还需要 Git，项目要有至少一次提交。无需安装 npm 或 pip 依赖。
 
 **日常使用推荐正式版 ZIP。** 升级前先[确认当前入口](#三种入口)，把旧技能备份到扫描目录外，保留项目的 `work/codex-swarm/`。正在运行的任务继续使用原版本。只选一种安装方式，避免重复加载。
@@ -143,7 +155,7 @@ python3 "${CODEX_HOME:-$HOME/.codex}/skills/codex-swarm/scripts/swarm.py" --vers
 python3 ~/.agents/skills/codex-swarm/scripts/swarm.py --version
 ```
 
-如果装在其他目录，请使用对应路径。新开一个聊天仍找不到技能时，重启 Codex 并排查重复安装。在同一终端运行 `node --version`、`python3 --version`、`codex login status` 和 `codex app-server --help` 可检查环境。Windows 用户请在 WSL 内安装和运行。
+如果装在其他目录，请使用对应路径。新开一个聊天仍找不到技能时，重启 Codex 并排查重复安装。在同一终端运行 `node --version`、`python3 --version`、`codex login status` 和 `codex app-server --help` 可检查环境。旧版 2.3.3 在 Windows 上需要 WSL。原生 Windows 用户请按 [3.5.0 安装说明](https://github.com/chd44/codex-swarm/blob/v3.5.0/README.zh-CN.md#解压和准备) 操作。
 
 **先试分工预览。** 使用 ZIP 安装后，可以在项目根目录运行下面的命令。它只预览分工，不启动工蜂。两项独立重任务应选中 `swarm`。
 
