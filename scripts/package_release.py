@@ -24,9 +24,17 @@ def package(root, out, release_channel=False, desktop_zip=False):
     required = {'package.json', 'install.py', 'scripts/swarm.py', 'scripts/package_release.py',
                 'tests/install.test.mjs', 'tests/entry.test.mjs', 'tests/fixtures/demo-state.mjs',
                 SKILL + 'SKILL.md', SKILL + 'package.json', SKILL + 'LICENSE', SKILL + 'agents/openai.yaml'}
+    if desktop_zip:
+        required.update(('tests/check.py', 'tests/host-files.py', 'tests/portable-install.py',
+                         'tests/portable-flow.py', 'tests/platform.test.mjs', 'scripts/test.mjs',
+                         'tests/portable-write.py', 'tests/linux-guard.py','tests/windows-guard.py',
+                         'tests/isolation.test.mjs', 'tests/worktrees-portable.test.mjs',
+                         'README.md', 'README.zh-CN.md'))
     required.add('scripts/sidebar_install.py')
+    required.add('scripts/sidebar-router.mjs')
     required.update(SKILL + 'scripts/' + name for name in (
-        'swarm.py', 'codex-panel.cjs', 'sidebar.mjs', 'sidebar-client.js', 'restricted.py', 'engine.mjs', 'guard.mjs', 'cases.mjs', 'gates.mjs',
+        'swarm.py', 'host_files.py', 'codex-panel.cjs', 'sidebar.mjs', 'replay.mjs', 'sidebar-client.js', 'restricted.py', 'linux_guard.py', 'windows_guard.py',
+        'windows_guard_worker.py', 'isolation.mjs', 'engine.mjs', 'guard.mjs', 'cases.mjs', 'gates.mjs',
         'core-identity.mjs', 'materials.mjs', 'resume.mjs', 'worktrees.mjs', 'messages.mjs',
         'usage.mjs', 'panel.html', 'panel.css', 'panel.js', 'hive.js', 'flight.js',
         'review-history.cjs', 'review-state.js', 'review-view.js', 'mentions.cjs', 'retry.js',
@@ -65,7 +73,7 @@ def package(root, out, release_channel=False, desktop_zip=False):
                 entry.external_attr = (stat.S_IFREG | info.mode) << 16
                 z.writestr(entry, data, compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
     if desktop_zip:
-        desktop = out / (prefix + '-macos.zip')
+        desktop = out / (prefix + '-desktop.zip')
         with tarfile.open(source, 'r:gz') as src, zipfile.ZipFile(desktop, 'w') as archive:
             for item in src:
                 entry = zipfile.ZipInfo(item.name, STAMP)
@@ -80,7 +88,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('output', type=Path)
     parser.add_argument('--release-channel', action='store_true', help='Label both archives for the isolated release runtime')
-    parser.add_argument('--desktop-zip', action='store_true', help='Also provide the source and sidebar installer in a Finder-friendly ZIP')
+    parser.add_argument('--desktop-zip', action='store_true', help='Also provide the source and sidebar installer in a cross-platform ZIP')
     args = parser.parse_args()
     for archive in package(Path(__file__).resolve().parents[1], args.output, args.release_channel, args.desktop_zip):
         print(archive)

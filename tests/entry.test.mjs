@@ -6,7 +6,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import {execFileSync} from 'node:child_process';
-import {applyGuard} from '../skills/codex-swarm/scripts/guard.mjs';
+import {backend,isolationStatus} from '../skills/codex-swarm/scripts/isolation.mjs';
+import {applyGuard,pinChecks} from '../skills/codex-swarm/scripts/guard.mjs';
 import {Swarm} from '../skills/codex-swarm/scripts/engine.mjs';
 import {worktreeDiff} from '../skills/codex-swarm/scripts/worktrees.mjs';
 const owner={thread:'parent'};
@@ -167,6 +168,24 @@ mark('1531,1647','无验收人、循环、共享写入和未授权写入不会�
     assert.throws(()=>make(spec,{write:true}));
 });
 
+mark('1494,1501,1513','退回也不能被当成下游的可用交付',()=>{
+  const h=make([task('a'),qa(['a']),task('reader',['qa'])]);
+  worker(h,'a');finish(h,'qa',enter(h,'qa'),{verdict:'return',target:'a'});
+  assert.throws(()=>act(h,'assign','reader'),/上游|验收/);
+});
+test('saved review in the timeline stays returned after rework',()=>{
+  const h=make([task('a'),qa(['a'])]);worker(h,'a');
+  finish(h,'qa',enter(h,'qa'),{verdict:'return',target:'a'});
+  const v=h.view();
+  assert.equal(v.tasks[1].reviewView.ready,false);
+  assert.equal(v.tasks[1].reviewView.stage,'returned');
+  enter(h,'a','rework',{text:'fix'});
+  assert.equal(h.view().timeline.find(e=>e.agent.id==='qa'&&e.kind==='done').agent.reviewView.stage,'returned');
+});
+import {createHash as hasher} from 'node:crypto';
+// Tests for the original Unix fixtures need real OS isolation. Windows
+// uses the native integration suite with its own path and ACL assertions.
+if(process.platform!=='win32'&&isolationStatus().available){
 // Build real throwaway Git repositories. The only stand-ins are child identities
 // and Codex notifications. Snapshot export, verification and apply are real.
 function fixture(ctx,nested=false,count=2,extra=[]){
@@ -179,10 +198,12 @@ function fixture(ctx,nested=false,count=2,extra=[]){
   const git=(...args)=>execFileSync('git',['-c','core.hooksPath=/dev/null','-C',base,...args],{encoding:'utf8'});
   git('init','-q');
   fs.writeFileSync(path.join(cwd,'base'),'initial');
+  for(const file of ['test.py','check.py'])fs.writeFileSync(path.join(cwd,file),'print(1)\n');
   if(nested)fs.writeFileSync(path.join(base,'other'),'outside');
   git('add','.');git('-c','user.name=local','-c','user.email=local@invalid.local','commit','-qm','base');
   const writers=['first','second'].slice(0,count);
   const h=make([...writers.map(id=>task(id,[],'worker','worktree')),{...qa(writers),checks:['python3 -IB test.py']},...extra],{write:true,cwd,runDir});
+  pinChecks(h.s.tasks,cwd);
   const files={};
   for(const id of writers){
     const w=enter(h,id);const f=path.join(w.request.cwd,id);
@@ -196,9 +217,9 @@ function evidence(h,q,extra={}){
   observe(h,'qa',q,'command',{exit:0,check:true,checkIndex:i,cwd:q.request.cwd,...extra});
   if(extra.turn&&extra.turn!==q.turn||extra.check===false||extra.exit||!Number.isInteger(i))return;
   const results=t.probe.guard?.results||[];
-  results[i]={ok:true,restricted:true,exit:0,digest:'fixture-'+i};
+  results[i]={...t.pins[i],backend,ok:true,restricted:true,exit:0,digest:'fixture-'+i};
   if(results.every(Boolean)&&Object.keys(results).length===results.length)
-    applyGuard(t,{revision:t.snapshot.revision,round:t.round,ok:true,results});
+    applyGuard(t,{backend,snapshot:t.snapshot.digest,revision:t.snapshot.revision,round:t.round,ok:true,results});
 }
 function approve(h,q){
   evidence(h,q);
@@ -292,11 +313,6 @@ mark('1423,1494,1506','未验收的写入必须挡住依赖岗位，验收后可
   act(h,'apply','first',{revision});
   const w=enter(h,'reader');assert.equal(fs.readFileSync(path.join(w.request.cwd,'first'),'utf8'),'new-first');
 });
-mark('1494,1501,1513','退回也不能被当成下游的可用交付',()=>{
-  const h=make([task('a'),qa(['a']),task('reader',['qa'])]);
-  worker(h,'a');finish(h,'qa',enter(h,'qa'),{verdict:'return',target:'a'});
-  assert.throws(()=>act(h,'assign','reader'),/上游|验收/);
-});
 mark('1507','不重跑作者也能给受阻审查签发全新轮次',ctx=>{
   const {h}=fixture(ctx);
   const q=enter(h,'qa');finish(h,'qa',q,{verdict:'blocked'});
@@ -349,7 +365,8 @@ for(const mode of ['unrelated','one-of-two','duplicate','matched']){
   test('fixed review evidence '+mode,ctx=>{
     const {h}=fixture(ctx,false,1);
     const gate=h.task('qa');
-    gate.checks=['python3 -IB check.py','node --test cases.mjs'];
+    gate.checks=['python3 -IB check.py','python3 -IB test.py'];
+    pinChecks([gate],h.s.cwd);
     const q=enter(h,'qa');
     evidence(h,q,{checkIndex:mode==='unrelated'?undefined:0});
     if(mode==='duplicate')evidence(h,q,{checkIndex:0});
@@ -363,15 +380,6 @@ for(const mode of ['unrelated','one-of-two','duplicate','matched']){
     }
   });
 }
-test('saved review in the timeline stays returned after rework',()=>{
-  const h=make([task('a'),qa(['a'])]);worker(h,'a');
-  finish(h,'qa',enter(h,'qa'),{verdict:'return',target:'a'});
-  const v=h.view();
-  assert.equal(v.tasks[1].reviewView.ready,false);
-  assert.equal(v.tasks[1].reviewView.stage,'returned');
-  enter(h,'a','rework',{text:'fix'});
-  assert.equal(h.view().timeline.find(e=>e.agent.id==='qa'&&e.kind==='done').agent.reviewView.stage,'returned');
-});
 test('only unchanged merged copies can be pruned after an explicit preview',ctx=>{
   const {h,files,cwd}=fixture(ctx,false,1);
   const action=(op,args={})=>act(h,op,'first',args);
@@ -428,7 +436,6 @@ function examiner(ctx){
   evidence(h,q);
   return {h,q,t};
 }
-import {createHash as hasher} from 'node:crypto';
 const hashForTest=x=>hasher('sha256').update(x).digest('hex');
 const sample=(source='print(2+2)',expected=4)=>({basis:'toy calculation',source,expected});
 test('case | review cannot approve without executed evidence',ctx=>{
@@ -502,7 +509,7 @@ if(process.env.CASE_OS_TEST==='1'){
 // Original and corrected attempts must remain independently recoverable.
 function fixtureReceipt(t,c,status,meta={}){
   const row=t.probe.cases.find(x=>x.key===c.key);
-  const r={key:c.key,round:t.round,revision:t.snapshot.revision,restricted:true,status,
+  const r={backend,key:c.key,round:t.round,revision:t.snapshot.revision,restricted:true,status,
     ...status==='error'?{exit:1,fixture:{type:'ValueError',line:2}}:{exit:0,actual:status==='match'?row.expected:-42},
     calls:['demo.py:compute'],...meta};
   row.receipt={...r,digest:hashForTest(JSON.stringify(r))};
@@ -614,4 +621,10 @@ if(process.env.CASE_OS_TEST==='1'){
    assert.throws(()=>preview({h,b}));
   });
  }
+}
+ }else if(process.platform!=='win32'){
+  test('write tests need a working system isolation backend',t=>{
+    if(process.env.CASE_OS_TEST==='1')assert.fail(isolationStatus().reason);
+    t.skip(isolationStatus().reason);
+  });
 }

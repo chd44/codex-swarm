@@ -178,3 +178,32 @@ test('the mounted file frame passes only its file name, never the resource URI o
   assert.equal(ack.rendered,data.version);
   assert.equal(invoke('--run',run,'--sidebar-status').rendered,null);
 });
+
+test('3.1.3 task remains visible on a later board, without accepting an unknown build',ctx=>{
+  const {run,read,invoke}=setup(ctx);
+  const file=path.join(run,'state.json'),record=JSON.parse(fs.readFileSync(file));
+  record.state.swarmVersion='3.1.3';
+  record.state.runtime={channel:'release',version:'3.1.3',engineBuild:6,protocol:3,
+    coreId:'f5a54669763be6a7d26f019f3e0311795dfa8b009d363a342b124306319fc9f1'};
+  const marker=path.basename(invoke('--run',run,'--board-link').board_path);
+  fs.writeFileSync(file,JSON.stringify(record));
+  const saved=fs.readFileSync(file);
+  assert.equal(read().status,'ready');
+  assert.equal(read({board:marker}).status,'ready');
+  assert.deepEqual(fs.readFileSync(file),saved);
+  record.state.runtime.coreId='0'.repeat(64);
+  fs.writeFileSync(file,JSON.stringify(record));
+  assert.equal(read({board:marker}).status,'legacy');
+});
+
+test('preserved 3.1 viewer URIs accept only the previously shipped resource names',()=>{
+  const handle=server();
+  for(const legacy of ['board-3-1-0','board-3-1-1','board-3-1-2','link-3-1-2']){
+    const uri='ui://codex-swarm/'+legacy+'.html';
+    const resource=handle('resources/read',{uri}).contents[0];
+    assert.equal(resource.uri,uri);
+    assert.equal(resource.text,bundle(legacy.startsWith('link')));
+  }
+  for(const key of ['board-3-1-9','link-3-1-0','../board-3-1-0','board-3-1-1.html?x=1'])
+    assert.throws(()=>handle('resources/read',{uri:'ui://codex-swarm/'+key+'.html'}));
+});

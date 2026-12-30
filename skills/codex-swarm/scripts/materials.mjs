@@ -6,13 +6,20 @@ import {requirementsFor} from './gates.mjs';
 function need(ok,message){if(!ok)throw Error(message)}
 const ident=x=>typeof x==='string'&&/^[A-Za-z0-9_.-]{1,64}$/.test(x);
 const hash=x=>createHash('sha256').update(x).digest('hex');
+export function validMaterialPath(file){
+  if(typeof file!=='string'||!file||/[\\:\0]/.test(file)||path.isAbsolute(file))return false;
+  return file.split('/').every(x=>x&&!/[. ]$/.test(x)&&!['.git','.codex','work'].includes(x.toLowerCase())&&
+    !/^(?:con|prn|aux|nul|conin\$|conout\$|com[1-9¹²³]|lpt[1-9¹²³]) *(?:\.|$)/i.test(x));
+}
 function read(root,file){
-  need(typeof file==='string'&&file.length>0&&!file.includes('\\')&&!path.isAbsolute(file)&&
-    !file.split('/').some(x=>!x||x==='.'||x==='..'||x==='.git'||x==='.codex'||x==='work'),'材料路径不受支持');
+  need(validMaterialPath(file),'材料路径不受支持');
   const full=path.join(root,file);
-  need(fs.realpathSync(full)===full,'材料路径不能通过符号链接');
+  const original=fs.lstatSync(full,{bigint:true});
+  need(original.isFile()&&fs.realpathSync(full)===full,'材料路径不能通过符号链接');
   const fd=fs.openSync(full,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK);
   try{
+    const opened=fs.fstatSync(fd,{bigint:true});
+    need(original.dev===opened.dev&&original.ino===opened.ino&&fs.realpathSync(full)===full,'材料打开时路径变化');
     const st=fs.fstatSync(fd);
     need(st.isFile()&&st.nlink===1&&st.size<=1048576,'材料需为不超过 1 MiB 的单一普通文件');
     const data=fs.readFileSync(fd);

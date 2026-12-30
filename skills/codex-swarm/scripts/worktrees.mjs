@@ -5,29 +5,113 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 
-function git(cwd,args,{index,input,objects}={}) {
-  const env={...process.env,LC_ALL:'C',GIT_TERMINAL_PROMPT:'0'};
-  for (const key of ['GIT_DIR','GIT_COMMON_DIR','GIT_INDEX_FILE','GIT_WORK_TREE','GIT_OBJECT_DIRECTORY','GIT_ALTERNATE_OBJECT_DIRECTORIES']) delete env[key];
-  if(objects){
-    env.GIT_OBJECT_DIRECTORY=objects;
-    env.GIT_ALTERNATE_OBJECT_DIRECTORIES=JSON.stringify(path.join(common(cwd),'objects'));
+const windows=process.platform==='win32';
+const protectPortableWrites=state=>process.platform!=='darwin'||state.projectReview?.workflow;
+const noHooks=windows?'NUL':'/dev/null';
+const gitPath=file=>windows?file.replaceAll('\\','/'):file;
+const gitRelative=(root,file)=>gitPath(path.relative(root,file));
+const real=file=>fs.realpathSync.native(file);
+
+// Git for Windows prints forward slashes even when Node uses backslashes.
+export function sameWorktreePath(a,b,platform=process.platform){
+  if(platform!=='win32'||typeof a!=='string'||typeof b!=='string')return a===b;
+  const normalize=file=>path.win32.normalize(file).toLowerCase();
+  return normalize(a)===normalize(b);
+}
+const samePath=(a,b)=>sameWorktreePath(a,b);
+const within=(parent,file)=>{
+  const relative=path.relative(parent,file);
+  return !path.isAbsolute(relative)&&relative!=='..'&&!relative.startsWith('..'+path.sep);
+};
+const decodePaths=buffer=>new TextDecoder('utf-8',{fatal:true}).decode(buffer).split('\0').filter(Boolean);
+
+function gitExecutable(env,cwd){
+  if(!windows)return 'git';
+  const searchPath=Object.entries(env).find(([key])=>key.toLowerCase()==='path')?.[1]||'';
+  for(const entry of searchPath.split(path.delimiter)){
+    const folder=entry.replace(/^"|"$/g,'');
+    // Ignore PATH entries that rely on the process or per-drive cwd.
+    if(!/^(?:[a-z]:[\\/]|[\\/]{2}[^\\/])/i.test(folder))continue;
+    const executable=path.join(folder,'git.exe');
+    if(!fs.statSync(executable,{throwIfNoEntry:false})?.isFile())continue;
+    const resolved=real(executable);
+    if(!within(cwd,resolved)&&!samePath(folder,process.cwd()))return resolved;
   }
-  if(objects)env.GIT_OPTIONAL_LOCKS='0';
-  if(index)env.GIT_INDEX_FILE=index;
+  throw Error('未在绝对 PATH 目录找到 Git for Windows');
+}
+
+function git(cwd,args,{index,input,objects}={}) {
+  const env={...process.env,LC_ALL:'C'};
+  for(const key of Object.keys(env))
+    if(/^GIT_/i.test(key)&&key.toUpperCase()!=='GIT_CEILING_DIRECTORIES')delete env[key];
+  // Git for Windows accepts NUL, not the Win32 device path returned by os.devNull.
+  env.GIT_CONFIG_GLOBAL=windows?'NUL':os.devNull;
+  env.GIT_CONFIG_NOSYSTEM='1';
+  env.GIT_TERMINAL_PROMPT='0';
+  env.GIT_OPTIONAL_LOCKS='0';
+  if(objects){
+    env.GIT_OBJECT_DIRECTORY=gitPath(objects);
+    env.GIT_ALTERNATE_OBJECT_DIRECTORIES=JSON.stringify(gitPath(path.join(common(cwd),'objects')));
+  }
+  if(index)env.GIT_INDEX_FILE=gitPath(index);
+  const flags=['--literal-pathspecs','-c','core.hooksPath='+noHooks,'-c','core.fsmonitor=false',
+    '-c','worktree.useRelativePaths=false',...(windows?['-c','core.filemode=false','-c','core.protectNTFS=true']:[]),'-C',gitPath(cwd)];
   try {
-    return execFileSync('git',['--literal-pathspecs','-c','core.hooksPath=/dev/null','-C',cwd,...args],
-      {env,input,stdio:['pipe','pipe','pipe'],maxBuffer:16*1024*1024,timeout:60000});
+    return execFileSync(gitExecutable(env,cwd),[...flags,...args],{env,input,stdio:['pipe','pipe','pipe'],maxBuffer:16*1024*1024,timeout:60000});
   } catch(error) {
-    throw new Error(error.stderr?.toString().trim() || error.message);
+    throw new Error(error.stderr?.toString().trim() || error.message,{cause:error});
   }
 }
-const value=(cwd,args)=>git(cwd,args).toString().trimEnd();
-const common=cwd=>fs.realpathSync(value(cwd,['rev-parse','--path-format=absolute','--git-common-dir']));
+const value=(cwd,args)=>git(cwd,args).toString().replace(/\r?\n$/,'');
+function optionalSetting(cwd,key){
+  try{return value(cwd,['config','--get',key]);}
+  catch(error){if(error.cause?.status!==1||error.cause.stderr?.length)throw error;}
+}
+const common=cwd=>real(value(cwd,['rev-parse','--path-format=absolute','--git-common-dir']));
+const rootOf=cwd=>real(value(cwd,['rev-parse','--show-toplevel']));
+const present=file=>fs.lstatSync(file,{throwIfNoEntry:false});
+const realDirectory=file=>present(file)?.isDirectory()&&samePath(real(file),file);
+
+function worktreeRecord(cwd,dir){
+  return git(cwd,['worktree','list','--porcelain','-z']).toString().split('\0\0')
+    .map(record=>record.split('\0')).find(record=>record[0].startsWith('worktree ')&&samePath(record[0].slice(9),dir));
+}
+
+// Git pathnames always use /. Windows aliases would otherwise allow different
+// Git entries to overwrite each other, or name a device instead of a file.
+export function validateWorktreePaths(names,platform=process.platform){
+  const paths=new Map(), win=platform==='win32';
+  for(const name of names){
+    const parts=name.split('/');
+    if(parts.some(part=>!part||part==='.'||part==='..'||
+       (win&&(/[\x00-\x1f<>:"\\|?*]|[. ]$/u.test(part)||
+        /^(?:CON|PRN|AUX|NUL|COM[0-9¹²³]|LPT[0-9¹²³])(?:\.|$)/i.test(part)))))
+      throw Error('Git 路径无法安全写入：'+name);
+    for(let i=1;i<=parts.length;i++){
+      const prefix=parts.slice(0,i).join('/');
+      const key=prefix.normalize('NFD').toLowerCase();
+      const folder=i<parts.length;
+      const previous=paths.get(key);
+      if(previous&&(previous.prefix!==prefix||previous.folder!==folder||!folder))
+        throw Error('Git 文件或目录路径冲突：'+name);
+      paths.set(key,{prefix,folder});
+    }
+  }
+}
+
+function checkFilterAttributes(dir,files,options={},cached=false){
+  if(!files.length)return;
+  const attributes=decodePaths(git(dir,['check-attr',...(cached?['--cached']:[]),'-z','--stdin','filter'],
+    {...options,input:Buffer.from(files.join('\0')+'\0')}));
+  for(let i=0;i<attributes.length;i+=3)
+    if(!['unspecified','unset'].includes(attributes[i+2]))throw Error('工作树含需要外部 Git 滤镜的路径：'+attributes[i]);
+}
+
 function location(state,t,create=true) {
   if(!/^[a-zA-Z0-9_-]+$/.test(t.id) || !state.runDir)throw Error('工作树运行目录或编号无效');
-  const parent=path.join(fs.realpathSync(state.runDir),'worktrees');
+  const parent=path.join(real(state.runDir),'worktrees');
   if(create)fs.mkdirSync(parent,{recursive:true});
-  if(fs.realpathSync(parent)!==parent)throw Error('工作树目录不能是符号链接');
+  if(!realDirectory(parent))throw Error('工作树目录不能是符号链接');
   return path.join(parent,t.id);
 }
 // A locked project uses a separate bare registry per writer. Git still
@@ -35,18 +119,18 @@ function location(state,t,create=true) {
 // registration, reference or loose object. Its object database is read only.
 const registryPath=dir=>dir+'.admin';
 function sourceObjects(state){
-  const objects=fs.realpathSync(path.join(common(state.cwd),'objects'));
+  const objects=gitPath(real(path.join(common(state.cwd),'objects')));
   if(/[\r\n]/.test(objects))throw Error('原对象库路径无法作为只读基线');
   return objects+'\n';
 }
 function registryDigest(dir){
   const root=registryPath(dir);
-  if(fs.realpathSync(root)!==root||!fs.lstatSync(root).isDirectory()||
+  if(!realDirectory(root)||
      fs.lstatSync(path.join(root,'.git'),{throwIfNoEntry:false}))throw Error('工作树管理目录已变化');
   const links=path.join(root,'worktrees');
   const registered=fs.lstatSync(links,{throwIfNoEntry:false});
-  if(registered&&(!registered.isDirectory()||fs.realpathSync(links)!==links||
-     fs.readdirSync(links).some(id=>id!==path.basename(dir))))throw Error('工作树管理登记已变化');
+  if(registered&&(!realDirectory(links)||
+     fs.readdirSync(links).some(id=>!samePath(id,path.basename(dir)))))throw Error('工作树管理登记已变化');
   return snapshotDigest(root,new Set([links]));
 }
 function ownerRepository(state,t,dir){
@@ -60,9 +144,27 @@ function ownerRepository(state,t,dir){
     throw Error('独立工作树管理目录或来源已变化');
   return repo;
 }
+function checkBaseAttributes(repo,dir,base,names){
+  const check=fs.mkdtempSync(path.join(path.dirname(dir),'attributes-'));
+  try{
+    const options={index:path.join(check,'index')};
+    git(repo,['read-tree',base],options);
+    checkFilterAttributes(repo,names,options,true);
+  }finally{fs.rmSync(check,{recursive:true,force:true});}
+}
 function addDetached(state,dir,base){
+  const names=[];
+  if(protectPortableWrites(state)){
+    const baseFiles=decodePaths(git(state.cwd,['ls-tree','-r','--full-tree','-z',base]));
+    for(const entry of baseFiles){
+      if(windows&&!/^(?:100644|100755) blob /.test(entry))throw Error('Windows 工作树暂不支持 Git 链接或子模块');
+      names.push(entry.slice(entry.indexOf('\t')+1));
+    }
+    if(windows)validateWorktreePaths(names);
+  }
   if(!state.projectReview?.workflow){
-    git(state.cwd,['worktree','add','--detach',dir,base]);return {path:dir,base};
+    if(protectPortableWrites(state))checkBaseAttributes(state.cwd,dir,base,names);
+    git(state.cwd,['worktree','add','--detach',gitPath(dir),base]);return {path:dir,base};
   }
   const repo=registryPath(dir);
   const format=value(state.cwd,['rev-parse','--show-object-format']);
@@ -72,8 +174,14 @@ function addDetached(state,dir,base){
   try{
     git(repo,['init','--bare','--quiet','--template=','--object-format='+format,'.']);
     fs.writeFileSync(path.join(repo,'objects/info/alternates'),alternate,{flag:'wx',mode:0o600});
+    for(const key of ['core.autocrlf','core.eol']){
+      const setting=optionalSetting(state.cwd,key);
+      if(setting)git(repo,['config','--local',key,setting]);
+    }
+    if(windows)git(repo,['config','--local','core.filemode','false']);
+    checkBaseAttributes(repo,dir,base,names);
     const registry=registryDigest(dir);
-    git(repo,['worktree','add','--detach',dir,base]);
+    git(repo,['worktree','add','--detach',gitPath(dir),base]);
     return {path:dir,base,registry};
   }catch(error){
     // Never orphan an existing checkout if Git failed after registering it.
@@ -86,10 +194,17 @@ function verified(state,t) {
   if(!t.worktree || state.mode!=='workspace-write')throw Error('没有可管理的工作树');
   const dir=location(state,t,false);
   const repo=ownerRepository(state,t,dir);
-  if(dir!==t.worktree.path || fs.realpathSync(dir)!==dir ||
-    fs.realpathSync(value(dir,['rev-parse','--show-toplevel']))!==dir ||
-    common(dir)!==common(repo) ||
-    !git(repo,['worktree','list','--porcelain','-z']).toString().split('\0').includes('worktree '+dir))
+  const pointer=path.join(dir,'.git');
+  if(!samePath(dir,t.worktree.path)||!realDirectory(dir)||!present(pointer)?.isFile())
+    throw Error('工作树或 Git 路径已变化');
+  if(t.worktree.registry){
+    const metadata=path.join(repo,'worktrees',t.id);
+    const target=/^gitdir: ([^\r\n]+)\r?\n$/.exec(fs.readFileSync(pointer,'utf8'))?.[1];
+    if(!target||!realDirectory(metadata)||!samePath(path.resolve(dir,target),metadata)||
+      fs.readdirSync(metadata).some(name=>present(path.join(metadata,name))?.isSymbolicLink()))
+      throw Error('工作树 Git 登记指针已变化');
+  }
+  if(!samePath(rootOf(dir),dir)||!samePath(common(dir),common(repo))||!worktreeRecord(repo,dir))
     throw Error('工作树路径或 Git 登记已变化，请检查后再操作');
   return dir;
 }
@@ -103,15 +218,19 @@ export function registryEvidence(s,t){
     return createHash('sha256').update(st.dev+':'+st.ino).digest('hex');
   };
   const directoryId=info(common(dir)),sourceId=info(common(s.cwd));
-  const root=fs.realpathSync(value(s.cwd,['rev-parse','--show-toplevel']));
+  const root=rootOf(s.cwd);
   const workspace=path.join(dir,path.relative(root,fs.realpathSync(s.cwd)));
-  if(!t.worktree.registry||directoryId===sourceId||fs.realpathSync(workspace)!==workspace)
+  if(!t.worktree.registry||directoryId===sourceId||!realDirectory(workspace))
     throw Error('工作树登记未独立');
   return {owner:t.id,directoryId,sourceId,workspaceId:createHash('sha256').update(workspace).digest('hex')};
 }
 export function verifyParallelBase(state){
   const expected=state.routing?.parallelBase;
   if(!expected)return;
+  if(protectPortableWrites(state)){
+    const root=rootOf(state.cwd);
+    checkFilterAttributes(root,decodePaths(git(root,['ls-files','--cached','-z'])));
+  }
   if(value(state.cwd,['rev-parse','--verify','HEAD^{commit}'])!==expected||
      value(state.cwd,['--no-optional-locks','--no-literal-pathspecs','status','--porcelain','--untracked-files=normal','--','.',':(exclude)work/codex-swarm']))
     throw Error('并行基线已变化，请重新确认分工');
@@ -133,7 +252,7 @@ export function taskCwd(state,t) {
     verifyParallelBase(state);
     dir=location(state,t);
     const base=value(root,['rev-parse','--verify','HEAD^{commit}']);
-    if(fs.existsSync(dir))throw Error('工作树目标目录已存在，请先检查');
+    if(present(dir)||(state.projectReview?.workflow&&present(registryPath(dir))))throw Error('工作树目标目录已存在，请先检查');
     t.worktree=addDetached(state,dir,base);
   }
   // An untracked workspace directory may not exist at HEAD. Never follow a
@@ -143,7 +262,7 @@ export function taskCwd(state,t) {
       if(name==='..')throw Error('工作目录超出 Git 根目录');
       dir=path.join(dir,name);
       try{fs.mkdirSync(dir);}catch(e){if(e.code!=='EEXIST')throw e;}
-      if(!fs.lstatSync(dir).isDirectory())throw Error('工作树子路径不是目录：'+name);
+      if(!realDirectory(dir))throw Error('工作树子路径不是目录：'+name);
     }
     return dir;
   } catch(error) {
@@ -167,12 +286,26 @@ function review(state,t,filesOnly=false,preview=false,consume=null) {
   try {
     const options=scratchIndex(tmp,preview||state.projectReview?.workflow);
     git(dir,['read-tree','HEAD'],options);
+    const candidates=protectPortableWrites(state)?
+      [...new Set(decodePaths(git(dir,['ls-files','--cached','--others','--exclude-standard','-z'],options)))]:[];
+    if(protectPortableWrites(state))checkFilterAttributes(dir,candidates,options);
+    if(windows){
+      validateWorktreePaths(candidates);
+      for(const name of candidates){
+        const file=path.join(dir,name);
+        const existing=present(file);
+        if((existing&&!existing.isFile())||gitRelative(dir,canonicalTarget(file))!==name)
+          throw Error('Windows 工作树含链接、重解析点或路径大小写冲突：'+name);
+      }
+    }
     git(dir,['add','-A','--','.'],options);
     const tree=git(dir,['write-tree'],options).toString().trim();
     const base=t.worktree.appliedTree || t.worktree.base;
     const args=['diff','--no-ext-diff','--no-textconv','--no-renames',base,tree];
     const names=git(dir,[...args,'--name-only','-z','--'],options);
-    const files=new TextDecoder('utf-8',{fatal:true}).decode(names).split('\0').filter(Boolean);
+    const files=decodePaths(names);
+    validateWorktreePaths(files);
+    if(windows)validateWorktreePaths(decodePaths(git(dir,['ls-tree','-rz','--name-only',tree],options)));
     if(filesOnly)return files.length;
     const patch=git(dir,[...args,'--binary','--full-index','--src-prefix=a/','--dst-prefix=b/','--'],options);
     const revision=createHash('sha256').update(base).update(tree).update(patch).digest('hex');
@@ -198,21 +331,18 @@ export function makeSnapshot(state,source,expectedRevision) {
 // Compose independent deltas in a private Git index. Neither the working
 // directories nor their actual indexes are used as the integration target.
 export function jointSnapshot(state,sources){
-  const parts=[],patches=[],files=[],seen=new Set();
+  const parts=[],patches=[],files=[];
   let base;
   for(const source of sources){
     const part=review(state,source);
     if(source.worktree.appliedTree||base&&base!==part.base)throw Error('联合验收需要同一基线下尚未合回的改动');
     if(!part.files.length)throw Error('@'+source.id+' 暂无实际改动可验收');
     base=part.base;
-    for(const file of part.files){
-      const key=file.normalize('NFD').toLowerCase();
-      if(seen.has(key))throw Error('联合验收遇到文件冲突：'+file);
-      seen.add(key);files.push(file);
-    }
+    files.push(...part.files);
     patches.push(part.patch);
     parts.push({id:source.id,revision:part.revision,tree:part.tree,files:part.files});
   }
+  validateWorktreePaths(files);
   const dir=sources[0].worktree.path;
   return compose(state,dir,base,patches,(tree,options)=>{
     const revision=createHash('sha256').update(JSON.stringify([base,parts,tree])).digest('hex');
@@ -240,7 +370,7 @@ function compose(state,dir,base,patches,consume,publish=false){
 // files. The snapshot and provenance are checked again at final review.
 function jointPatch(s,dir,base,tree,options){
   if(![base,tree].every(x=>/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(x)))throw Error('联合基线标识无效');
-  const sub=path.relative(fs.realpathSync(value(s.cwd,['rev-parse','--show-toplevel'])),fs.realpathSync(s.cwd));
+  const sub=gitRelative(rootOf(s.cwd),real(s.cwd));
   return git(dir,['diff','--no-ext-diff','--no-textconv','--no-color','--no-renames',
     '--full-index','--src-prefix=a/','--dst-prefix=b/',...(sub?['--relative='+sub]:[]),base,tree,'--',sub||'.'],options);
 }
@@ -312,7 +442,7 @@ export function checkJoint(state,task,seen=new Map()){
       continue;
     }
     if(w.worktree.appliedTree===p.tree&&delta.tree===p.tree){
-      const root=fs.realpathSync(value(state.cwd,['rev-parse','--show-toplevel']));
+      const root=rootOf(state.cwd);
       if(state.projectReview?.workflow){
         const original=review(state,{...w,worktree:{...w.worktree,appliedTree:undefined}});
         if(original.revision!==p.revision||original.tree!==p.tree)throw Error('已合回差异与原快照不符');
@@ -332,21 +462,36 @@ export function checkJoint(state,task,seen=new Map()){
   return bytes;
 }
 function exportSnapshot(state,dir,{revision,tree,files},objects){
-  const root=fs.realpathSync(value(state.cwd,['rev-parse','--show-toplevel']));
-  const sub=path.relative(root,fs.realpathSync(state.cwd));
+  const root=rootOf(state.cwd);
+  const sub=gitRelative(root,real(state.cwd));
   if(sub&&files.some(f=>!f.startsWith(sub+'/')))throw Error('快照含授权目录之外的改动');
-  const base=fs.realpathSync(state.runDir);
+  const base=real(state.runDir);
   const dest=fs.mkdtempSync(path.join(base,'snapshot-'));
   const tmp=fs.mkdtempSync(path.join(base,'snapshot-index-'));
   try{
     const options={index:path.join(tmp,'index'),objects};
-    const subtree=sub?tree+':'+sub:tree;
-    git(dir,['read-tree',subtree],options);
-    const entries=git(dir,['ls-files','--stage','-z'],options).toString().split('\0').filter(Boolean);
-    if(entries.some(e=>!/^1(?:00644|00755|20000) /.test(e)))throw Error('快照暂不支持子模块');
+    git(dir,['read-tree',tree],options);
+    const entries=decodePaths(git(dir,['ls-files','--stage','-z'],options)).map(entry=>{
+      const tab=entry.indexOf('\t');
+      return {mode:entry.slice(0,entry.indexOf(' ')),name:entry.slice(tab+1)};
+    }).filter(entry=>!sub||entry.name.startsWith(sub+'/'));
+    if(!entries.length||entries.some(({mode})=>!(windows?/^100(?:644|755)$/:/^1(?:00644|00755|20000)$/).test(mode)))
+      throw Error('快照为空或含当前系统无法安全导出的链接或子模块');
+    const names=entries.map(entry=>entry.name);
+    if(windows)validateWorktreePaths(names);
+    if(sub){
+      // Checkout at the original repository-relative path so scoped Git
+      // attributes still select the correct working-tree representation.
+      const checkout=path.join(tmp,'export');
+      git(dir,['checkout-index','-z','--stdin','--prefix='+gitPath(checkout)+'/'],
+        {...options,input:Buffer.from(names.join('\0')+'\0')});
+      fs.rmdirSync(dest);
+      fs.renameSync(path.join(checkout,sub),dest);
+    }else{
+      git(dir,['checkout-index','--all','--prefix='+gitPath(dest)+'/'],options);
+    }
     // The original repository may enclose runDir. Stop git discovery at the export.
     git(dest,['init','--quiet','--template=']);
-    git(dir,['checkout-index','--all','--prefix='+dest+path.sep],options);
     const digest=snapshotDigest(dest);
     return {key:path.basename(dest),revision,digest,...(objects?{storage:privateStorage}:{}),files:files.map(f=>sub?f.slice(sub.length+1):f)};
   }catch(e){
@@ -359,7 +504,7 @@ function exportSnapshot(state,dir,{revision,tree,files},objects){
 // a second copy of a large export in the panel or its storage worker.
 function hashFile(digest,file,size){
   const buffer=Buffer.allocUnsafe(Math.min(size+1,65536));
-  const fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW);
+  const fd=fs.openSync(file,fs.constants.O_RDONLY|(fs.constants.O_NOFOLLOW??0));
   try{
     let n;
     while((n=fs.readSync(fd,buffer,0,buffer.length,null)))digest.update(buffer.subarray(0,n));
@@ -372,15 +517,15 @@ function snapshotDigest(root,exclude=null) {
       const file=path.join(dir,name),st=fs.lstatSync(file);
       if(exclude?.has(file)||name==='.git'&&dir===root&&(exclude||st.isDirectory()))continue;
       hash.update(JSON.stringify([path.relative(root,file),st.mode,st.isFile()?st.size:null]));
-      if(st.isDirectory())scan(file);
-      else if(st.isSymbolicLink()){
+      if(st.isDirectory()&&realDirectory(file))scan(file);
+      else if(st.isSymbolicLink()&&!windows){
         const link=fs.readlinkSync(file);
         let target;
         try{target=fs.realpathSync(file);}catch{throw Error('快照含无效链接');}
         if(path.isAbsolute(link)||!within(root,path.resolve(dir,link))||!within(root,target)||within(path.join(root,'.git'),target))
           throw Error('快照链接超出验收目录');
         hash.update(JSON.stringify(link));
-      }else if(st.isFile())hashFile(hash,file,st.size);
+      }else if(st.isFile()&&samePath(real(file),file))hashFile(hash,file,st.size);
       else throw Error('快照含不支持的文件');
     }
   }
@@ -394,20 +539,19 @@ export function snapshotCwd(state,t) {
     throw Error('验收快照不可用，请重新验收');
   if(state.projectReview?.workflow&&snap.storage!==privateStorage)
     throw Error('缺少审查快照的独立索引和对象库记录，请重新验收');
-  const dir=path.join(fs.realpathSync(state.runDir),snap.key);
-  if(!fs.existsSync(dir)||fs.realpathSync(dir)!==dir||!fs.lstatSync(path.join(dir,'.git'),{throwIfNoEntry:false})?.isDirectory()||
+  const dir=path.join(real(state.runDir),snap.key);
+  if(!realDirectory(dir)||!realDirectory(path.join(dir,'.git'))||
      snapshotDigest(dir)!==snap.digest)throw Error('快照缺失或已变化，请重新验收');
   return dir;
 }
 
 // Resolve existing directory components even when the leaf is a new file.
 function canonicalTarget(file){
-  if(fs.existsSync(file))return fs.realpathSync.native(file);
+  if(present(file))return real(file);
   const parent=path.dirname(file);
   if(parent===file)return file;
   return path.join(canonicalTarget(parent),path.basename(file));
 }
-const within=(parent,file)=>file===parent || file.startsWith(parent+path.sep);
 // Directory identity also covers case and normalization aliases on macOS filesystems.
 function hasAncestor(file,identity){
   for(let p=file;;p=path.dirname(p)){
@@ -422,7 +566,7 @@ function baselineRef(state,t){
 }
 export function restoreCleanWorkspace(state,t,tree){
   const dir=location(state,t);
-  if(tree.path!==dir||fs.existsSync(dir))throw Error('恢复目标已变化');
+  if(!samePath(tree.path,dir)||present(dir)||present(registryPath(dir)))throw Error('恢复目标已变化');
   t.worktree={...tree,...addDetached(state,dir,tree.base)};
   if(tree.appliedTree)git(state.cwd,['update-ref',baselineRef(state,t),tree.appliedTree]);
 }
@@ -431,14 +575,18 @@ export function applyWorktree(state,t,revision) {
   if(!revision || change.revision!==revision)
     throw Object.assign(Error('改动已变化，请重新查看 Diff'),{code:'REVISION_CHANGED'});
   if(!change.files.length)throw Error('没有待合回的改动');
-  const root=fs.realpathSync(value(state.cwd,['rev-parse','--show-toplevel']));
+  const root=rootOf(state.cwd);
   const run=fs.realpathSync.native(state.runDir);
   const workspace=fs.realpathSync.native(state.cwd);
   const runIdentity=fs.statSync(run);
   for(const file of change.files){
     const leaf=path.join(root,file);
-    const target=path.join(canonicalTarget(path.dirname(leaf)),path.basename(leaf));
+    const parent=path.dirname(leaf);
+    const target=path.join(canonicalTarget(parent),path.basename(leaf));
     const resolved=canonicalTarget(leaf);
+    if(!samePath(parent,path.dirname(target))||present(leaf)?.isSymbolicLink()||!samePath(leaf,resolved)||
+       (windows&&gitRelative(root,resolved)!==file))
+      throw Error('改动路径经过链接或重解析点');
     if(!within(workspace,target)||!within(workspace,resolved))throw Error('改动超出授权工作目录');
     const targetIdentity=fs.statSync(resolved,{throwIfNoEntry:false});
     if(within(target,run)||within(run,target)||hasAncestor(resolved,runIdentity)||
@@ -446,6 +594,7 @@ export function applyWorktree(state,t,revision) {
       throw Error('改动涉及蜂群运行目录');
   }
   // Refuse changes to touched paths in the user's index or checkout since our baseline.
+  if(protectPortableWrites(state))checkFilterAttributes(root,change.files);
   const paths=['--',...change.files];
   const tmp=fs.mkdtempSync(path.join(state.runDir,'compare-'));
   try {
@@ -459,6 +608,8 @@ export function applyWorktree(state,t,revision) {
   } finally { fs.rmSync(tmp,{recursive:true,force:true}); }
   if(/(^|\n)(?:old mode|new mode|new file mode|deleted file mode) 160000|^index .* 160000$/m.test(change.patch.toString()))
     throw Error('子模块改动须单独审阅合并');
+  if(process.platform!=='darwin'&&/^((?:old mode|new mode|new file mode|deleted file mode) 120000|index .* 120000)$/m.test(change.patch.toString()))
+    throw Error('链接改动须单独审阅合并');
   git(root,['apply','--check','--binary','--whitespace=nowarn','-'],{input:change.patch});
   // Only an explicitly requested, validated application may materialize
   // reviewed objects in the repository for its persistent baseline ref.
@@ -479,23 +630,47 @@ export function applyWorktree(state,t,revision) {
 // contents match our recorded Git tree and that every delivered path still
 // matches in the main workspace. This check must not run git add, change an
 // index, apply filters, or treat ignored files as expendable.
-function matchesBlob(file,entry){
+function matchesBlob(file,entry,root,name){
   const s=fs.lstatSync(file,{throwIfNoEntry:false});
   if(!entry)return !s;
-  if(!s?.isFile()||s.nlink!==1||fs.realpathSync(file)!==file||
-     !!(s.mode&0o100)!==(entry.mode==='100755'))return false;
+  if(!s?.isFile()||s.nlink!==1||!samePath(real(file),file)||
+     (!windows&&!!(s.mode&0o100)!==(entry.mode==='100755')))return false;
   const digest=createHash(entry.oid.length===64?'sha256':'sha1');
   digest.update('blob '+s.size+'\0');
   hashFile(digest,file,s.size);
-  return digest.digest('hex')===entry.oid;
+  if(digest.digest('hex')===entry.oid)return true;
+  // A checkout may store CRLF while the reviewed Git blob stores LF.
+  // Hash this conversion ourselves so verification never invokes clean filters.
+  const attrs=decodePaths(git(root,['check-attr','-z','text','eol','--',name]));
+  const text=attrs[2],eol=attrs[5];
+  if(text==='unset'||eol==='lf')return false;
+  if(eol!=='crlf'&&optionalSetting(root,'core.autocrlf')!=='true'){
+    const coreEol=optionalSetting(root,'core.eol');
+    if(!['set','auto'].includes(text)||!(coreEol==='crlf'||windows&&(!coreEol||coreEol==='native')))return false;
+  }
+  // The blob digest includes its length. Count conversions before hashing.
+  const run=sink=>{
+    let previousCR='';
+    hashFile({update(chunk){
+      const bytes=previousCR+chunk.toString('latin1');
+      previousCR=bytes.endsWith('\r')?'\r':'';
+      sink(previousCR?bytes.slice(0,-1).replaceAll('\r\n','\n'):bytes.replaceAll('\r\n','\n'));
+    }},file,s.size);
+    if(previousCR)sink(previousCR);
+  };
+  let size=0;
+  run(chunk=>{size+=chunk.length;});
+  if(size===s.size)return false;
+  const normalized=createHash(entry.oid.length===64?'sha256':'sha1').update('blob '+size+'\0');
+  run(chunk=>normalized.update(chunk,'latin1'));
+  return normalized.digest('hex')===entry.oid;
 }
 export function verifyStorageTree(state,t){
   const dir=verified(state,t),{base,appliedTree}=t.worktree;
   const check=ok=>{if(!ok)throw Error('工作树或已合回的内容已变化');};
   const oid=id=>typeof id==='string'&&/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(id);
-  const decode=buffer=>new TextDecoder('utf-8',{fatal:true}).decode(buffer).split('\0').filter(Boolean);
-  const records=git(ownerRepository(state,t,dir),['worktree','list','--porcelain','-z']).toString().split('\0\0');
-  const registration=records.find(r=>r.startsWith('worktree '+dir+'\0'))?.split('\0');
+  const decode=decodePaths;
+  const registration=worktreeRecord(ownerRepository(state,t,dir),dir);
   check(oid(base)&&registration?.includes('HEAD '+base)&&registration.includes('detached')&&
     !registration.some(s=>s.startsWith('locked'))&&!git(dir,['diff','--cached','--name-only','-z','--']).length);
   if(appliedTree)check(oid(appliedTree)&&value(state.cwd,['rev-parse','--verify',baselineRef(state,t)])===appliedTree);
@@ -506,22 +681,22 @@ export function verifyStorageTree(state,t){
     entries.set(m[3],{mode:m[1],oid:m[2]});
   }
   if(appliedTree){
-    const root=fs.realpathSync(value(state.cwd,['rev-parse','--show-toplevel']));
+    const root=rootOf(state.cwd);
     const files=decode(git(dir,['diff','--no-ext-diff','--no-textconv','--no-renames',
       '--name-only','-z',base,appliedTree,'--']));
     for(const name of files){
       const file=path.join(root,name);
       check(within(state.cwd,file)&&!within(path.join(state.cwd,'work','codex-swarm'),file)&&
-        canonicalTarget(path.dirname(file))===path.dirname(file)&&matchesBlob(file,entries.get(name)));
+        samePath(canonicalTarget(path.dirname(file)),path.dirname(file))&&matchesBlob(file,entries.get(name),root,name));
     }
   }
   function scan(folder){
     for(const name of fs.readdirSync(folder)){
       if(folder===dir&&name==='.git')continue;
-      const file=path.join(folder,name),rel=path.relative(dir,file);
-      if(fs.lstatSync(file).isDirectory())scan(file);
+      const file=path.join(folder,name),rel=gitRelative(dir,file);
+      if(realDirectory(file))scan(file);
       else{
-        check(entries.has(rel)&&matchesBlob(file,entries.get(rel)));
+        check(entries.has(rel)&&matchesBlob(file,entries.get(rel),dir,rel));
         entries.delete(rel);
       }
     }
@@ -546,7 +721,7 @@ export function discardWorktree(state,t,force=false) {
   const dir=verified(state,t);
   if(!force)requireClean(state,t);
   const repo=ownerRepository(state,t,dir);
-  git(repo,['worktree','remove',...(force?['--force']:[]),dir]);
+  git(repo,['worktree','remove',...(force?['--force']:[]),gitPath(dir)]);
   if(t.worktree.registry){
     if(registryDigest(dir)!==t.worktree.registry||
        fs.existsSync(path.join(repo,'worktrees'))&&fs.readdirSync(path.join(repo,'worktrees')).length)
@@ -597,9 +772,9 @@ export function projectDiff(s,t){
 export function appliedSources(s){
   const map=new Map();
   for(const t of s.tasks)if(t.worktree?.appliedTree){
-    const root=fs.realpathSync(value(s.cwd,['rev-parse','--show-toplevel']));
+    const root=rootOf(s.cwd);
     for(const name of projectDiff(s,t).files){
-      const rel=path.relative(fs.realpathSync(s.cwd),path.join(root,name));
+      const rel=gitRelative(real(s.cwd),path.join(root,name));
       if(!s.projectReview.files.includes(rel))continue;
       if(map.has(rel))throw Error('已合回的工作树存在交叠');
       map.set(rel,git(root,['show',t.worktree.base+':'+name]));
@@ -613,8 +788,8 @@ export function projectOwnership(s,t,patch){
   const dir=verified(s,t);
   if(value(dir,['rev-parse','HEAD'])!==t.worktree.base||git(dir,['branch','--show-current']).length)
     throw Error('工作树已切换或提交，禁止沿用原交付');
-  const root=fs.realpathSync(value(s.cwd,['rev-parse','--show-toplevel']));
-  const files=patch.files.map(file=>path.relative(fs.realpathSync(s.cwd),path.join(root,file)));
+  const root=rootOf(s.cwd);
+  const files=patch.files.map(file=>gitRelative(real(s.cwd),path.join(root,file)));
   if(files.some(file=>file==='..'||file.startsWith('../')||path.isAbsolute(file)))throw Error('交付超出授权目录');
   return {member:t.id,base:t.worktree.base,revision:patch.revision,files,headUnchanged:true};
 }

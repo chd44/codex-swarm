@@ -71,7 +71,7 @@ with tempfile.TemporaryDirectory(dir=D/'work',prefix='e2e ') as tmp:
             assert op('guard','qa',fail=True)
         result=op('deliver','qa',actor=w[1],text='checked',verdict='pass',fail=not good)
         if not good:
-            assert '检查' in result
+            assert '检查' in result, (variant,result)
             errors.append(variant)
             op('deliver','qa',actor=w[1],text='blocked',verdict='blocked')
         event(w,'task_complete')

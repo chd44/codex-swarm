@@ -901,9 +901,9 @@ function hiveRender(){
   const routes=beat&&beat.first!==beat.last?flightPaths(data,beat.first,i,tracking):[];
   const group=routes.length>1?routes.map(p=>handle(p.from)+' → '+handle(p.to)).join('　'):'';
   $('graph').classList.toggle('history',!live);
-  $('liveState').textContent=unknown?'待同步':live?'实时':'历史画面';
+  $('liveState').textContent=unknown?'待同步':live?(archive?'最终状态':'实时'):'历史画面';
   $('liveState').className='liveState '+(live&&!unknown?'isLive':'isHistory');
-  $('liveNote').textContent=unknown?'当前状态待确认。':live?'显示当前状态，新记录会自动出现。':'只显示 '+(e?timeLabel(e.at):'')+' 之前发生的事。';
+  $('liveNote').textContent=unknown?'当前状态待确认。':live?(archive?'展示存档时的任务状态。':'显示当前状态，新记录会自动出现。'):'只显示 '+(e?timeLabel(e.at):'')+' 之前发生的事。';
   $('eventLabel').textContent=e?(unknown?'上次记录 · ':'')+(group?routes.length+' 组同步 · ':'')+(eventLabel(e)||'动态'):'等待记录';
   $('stamp').textContent=e?(unknown?'记录时间 · ':'')+'第 '+(position+1)+' / '+steps.length+' 步　'+timeLabel(e.at):'';
   $('caption').textContent=group||(e?describe(e,bees):'任务开始后可以逐步复盘。');
@@ -912,7 +912,7 @@ function hiveRender(){
   $('play').textContent=playing?'Ⅱ':'▶';$('play').ariaLabel=playing?'暂停复盘':'播放复盘';
   $('play').disabled=!steps.length;$('export').disabled=!steps.length||exporting;
   $('first').disabled=position<=0;$('prev').disabled=position<=0;$('next').disabled=position>=steps.length-1;$('scrub').disabled=!data.length;
-  $('live').textContent=syncLost()?'回到上次记录':'回到实时';
+  $('live').textContent=archive?'回到最后一步':syncLost()?'回到上次记录':'回到实时';
   $('live').disabled=live;
 }
 

@@ -1,13 +1,10 @@
 // The reviewer commits an expectation before seeing the result. Only the
 // owner can start the fixed, confined interpreter. No shell or project writes.
 import {createHash,randomUUID} from 'node:crypto';
-import {spawnSync} from 'node:child_process';
+import {backend,runRestricted} from './isolation.mjs';
 import {isDeepStrictEqual} from 'node:util';
-import {isAbsolute} from 'node:path';
-import {fileURLToPath} from 'node:url';
 import {snapshotCwd} from './worktrees.mjs';
 import {checkGuard} from './guard.mjs';
-const runner=fileURLToPath(new URL('restricted.py',import.meta.url));
 const hash=x=>createHash('sha256').update(x).digest('hex');
 const key=(t,c)=>hash(JSON.stringify([t.id,t.thread,t.turn,t.round,t.snapshot.revision,t.snapshot.digest,c.basis,c.expected,c.source,c.replaces??null]));
 const bounded=(s,n)=>typeof s==='string'&&s.trim()&&!s.includes('\0')&&Buffer.byteLength(s)<=n;
@@ -52,17 +49,14 @@ export function result(h,t,c){
 export function execute(h,t,c){
   const row=lookup(h,t,c);
   if(row.receipt)throw Error('反例已执行');
-  const cwd=snapshotCwd(h.s,t),exe=process.env.SWARM_GUARD_PYTHON;
-  if(process.platform!=='darwin'||!isAbsolute(exe||''))throw Error('无系统只读入口，禁止降级');
+  const cwd=snapshotCwd(h.s,t);
   const now=Date.now();
-  const r=spawnSync(exe,['-IBS',runner,'--case',hash(row.source)],{
-    cwd,input:row.source,encoding:'utf8',maxBuffer:32768,timeout:10000,killSignal:'SIGKILL',
-    env:{LANG:'en_US.UTF-8',PATH:'/usr/bin:/bin'},stdio:['pipe','pipe','pipe','pipe']});
+  const r=runRestricted(cwd,'--case',hash(row.source),row.source);
   snapshotCwd(h.s,t);
-  const marker='restricted-v1\n',restricted=r.stdout?.startsWith(marker)===true;
-  const receipt={key:row.key,round:t.round,revision:t.snapshot.revision,restricted,
+  const {restricted}=r;
+  const receipt={backend,key:row.key,round:t.round,revision:t.snapshot.revision,restricted,
     elapsedMs:Date.now()-now,status:'error',exit:r.status,signal:r.signal||null};
-  const output=(r.stdout||'').slice(marker.length).trim();
+  const output=(r.stdout||'').trim();
   if(restricted&&!r.error&&!r.signal&&r.status===0&&bounded(output,4096)){
     try{
       const actual=JSON.parse(output);
@@ -74,7 +68,7 @@ export function execute(h,t,c){
   if(receipt.status==='error')receipt.detail=(r.error?.code||r.signal||r.stderr||'invalid output').slice(-400);
   if(restricted&&!r.error&&!r.signal){
     try{
-      const meta=JSON.parse(r.output[3]);
+      const meta=r.meta;
       if(Array.isArray(meta.calls)&&meta.calls.every(x=>typeof x==='string')){
         receipt.calls=meta.calls;
         if(r.status===1&&!output&&meta.fixture)receipt.fixture=meta.fixture;
@@ -95,7 +89,7 @@ function fresh(h,t){
 }
 function valid(t,row){
   const {digest,...r}=row?.receipt||{};
-  return !!row&&key(t,row)===row.key&&r.key===row.key&&r.restricted===true&&
+  return !!row&&key(t,row)===row.key&&r.key===row.key&&r.restricted===true&&r.backend===backend&&
     r.revision===t.snapshot.revision&&r.round===t.round&&!r.signal&&digest===seal(r);
 }
 function eligible(t,row){

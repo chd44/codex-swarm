@@ -1,10 +1,9 @@
-"""One pinned Python check or precommitted counterexample, under a macOS read-only kernel policy. No fallback."""
+"""One pinned Python check or precommitted counterexample, under native OS restrictions. No fallback."""
 import ctypes
 import hashlib
 import json
 import os
 from pathlib import Path
-import resource
 import runpy
 import stat
 import sys
@@ -12,7 +11,10 @@ import traceback
 
 
 def confine(root):
-    if sys.platform != 'darwin' or not sys.flags.isolated or not sys.flags.no_site:
+    if sys.platform == 'linux':
+        helper = Path(__file__).resolve().with_name('linux_guard.py')
+        return runpy.run_path(str(helper))['confine'](root)
+    if sys.platform != 'darwin':
         raise RuntimeError('restricted interpreter required')
     lib = ctypes.CDLL('/usr/lib/libsandbox.1.dylib', use_errno=True)
     enter = lib.sandbox_init
@@ -64,10 +66,46 @@ def run_case(source, root):
             os.write(3,data)
 
 
+def probe(root):
+    # No project code participates in this check. Only use our own fixture.
+    import socket
+    def network():
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as channel:
+            channel.bind(('127.0.0.1', 0))
+    confine(root)
+    if (root / 'visible').read_bytes() != b'readable':
+        raise RuntimeError('snapshot unreadable')
+    attempts = [
+        lambda: (root / 'visible').open('r+b'),
+        lambda: (root.parent / 'outside').read_bytes(),
+        lambda: (root / '.git' / 'config').read_bytes(),
+        network,
+        lambda: os.posix_spawn('/usr/bin/true', ['true'], {}),
+    ]
+    for index, attempt in enumerate(attempts):
+        try:
+            attempt()
+        except PermissionError:
+            continue
+        raise RuntimeError(f'missing required OS protection {index}')
+    print('restricted-v1\nok', flush=True)
+
+
 def main():
+    if not (sys.flags.isolated and sys.flags.no_site and sys.flags.dont_write_bytecode):
+        raise RuntimeError('isolated interpreter required')
+    if sys.platform == 'win32':
+        helper = Path(__file__).resolve().with_name('windows_guard.py')
+        return runpy.run_path(str(helper))['main']()
+    import resource
     resource.setrlimit(resource.RLIMIT_CPU, (8, 9))
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     root = Path.cwd()
+    if sys.platform == 'linux':
+        memory = 512 * 1024 * 1024
+        resource.setrlimit(resource.RLIMIT_AS, (memory, memory))
+    if sys.argv[1:] == ['--probe']:
+        return probe(root)
     if sys.argv[1]=='--case':
         # Never evaluate or import project content before entering the OS policy.
         confine(root)

@@ -1,5 +1,13 @@
 # Changelog / 更新记录
 
+## [v3.5.0](https://github.com/chd44/codex-swarm/releases/tag/v3.5.0) · 2026-12-30
+
+- Native Windows, Linux and macOS now share one [full ZIP](https://github.com/chd44/codex-swarm/releases/download/v3.5.0/codex-swarm-v3.5.0-desktop.zip). Git worktrees, isolated Python checks, independent review and confirmed application are available on supported hosts. If the isolation probe fails, write plans stay disabled.
+- Verified Windows 10 Enterprise 22H2 x64, Windows 11 Enterprise 26H2 x64, Windows 11 Enterprise ARM64, Windows Server 2025 x64, Ubuntu 24.04 x86-64 and ARM64, and macOS on Apple silicon. Windows 11 on Arm can use a matching native ARM64 interpreter for restricted checks initiated from x64 Python.
+- Since 3.1.3, compatible sidebar upgrades preserve running tasks. Finished boards can reopen in their original chat or use a private offline replay when a final view is missing.
+- Windows 原生、Linux 和 macOS 共用一个完整包。Windows 无需 WSL。通过系统自检后，可在独立工作树中写入代码，执行隔离检查、反例和独立复核，确认版本后再合回。隔离不可用时保留只读协作。
+- 新增对 Windows 普通账户和 ARM64 兼容模式的处理。Windows 与 Linux 已通过离线验收，真实 Codex 桌面侧栏和会话仍待验证。升级侧栏时保留旧任务，支持在原聊天重开看板和离线回放。
+
 ## [v3.1.3](https://github.com/chd44/codex-swarm/releases/tag/v3.1.3) · 2026-12-29
 
 - Native Codex workers and independent review with a read-only desktop sidebar. Close the tab without expanding a second board in the chat. Reopen the same run from a message link.

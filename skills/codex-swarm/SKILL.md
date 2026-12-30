@@ -1,33 +1,40 @@
 ---
 name: codex-swarm
-description: Codex Swarm 3.1。本机原生工蜂协作、独立验收、蜂后复核与任务回放。新蜂巢计划自动在 Codex 专属侧栏展示只读像素看板。用户可通过 $codex-swarm 调用。无关任务不自动派工。
+description: Codex Swarm 3.5。本机原生工蜂协作、独立验收、蜂后复核与任务回放。支持 Windows 原生和 Linux 的独立工作树和隔离验收，宿主接入后可在侧栏展示。用户可通过 $codex-swarm 调用。无关任务不自动派工。
 ---
 
-# 蜂巢 3.1 · 对话侧栏
+# 蜂巢 3.5 · 对话侧栏
 
-新任务使用本机原生协作。只在用户已授权的项目内使用，写入先在独立工作树进行。命令入口是本目录 scripts/swarm.py。要求 macOS、Python 3.10+、Node 22、Git 和支持原生子代理及本机会话记录的 Codex。只在可信项目执行。不读取或上传未授权材料，不启动 Chrome、系统浏览器、外部服务、常驻执行器。用户未授权派工时只解释或使用单人流程。
+新任务使用本机原生协作。只在用户已授权的项目内使用，写入先在独立工作树进行。命令入口是本目录 scripts/swarm.py。要求 Python 3.11+、Node 22、Git 和支持原生子代理及本机会话记录的 Codex。只在可信项目执行。不读取或上传未授权材料，不启动 Chrome、系统浏览器、外部服务、常驻执行器。用户未授权派工时只解释或使用单人流程。
+
+## 平台和能力
+
+- Windows 原生、Linux 与 macOS 都先核对实际环境。收到写入要求时在原工作区执行本技能 scripts/swarm.py --check-isolation，检查返回的 available 和 backend。自检用临时文件，不读取项目源代码。自检没有通过时说明 reason，停止写入派工和验收。不得以普通 Python、Shell 或成员自测结果代替。只读协作仍可用。
+- 只在用户已经授权、工作区有干净 Git 基线时为新计划加 --write。一个作者和一个独立审查员可用 --strategy independent，多个作者用默认分工。文件路径使用正斜杠。checks 中的 python3 -IB checks/test.py 是固定检查的声明格式，Windows 也用此格式，由本机受限解释器执行。必须使用已提交的检查脚本。合回前要求用户确认过的原 revision，过期则停止并重新验收。
+- Linux 使用 Landlock 和 seccomp，支持已知路径和普通项目导入。含 .git 的目录不能整体枚举。Windows 使用无额外能力的受限应用容器与进程限制，运行在临时只读副本。准备副本可能需要数十秒。Windows 11 ARM64 优先使用原生 CPython。若 x64 启动进程需要原生验收，可由用户用 SWARM_ARM64_PYTHON 指定同版本可信 ARM64 python.exe 的绝对路径，不能自行选择项目内程序。离线验收不代表真实桌面已接入。仅在临时副本中处理与主程序一致的重复清单，策略禁止加载该副本时保留只读流程。Windows 与 Linux 的代码检查只保证运行时所支持的 Python 标准库范围，第三方库、任意 Shell、访问网络和子进程不在支持范围内。验收限制不代替宿主对各个聊天线程的权限管理。
+- macOS 与 Linux 以 python3 -IB 启动。Windows 用已核实的 Python 3.11+ 解释器，按安装情况用 python -IB 或 py -3 -IB。PowerShell 中用 & 加带引号的绝对路径启动解释器。工蜂优先沿用派工消息里 python 与 cli 两个绝对路径。不要用项目里的同名程序。
+- Windows 使用本地 NTFS 普通账户。路径加引号。向工作区内的子文件夹打开看板时使用正斜杠相对路径。PowerShell 和 CMD 可以用 --command-file 加 UTF-8 文件名传一个操作对象，和 --command 二选一。仅在本人的私有临时目录内保存，操作后删除该文件。计划可含 UTF-8 BOM。
+- 宿主缺少插件时继续使用聊天内状态和已结束任务的 --replay。不要把 panel 为 sidebar 当成已显示。旧式内置浏览器脚本使用 Unix Shell，Windows 无需调用它。
 
 ## 新旧任务的入口
 
-- 在指定项目先执行 python3 -IB 本技能的scripts/swarm.py --workspace 项目绝对路径 --chat-status。仅查询不授权新派工。已有绑定时核对标题和版本，续看不得重建计划。
+- 安装版使用 ~/.agents/skills/codex-swarm/scripts/swarm.py。新计划用本机启用版本，已有任务用原运行目录。安装器登记过的 3.1.3 和兼容的 3.2、3.3 和 3.4 任务会交回原执行版本。禁止重建任务来刷新界面。
+- 已接入 3.2 的侧栏在下次打开时跟随本机设置，已展开的面板可继续查看。旧聊天若仍连着 3.1.x，界面可能要等宿主重建连接。没有实际绘制记录时不可宣称打开成功。不要主动重载全部插件、终止进程或重启应用。
+
+- 在指定项目先使用本平台解释器执行 -IB 本技能的scripts/swarm.py --workspace 项目绝对路径 --chat-status。仅查询不授权新派工。已有绑定时核对标题和版本，续看不得重建计划。
 - --history 列出已有任务。--status 运行目录 只读核对。历史不迁移、不复用凭据、不跨版本接管。3.1.2 任务用 ~/.local/share/codex-swarm/releases/v3.1.2/entry/codex-swarm/scripts/swarm.py 继续。3.1.1 任务用 ~/.local/share/codex-swarm/releases/v3.1.1/entry/codex-swarm/scripts/swarm.py 继续。3.1.0 至 3.1.2 的已有任务可在侧栏只读查看。3.1.0 继续操作使用 ~/.local/share/codex-swarm/releases/v3.1.0/entry/codex-swarm/scripts/swarm.py。3.0 RC3 的旧任务用 ~/.local/share/codex-swarm/releases/v3.0.0-rc.3/entry/codex-swarm/scripts/swarm.py 及原技能说明继续。更早的 3.0 使用 ~/.local/share/codex-swarm/releases/v3.0.0-cases.2-handoff/entry/codex-swarm/scripts/swarm.py 。2.4 入口为 ~/.local/share/codex-swarm/releases/v2.4.0-build139/entry/codex-swarm/scripts/swarm.py，旧版启动或继续加 --no-open。
 - 用户明确不开界面时创建计划加 --no-panel。仅禁浏览器时仍可使用专属侧栏。
 
-## 在聊天中留下「打开蜂巢看板」链接
+## 右侧看板与离线回放
 
-3.1.3 仅在右侧展开完整看板。聊天正文只保留任务链接，不嵌入看板或重复的图片。用户关闭侧栏后保持关闭，不要为了刷新而重开。使用真实的本机 .swarmboard 文件。默认计划成功时，先按下节自动展开一次，再把结果里的 open_board 原样作为独立一行 Markdown 链接发送到聊天，方便用户关闭后重开。不要加代码围栏或反引号，不要把地址解码或自造链接。打开链接本身不会创建计划或派工。
+仅原蜂后为已授权的新计划默认展示一次。查询、单人任务、工蜂和盲审员不自动展开，用户关掉就保持关闭。聊天正文只留链接。用户指定不开面板时创建计划加 --no-panel，不生成离线文件。兼容浏览器入口仅在明确要求时使用。
 
-原蜂后查询进度和任务收尾时，在答复末尾单独一行再次给出该链接。可从 --chat-status 读取当前任务的 open_board，或用 --run 运行目录 --board-link 查询指定任务。只在原蜂后聊天使用，未返回链接、关闭面板模式、旧版任务或其他角色不显示链接。仅查询无需调用 open_hive。明确要求重开时仍可沿用自动入口。
-
-链接由 Codex 的「Swarm · 蜂巢」查看器处理。首次可能要用户选择查看器并允许本次打开。如果只看到文本，核对新聊天与插件登记，必要时在原聊天用 open_hive 续看原任务。--run 运行目录 --link-status 只核对链接面板的绘制版本，和自动展开的 --sidebar-status 分开。核对新点击要看 at 和 rendered，不从旧回执推断用户刚刚点击。
-
-## 默认展示在对话侧栏
-
-1. 仅蜂后在创建已授权的真实蜂巢计划时自动展示一次。单人直答、历史、只查状态、路由预览、工蜂、盲审均不自动打开任何展示。
-2. 在本地项目执行一次 python3 -IB 本技能的scripts/swarm.py --workspace 项目绝对路径 --plan 计划绝对路径 。写入须已有授权才加 --write。保存 run。返回 panel 为 sidebar 后，立即单独调用本机插件的 swarm_sidebar.open_hive 工具一次，正常参数为空对象。若仅在 functions.exec 可见，在 ALL_TOOLS 中找名称结尾为 __swarm_sidebar__open_hive 的工具，通过 tools[匹配名称]({}) 调用一次，保留原始工具返回。指定项目是宿主工作目录的子目录时才传 folder 为相对目录。不要传入聊天编号、工蜂凭据、工程绝对路径或材料内容。无需 --serve，不打开浏览器。不要把创建和展示合成第二次启动。
-3. 已展示后复用该面板，不反复调用。用户明确要求重开时，核对当前聊天绑定，再调用 open_hive 一次。--run 运行目录 --sidebar-status 可核对绘制回执。rendered 为最近绘制的记录版本，current 为已保存版本，at 是回执时间。没有回执、回执过期或落后时说明尚未确认显示。不能把打开请求或绘制回执当作任务验收。界面暂不可用不妨碍已授权的派工。旧聊天报找不到插件时，建议在登记之后新开的聊天中启动下一项任务，不迁移本次工作。
-4. 工蜂在原生线程结束前提交，蜂后在收到结束信号后一定执行 --run 运行目录 收取事件，确认状态和版本，再派下游。只读 --status 读取存档，不能代替此步骤。结束时再执行 --run 并核对 --sidebar-status。切走时面板可能暂停刷新。不得为等待界面重复创建、登记或派工。
-5. 仅当用户明确要求使用旧内置浏览器兼容看板时，审阅 [兼容入口](scripts/codex-panel.cjs)，在 functions.exec 中完整复用可信的 startSwarm 静态声明，传 {workspace,cli,run} 续看当前运行。不要再次传 plan。仅允许 Codex 内置浏览器，禁止调用 open、webbrowser 或外部浏览器。链接含短期凭据，不写入对话或日志。仅停止本轮自己启动的服务，未读取约 90 秒自动退出。
+1. 在本地项目使用本平台解释器执行一次 -IB 本技能的scripts/swarm.py --workspace 项目绝对路径 --plan 计划绝对路径。仅在已获得写入授权且本机隔离自检通过时才加 --write。保存 run。返回 panel 为 sidebar 时查找 swarm_sidebar.open_hive，若仅在 functions.exec 中可见，在 ALL_TOOLS 中找名称结尾为 __swarm_sidebar__open_hive 的工具，通过 tools[匹配名称]({}) 调用一次，保留原始返回。子目录才传 folder 为项目相对目录。不要把计划和展示合成第二次启动。
+2. 正常展开后把 open_board 作为独立一行 Markdown 链接交给用户。找不到工具、报告 unknown MCP server 或连接失败时，不反复发失效链接，说明本聊天的侧栏未连接，完成后提供离线回放。不要为此重载全部插件、归档、重启、改任务或重复派工。安装检查成功不能证明某条聊天连上了。
+3. 工蜂结束后一定执行 --run 运行目录 收取事件，再派下游。--status 仅读存档。只有用户要求重开时，再打开一次。最新任务用 {}。明确要回看指定任务且工具支持 run 字段时传 run 为该运行目录最后一段编号，可同时传 folder。不要传路径、线程编号、工蜂凭据或材料。工具不支持 run 时不能以最新任务代替历史任务。--run 运行目录 --sidebar-status 核对自动和指定打开，--link-status 核对文件点击。rendered 是已绘制版本，current 是已存版本，at 需晚于这次请求。缺失、过期或落后时不能宣称已显示。回执不代表用户验收。
+4. 收尾时用当前安装的 ~/.agents/skills/codex-swarm/scripts/swarm.py --run 运行目录 --board-link 取得本次链接，勿用其他运行的 --chat-status 代替。任务已结束但没有确认最终画面时，open_board 是离线回放，native_board 是原生入口。正常已显示时 open_board 仍是原生入口。将 open_board 原样作为最后独立一行，勿解码、改写、手造路径或加代码围栏。仅在侧栏可用时可另附 native_board。仅查状态的 --chat-status 不写文件，返回 replay_pending 时收尾需取 --board-link。
+5. 用户反映打不开、明确要离线版或已知工具缺失时，已结束的侧栏任务用 --run 运行目录 --replay 取得 open_replay。用户要直接查看时用 open_in_codex 的 file 目标和 replay_path 在本聊天右侧展示，无需本地服务。未结束的任务继续按原版本工作。遇到 replay_error 如实说明保存失败，保留记录。回放含工作内容，只给本人本机查看，不发送到外部。
+6. 仅当用户明确要求旧内置浏览器看板时，审阅 [兼容入口](scripts/codex-panel.cjs)，在 functions.exec 中复用可信 startSwarm 声明，传 {workspace,cli,run}，不要传 plan。仅用 Codex 内置浏览器。链接含短期凭据，不写入对话或日志。仅停止本轮自己启动的服务。
 
 ## 聊天负责协调
 
@@ -59,7 +66,7 @@ description: Codex Swarm 3.1。本机原生工蜂协作、独立验收、蜂后�
 
 ## 受限检查、材料与续做
 
-- 代码复核的 checks 只允许 1 到 5 个事先授权的 python3 -IB 相对路径.py。文件名和文件夹限英文字母、数字、下划线、短横线。脚本预先进入 Git 基线，不允许工蜂改写。蜂后在 assign 后、复核员 join 前，或已登记且未提交时，传入 op 为 guard 和审核岗位 id，不传其他参数。限制启动失败、检查未通过、快照变化或绑定不一致时保持阻塞。失败后核对现场，不能退回到普通命令放行。实际执行使用独立解释器、禁用用户和站点初始化、限制读目录与系统操作、检查摘要并限时。只适用于本机验证过的 macOS 环境。原生聊天线程仍继承宿主权限，不把机密材料、非授权文件或不可信脚本交给它。
+- 代码复核的 checks 只允许 1 到 5 个事先授权的 python3 -IB 相对路径.py。文件名和文件夹限英文字母、数字、下划线、短横线。脚本预先进入 Git 基线，不允许工蜂改写。蜂后在 assign 后、复核员 join 前，或已登记且未提交时，传入 op 为 guard 和审核岗位 id，不传其他参数。限制启动失败、检查未通过、快照变化或绑定不一致时保持阻塞。失败后核对现场，不能退回到普通命令放行。实际执行使用独立解释器、禁用用户和站点初始化、限制读目录与系统操作、检查摘要并限时。实际能力以本机自检和当轮验收回执为准。原生聊天线程仍继承宿主权限，不把机密材料、非授权文件或不可信脚本交给它。
 - 启用材料模式时在计划的 materials 中列出 id、path 和 sha256。仅限授权项目内的 UTF-8 普通文件，每份不超过 1 MiB，最多 32 份。每项 requirements 都要提供 sources，每项引用含 material 和从 1 起算的 line。直查 TSV 可另加从 1 起算的 column。多份材料推理应明确要求规范答案，所有责任人都要有独立复核员。指定引用会发给相关角色，引用范围不能代替实际文件访问控制。
 - 交付或判定通过时，提交 covers 和 findings。每项依据含 id、answer 和 citations。引用逐项给出 material、line 和完整的 quote 原行，去除换行符，保留制表符与空格。独立审查不要看作者结论。答案冲突时应说明原因并退回责任岗位，禁止以要求编号代替岗位编号。
 - 换线程恢复先用 resume_preview 查看 priorRound、files、uncertainMessages 与后续影响，再结合 diff 和实际宿主状态核实文件及残留进程。确认适合继续后两分钟内以 resume_fresh 传原 ticket、confirmed=true、明确的 text。若旧任务仅为 stopping，还必须从宿主独立确认已停并明确 hostStopped=true。不能仅据超时推断已停。按返回值开全新线程，在复用目录登记。不要把旧票据给新工蜂，不重发未知状态的命令或信件。失联时先恢复同一份日志，不得跳过校验。

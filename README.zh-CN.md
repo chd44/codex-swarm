@@ -1,50 +1,126 @@
-# Codex Swarm 3.1.3 · 蜂巢
+# Codex Swarm 3.5.0 · 蜂巢
 
-[English](README.md) · [**下载 macOS 侧栏版**](https://github.com/chd44/codex-swarm/releases/download/v3.1.3/codex-swarm-v3.1.3-macos.zip) · [版本说明](https://github.com/chd44/codex-swarm/releases/tag/v3.1.3) · [SHA-256](https://github.com/chd44/codex-swarm/releases/download/v3.1.3/SHA256SUMS.txt)
+[English](README.md) · [**下载完整 ZIP**](https://github.com/chd44/codex-swarm/releases/download/v3.5.0/codex-swarm-v3.5.0-desktop.zip) · [SHA-256](https://github.com/chd44/codex-swarm/releases/download/v3.5.0/SHA256SUMS.txt) · [版本说明](https://github.com/chd44/codex-swarm/releases/tag/v3.5.0) · [安装步骤](#解压和准备)
 
-用 Codex 原生子代理分工，在右侧的像素蜂巢查看进度、留言、交接回放和用量。启动新计划时看板自动展开。关闭后，消息里只留「打开蜂巢看板」链接。任务结束后，在原聊天点击同一条链接就能回看。
+在 Codex 聊天中分工，让一名成员在独立 Git 工作树里修改代码，另一名成员检查同一份改动。蜂巢在系统隔离环境中运行指定脚本和反例。审核通过后，只有你确认的版本才能合回。**Windows 可直接在 PowerShell 或 CMD 中使用，无需 WSL。**
 
-## 安装与回退
+宿主支持侧栏时，可以在右侧的像素看板查看进度、交接、留言和用量。没有侧栏也能在聊天里协作，任务结束后可以打开本机 HTML 回放。
 
-准备一台 Mac，安装 Git、Python 3.11 以上版本和 **Node.js 22**。Codex 桌面应用需要支持本机插件、MCP Apps 文件查看器、原生子代理和本地会话记录。先打开一次 Codex。安装器通过桌面应用自带的命令行工具登记本地插件，并在 `~/.agents/skills/codex-swarm` 创建技能链接。首次安装无需旧版。
+## 代码写入与独立验收
 
-1. 把 **macOS 侧栏版 ZIP** 和 **SHA256SUMS.txt** 下载到同一个空目录，在该目录执行第一条校验命令。确认显示 `OK` 再继续。
-2. 等现有任务结束。若已安装旧版，请先把旧技能目录或软链接完整移出技能扫描范围，保留旧版本和各项目的历史记录。安装器遇到同名入口会停止。
-3. 解压并安装。如果访达已经解压，请跳过 unzip 这一行。
+| 系统 | 已通过离线写入和隔离验收的环境 |
+| --- | --- |
+| Windows 10 | [企业版 22H2 x64](https://github.com/chd44/codex-swarm/actions/runs/52539023451/job/162551678719)，微软评估版虚拟机 |
+| Windows 11 | [企业版 26H2 原生 x64](https://github.com/chd44/codex-swarm/actions/runs/52642060057/job/162906042967)，微软评估版虚拟机。另测 [ARM64 原生](https://github.com/chd44/codex-swarm/actions/runs/52647875812) 和 [ARM64 系统运行 x64 Python](https://github.com/chd44/codex-swarm/actions/runs/52647875812/job/162925593295) |
+| Windows Server | [2025 x64](https://github.com/chd44/codex-swarm/actions/runs/52647875812) |
+| Linux | Ubuntu 24.04 [x86-64](https://github.com/chd44/codex-swarm/actions/runs/52647875812) 和 ARM64 |
+| macOS | Apple 芯片 Mac，本机系统沙箱 |
 
-```sh
-grep '  codex-swarm-v3.1.3-macos.zip$' SHA256SUMS.txt | shasum -a 256 -c -
+Windows 和 Linux 已验证离线协作、代码写入、隔离检查和确认合回。真实 Codex 会话和可选侧栏仍待验证。Windows 10、11 的 x64 测试使用企业版虚拟机，未覆盖实体机、家庭版或专业版。
+
+准备 **Python 3.11 以上版本、Node.js 22、Git** 和支持原生子代理及本机会话记录的 Codex。开始写入前还需满足以下条件。
+
+- **Windows** 使用普通账户、本地固定 NTFS 磁盘、标准 CPython 和 Git for Windows。系统需要支持低权限应用容器与作业对象。x64 系统已实测 CPython 3.11 和 3.14，原生 x64 无需另装 ARM64 解释器。
+- **Linux** 需要内核开放 Landlock ABI 3 或更高版本，并提供 `libseccomp.so.2` 和 `/proc`。
+- **macOS** 需要允许使用系统沙箱执行检查。
+
+合回只更新本地文件，不会替你提交或推送。
+
+**先做自检。** 在解压后的完整包目录执行下面的命令。Linux 和 Mac 用 python3 替换 python。
+
+~~~sh
+python -IB scripts/swarm.py --check-isolation
+python -IB tests/check.py --require-write
+~~~
+
+第一条会用临时文件检查读写边界、网络和子进程限制。看到 available 为 true 才表示这台机器的隔离自检通过。第二条在临时 Git 项目中执行完整流程，包含故意的失败情形，不调用真实模型。自检失败时仍可用只读协作、历史与回放。不要关闭系统保护来强行验收。
+
+Windows 11 ARM64 推荐使用原生 ARM64 的 Python 和 Node.js。[x64 调用端配合 ARM64 隔离检查](https://github.com/chd44/codex-swarm/actions/runs/52647875812/job/162925593295)也已验证。若需要从 x64 Python 启动，请另外准备相同主、次版本的可信 ARM64 CPython。例如 x64 Python 3.14 搭配 ARM64 Python 3.14。在 PowerShell 中把下方路径换成实际的 ARM64 解释器路径，再运行上方自检。只需为本次终端设置，原生环境无须设置。
+
+```powershell
+$env:SWARM_ARM64_PYTHON = 'C:\Python314-arm64\python.exe'
 ```
 
+Windows 会在临时副本中调整与 Python 主程序完全相同的重复应用清单，原安装不变。调整后的临时库不再拥有有效的原始签名。若本机只允许运行已签名的库，请保留只读模式，不要关闭系统保护。
+
+**使用示例**
+
+> 用 $codex-swarm 在这个干净的 Git 项目中修复 parser.py 的重复计数。允许一名作者在独立工作树修改，一名新审查员独立复核。用仓库已提交的 checks/events.py 做固定检查，再核对一个边界输入。先展示差异和证据，等我确认后再合回。
+
+按项目实际文件替换示例路径。最多允许 5 个预先提交的 Python 脚本，不执行任意 Shell 命令。应使用已有授权的可信项目，成员实际权限仍由宿主决定。隔离只覆盖验收子进程。具体运行限制见[系统验收说明](docs/ISOLATION.zh-CN.md)。
+
+## 解压和准备
+
+三个系统共用 [codex-swarm-v3.5.0-desktop.zip](https://github.com/chd44/codex-swarm/releases/download/v3.5.0/codex-swarm-v3.5.0-desktop.zip)，下载后对照 [SHA256SUMS.txt](https://github.com/chd44/codex-swarm/releases/download/v3.5.0/SHA256SUMS.txt) 核对文件。PowerShell 可用 `Get-FileHash .\codex-swarm-v3.5.0-desktop.zip`，Linux 可用 `sha256sum codex-swarm-v3.5.0-desktop.zip`，Mac 可用 `shasum -a 256 codex-swarm-v3.5.0-desktop.zip`。
+
+先把 ZIP 解压到自己有权限、可以长期保留的目录。以下命令在解压出的 `codex-swarm-v3.5.0` 内运行。首次安装在下面两种方式中选一种，两者共用同一个技能位置。
+
+### 方式一 · 只装技能
+
+不需要本地插件。安装器把 `~/.agents/skills/codex-swarm` 指向解压目录里的技能。已有其他安装时会停下，不会替换用户文件。安装后请保留解压目录。
+
+**Windows PowerShell 或 CMD**
+
+用普通账户和本地 NTFS 磁盘。不要使用网络盘、同步占位文件或管理员终端。路径过长时推荐解压到较短的目录。若安装的是 Windows Python 启动器，可把下面的 `python` 换成 `py -3`。
+
+```powershell
+python --version
+node --version
+python -IB tests/check.py
+python -IB install.py codex
+python -IB scripts/swarm.py --version
+```
+
+只想验证一台 Windows 10 电脑时，在完整包中运行 `python -IB tests/check.py --windows-client 10`。在 Windows 11 上把末尾改成 `11`。它会先核对桌面系统类型和构建号，再做隔离写入和合回测试。系统不符、隔离不可用或只能只读时都报错退出。无需安装技能。
+
+**Ubuntu、其他 Linux 或 macOS**
+
 ```sh
-unzip codex-swarm-v3.1.3-macos.zip
-cd codex-swarm-v3.1.3
+python3 --version
+node --version
+python3 -IB tests/check.py
+python3 -IB install.py codex
+python3 -IB scripts/swarm.py --version
+```
+
+离线测试使用临时目录和模拟记录，不会在真实聊天派工。确认测试成功后再安装。版本查询应显示 `codex-swarm 3.5.0`。另有只含技能的 [codex-swarm-v3.5.0.zip](https://github.com/chd44/codex-swarm/releases/download/v3.5.0/codex-swarm-v3.5.0.zip)，适合手动管理技能时使用。它不含侧栏安装器。
+
+### 方式二 · 同时安装技能和侧栏
+
+从 3.1.3 侧栏版升级时，保留原安装和任务目录，在新解压的 3.5.0 目录运行下方安装器。首次安装前，先在支持本机插件与 MCP Apps 文件查看器的 Codex 里完成首次启动。Windows 和 Linux 需要把环境变量 `SWARM_CODEX_CLI` 指向配套的命令行程序绝对路径。必须支持本地插件登记，Windows 须为实际的 .exe 文件。下面的路径仅为示例，先换成本机路径。Mac 会自动查找默认位置。
+
+```powershell
+$env:SWARM_CODEX_CLI = 'C:\实际目录\codex.exe'
+python -IB scripts/sidebar_install.py install
+python -IB scripts/sidebar_install.py check
+```
+
+CMD 用 `set "SWARM_CODEX_CLI=C:\实际目录\codex.exe"` 设置变量，随后执行上面两条 Python 命令。
+
+```sh
+# Linux 需要这一行，Mac 使用默认位置时跳过
+export SWARM_CODEX_CLI="/实际目录/codex"
 python3 -IB scripts/sidebar_install.py install
 python3 -IB scripts/sidebar_install.py check
 ```
 
-安装后**新开本地项目聊天**。在有 README.md 的项目里可以这样试用。
+安装器会登记本地插件并管理版本目录。保留首次安装和后续版本的文件。旧聊天可能要等桌面重新建立连接才能看到看板。缺少插件能力时可在未占用技能位置的情况下使用方式一，不要强制重载插件或覆盖旧安装。
 
-> 用 `$codex-swarm` 派一名只读工蜂，统计 README.md 里有多少个二级标题。请核对结果，不要修改项目。
+## 使用与回看
 
-首次选择查看器时选「Swarm · 蜂巢」。如果桌面命令行工具位于自定义位置，用 `SWARM_CODEX_CLI` 指定其绝对路径。请保持 Node 22 可用。显示失败时可以继续在聊天中协作，无需重新建计划。可用 `--no-panel` 关闭自动展示。旧版浏览器看板仍可按需启用。
+安装后，在已授权的项目中新开聊天。下面的示例会实际使用一个子代理和对应的额度。
 
-## 选择安装包
+> 用 $codex-swarm 派一名只读工蜂，统计 README.md 的二级标题，列出对应行号。不要修改项目文件。
 
-- macOS ZIP 和版本化源码 tar.gz 均包含侧栏安装器、技能、完整源码和测试。较小的[纯技能 ZIP](https://github.com/chd44/codex-swarm/releases/download/v3.1.3/codex-swarm-v3.1.3.zip) 和 `install.py codex` 只安装技能，需另行登记插件才能显示侧栏。
-- 停用本次公开安装时执行 `python3 -IB ~/.local/share/codex-swarm/releases/v3.1.3/switch.py uninstall`。此命令撤销技能链接和插件登记，保留版本文件及任务数据。之后可放回旧版入口，或把同一命令末尾换成 `install` 重新启用。
-- 旧任务沿用原版本继续。链接绑定原聊天的对应任务，请保留项目中的 `work/codex-swarm` 目录。积分是估算值，以实际账单为准。
-- 仓库 `main` 保留 [2.3.3 版](https://github.com/chd44/codex-swarm/releases/tag/v2.3.3) 原有命令行工作流。3.1.3 源码位于 `v3.1.3` 标签下。
+- 开始时如果宿主已接入，看板会在侧栏展开。关闭后可在原聊天说「重新打开这次蜂巢」。指定旧任务时带运行编号，打开旧任务不会改变最新任务指针。
+- 没有侧栏时，待任务结束后在原聊天说「给我离线回放」。已结束且没有最终画面回执时，默认优先给离线链接。回放包含展示过的任务、评论、结果和用量，任何能读文件的人都能看到，请留在本地。
+- 只查状态可用 `--history`、`--status 运行目录` 或原聊天的 `--chat-status`。在原聊天用 `--run 运行目录 --board-link` 获取链接，`--run 运行目录 --replay` 明确导出。未结束、使用 `--no-panel` 或旧浏览器入口的任务不导出。
+- PowerShell 和 CMD 可用 `--command-file "指令.json"` 代替内联 `--command`。文件使用 UTF-8，只放一个 JSON 对象。旧浏览器控制脚本只适用于 Unix Shell。
 
-## 试一次独立验收
+## 停用和回退
 
-> $codex-swarm 在这个干净的 Git 项目里修复 parser.py 重复计数的问题。允许派一名开发工蜂和一名全新上下文的盲审工蜂。使用已提交的 `python3 -IB checks/events.py` 做固定检查，让盲审员再设计一个边界用例，列出未测要求。先给我看证据和差异，等我确认后再合回。
+- 只装技能时，先确认技能位置是指向本次解压目录的链接。停用时只移除这个目录链接，保留源目录和项目记录。遇到实体目录或指向其他版本的链接，停止操作。
+- 通过安装器装侧栏时，在当前发行目录 `~/.local/share/codex-swarm/releases/v3.5.0` 下运行 `python3 -IB switch.py rollback` 切回上一个已验证的版本。首次安装没有旧版时，用 `python3 -IB switch.py uninstall` 停用。Windows 把 python3 换成 python，继续保留原来的 SWARM_CODEX_CLI 设置。
+- 保留项目下 `work/codex-swarm` 及原版安装目录。旧任务用创建它的版本继续。隔离检查失败时不得改用普通命令放行。
 
-文件名请换成自己项目里的实际路径。蜂后在当前聊天协调，只把原要求和冻结的代码交给盲审员，不传作者的自测结论。如果测试本身写错，需要蜂后核实原始证据，确认后可保留原件并登记修正版。真实输出不符不能被替换。最终复核靠蜂后按工作指令执行，关键决策仍建议人工查看。
-
-## 适用范围
-
-- 只用于不含机密的可信项目。工蜂继承宿主权限，系统限制只覆盖受限进程里执行的检查。
-- 代码验收支持 1 到 5 个预先提交的 Python 检查。macOS 受限环境启动失败时，验收保持阻塞。本版不支持任意 Shell 回归命令或 Linux、Windows 上的受限代码验收。
-- 实际并发由宿主和可用名额决定。暂停会阻止新派工，退出聊天后不会常驻接单。需要在看板里直接操作工蜂，或继续使用原 CLI 工作流，建议保留 2.3.3。
-- 详见[技能指令](skills/codex-swarm/SKILL.md)、[验证步骤](docs/VERIFY.md)和[素材来源](docs/ASSETS.md)。
+更多细节见[技能说明](skills/codex-swarm/SKILL.md)、[验证流程](docs/VERIFY.md)及[素材来源](docs/ASSETS.md)。

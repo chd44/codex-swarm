@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import {backend,needWriteSupport} from './isolation.mjs';
 import {propose,result as caseResult,execute as runCase,verifyCases,reviewReplacement,confirmReplacement} from './cases.mjs';
 import {bindMaterials,excerpts,findings} from './materials.mjs';
 import {applyGuard,runGuard,checkGuard,pinChecks} from './guard.mjs';
@@ -76,10 +77,11 @@ export class Swarm {
     const tasks=spec.tasks.map(t=>normalize(t,spec.write));
     validateRoster(tasks);
     validateCoverage(spec.requirements,tasks);
+    const isolation=spec.write?needWriteSupport():undefined;
     const materials=bindMaterials(spec,tasks);
     const {goal,cwd,runDir,owner,requirements=[],turnBudget,parallelLimit,routing}=spec;
     const s={goal,title:goal.split('\n')[0],cwd,runDir,owner,native:3,runtime:identity,swarmVersion:identity.version,
-      mode:spec.write?'workspace-write':'read-only',connection:'ready',viewOnly:true,version:1,
+      isolation,mode:spec.write?'workspace-write':'read-only',connection:'ready',viewOnly:true,version:1,
       requirements,materials,tasks,timeline:[],messages:[],paused:false,turnsUsed:0,
       parallelLimit,turnBudget,routing,maxReworks:spec.maxReworks??2,models:[],approvals:[],planner:null};
     if(!Number.isSafeInteger(s.maxReworks)||s.maxReworks<0)throw Error('返工限制无效');
@@ -88,6 +90,9 @@ export class Swarm {
   }
   constructor(api,state){
     if(state?.native!==3||state.runtime?.coreId!==identity.coreId)throw Error('停用旧执行器，请用原版本打开既有运行');
+    if(state.mode==='workspace-write'||state.tasks.some(t=>t.workspace==='worktree'||t.worktree||t.snapshot)){
+      if(!backend||state.mode!=='workspace-write'||state.isolation!==backend)throw Error('写入记录与当前系统隔离方式不符');
+    }
     this.s=state;
     this.mailroom=new Mailroom(this);
   }
@@ -156,6 +161,7 @@ export class Swarm {
     this.checkCapacity();
     if(!resume&&!this.ready(t))throw Error('成员忙或上游尚未完成');
     if(resume&&(!t.path||live(t)||unique(t)||t.applied||!strictText(text)))throw Error('不能在现有轮次追加');
+    if(t.workspace==='worktree')needWriteSupport();
     const cwd=this.prepare(t);
     const inputs=excerpts(this.s,t,cwd);
     const path=resume?t.path:'/root/'+t.id+(t.round?'_r'+(t.round+1):'');
@@ -323,6 +329,7 @@ export class Swarm {
     if(apply){
       if(!t.worktree||t.acceptance?.stage!=='passed'||confirmation!==revision||
          t.acceptance.revision!==revision)throw Error('需先验收并明确确认原版本');
+      needWriteSupport();
       applyWorktree(this.s,t,revision);
       t.applied=revision;
     }
@@ -332,6 +339,7 @@ export class Swarm {
   }
   run(c,who){
     const {op,id,text}=c,s=this.s;
+    if(['apply','guard','run_case'].includes(op)&&s.mode!=='workspace-write')throw Error('只读计划不能执行隔离验收和合回');
     const owner=who.thread===s.owner;
     if(op==='join')return this.join(this.task(id),c,who);
     if(!owner){

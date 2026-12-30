@@ -112,6 +112,9 @@ with tempfile.TemporaryDirectory(dir=ROOT/'work') as tmp:
         check(state['tasks'][0]['status']=='done' and state['tasks'][0]['result']=='42')
         check(state['viewOnly'] and child not in json.dumps(state) and owner not in json.dumps(state))
         check(cli('--run',run)['version']==state['version'])
+        check(state['open_replay']==state['open_board'] and state['native_board'].endswith('.swarmboard)'))
+        check(len(list(run.glob('*.html')))==1)
+        check(cli('--chat-status')['open_board']==state['open_replay'])
     case('490,970,995','半行不结算，完整结束记录只入账一次，界面不含线程编号',completed)
     def truncated():
         before=stamp();f.write_text('')

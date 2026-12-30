@@ -1,5 +1,5 @@
 """Exercise packaging, CLI-provided thread bindings, changed render acknowledgements and rollback offline."""
-import json, os, pathlib, subprocess, sys, tempfile, threading, queue, tomllib
+import json, shutil, os, pathlib, subprocess, sys, tempfile, threading, queue, tomllib
 P=pathlib.Path
 root=P(__file__).resolve().parents[1]
 exe=next((str(path) for app in ('ChatGPT','Codex') for base_dir in [P('/Applications'),P.home()/'Applications']
@@ -11,7 +11,7 @@ def check_cycle(tmp):
     home=tmp/'fresh user';proj=tmp/'project';proj.mkdir()
     values={'PATH':os.environ['PATH'],'LANG':'en_US.UTF-8','CODEX_HOME':str(home/'.codex'),'HOME':str(home),'TMPDIR':str(tmp),'BROWSER':'/usr/bin/false','SWARM_CODEX_CLI':exe}
     release=home/'.local/share/codex-swarm/releases';link=home/'.agents/skills/codex-swarm'
-    new=release/'v3.1.3'
+    new=release/('v'+json.loads((root/'package.json').read_text())['version'])
     config=home/'.codex/config.toml';config.parent.mkdir(parents=True)
     config.write_text('[analytics]\nenabled=false\n[projects.'+json.dumps(str(proj),ensure_ascii=False)+']\ntrust_level="trusted"\n')
     def cli(*args,tid=None):
@@ -28,7 +28,13 @@ def check_cycle(tmp):
     assert (link/'my-notes').read_text()=='preserve' and not new.exists()
     link.rename(home/'saved-user-skill')
     print(cli(installer,'install').strip())
-    print(cli(installer,'check').strip())
+    lock=release.parent/'rollout.lock'
+    lock.chmod(0o400)
+    try:
+        print(cli(installer,'check').strip())
+        print('PASS read-only installation check without write access to rollout.lock')
+    finally:
+        lock.chmod(0o600)
     print(cli(installer,'install').strip())
     print('PASS clean install, existing skill protected and repeat install is idempotent')
     assert link.resolve()==new/'entry/codex-swarm'
@@ -109,6 +115,86 @@ def check_cycle(tmp):
         assert linked['rendered']==status['current'] and linked['updates']==1
         print('PASS app-server file metadata, simulated file input, matching task, separate receipt, cross-thread denial')
         print('PASS real desktop app-server: two isolated threads, data and receipt updates, no viewer listener')
+        # Two private candidate builds, no live tools, accounts, model turn or global reload.
+        original_version=json.loads((root/'package.json').read_text())['version']
+        frozen=config.read_bytes()
+        def candidate(v):
+            src=tmp/('source-'+v)
+            shutil.copytree(root/'skills',src/'skills')
+            shutil.copytree(root/'scripts',src/'scripts')
+            pkg=src/'skills/codex-swarm/package.json'
+            pkg.write_text(json.dumps(dict(json.loads(pkg.read_text()),version=v),indent=2)+'\n')
+            inst=src/'scripts/sidebar_install.py'
+            inst.write_text(inst.read_text().replace("VERSION = '"+original_version+"'", "VERSION = '"+v+"'"))
+            return inst
+        def both(v):
+            assert call(first,'open_hive')['status']=='requested'
+            assert call(first,'view_board',file=f)['status']=='requested'
+            for stable in [uri,file_tool['ui']['resourceUri']]:
+                text=rpc('mcpServer/resource/read',dict(threadId=first,server=server,uri=stable))['contents'][0]['text']
+                assert 'data-swarm-release="'+v+'"' in text, v
+            for extra in [{},{'board':f['name']}]:
+                request=dict(mount=os.urandom(12).hex(),key='',expanded=True,seen=0,**extra)
+                current=call(first,'read_hive',**request)
+                assert current['status']=='ready' and current['view']['swarmVersion']==original_version
+                assert current['viewerVersion']==v
+                assert call(second,'read_hive',**request)['status'] in ('empty','unavailable')
+                assert call(first,'read_hive',**dict(request,seen=current['view']['version'],key=current['key']))['status']=='same'
+        before=(run/'state.json').read_bytes()
+        for v in ['3.90.1','3.90.2']:
+            dest=candidate(v)
+            print(cli(dest,'install').strip())
+            assert config.read_bytes()==frozen
+            both(v)
+            assert call(first,'read_hive',**a)['status']=='same'
+            assert call(first,'read_hive',**b)['status']=='same'
+            assert (run/'state.json').read_bytes()==before
+            print('PASS same connected chat, original link + automatic + existing mounts + isolation',v)
+        assert json.loads(cli(cli_path,'--run',run,'--board-link',tid=first))==marker
+        cli(cli_path,'--run',run,'--command',json.dumps(dict(op='pause',value=False)),tid=first)
+        updated=call(first,'read_hive',**a)
+        assert updated['view']['paused']==False and updated['view']['swarmVersion']==original_version
+        assert call(first,'read_hive',**b)['view']==updated['view']
+        print('PASS prior task command uses the original release and both open panels update')
+        bad=candidate('3.90.3')
+        (bad.parents[1]/'skills/codex-swarm/scripts/panel.html').unlink()
+        assert subprocess.run([sys.executable,'-IB',bad,'install'],env=values,cwd=proj,capture_output=True).returncode!=0
+        assert link.resolve()==release/'v3.90.2/entry/codex-swarm'
+        both('3.90.2')
+        print('PASS incomplete update did not replace the active skill')
+        syntax=candidate('3.90.4')
+        (syntax.parents[1]/'skills/codex-swarm/scripts/panel.js').write_text('function invalid(')
+        assert subprocess.run([sys.executable,'-IB',syntax,'install'],env=values,cwd=proj,capture_output=True).returncode!=0
+        both('3.90.2')
+        print('PASS malformed panel script rejected before switching')
+        # An unregistered symlink must never load code from a project or a stray folder.
+        invalid=tmp/'unregistered'; invalid.mkdir()
+        (invalid/'sidebar.mjs').write_text('throw Error("untrusted")')
+        follow=link.readlink()
+        link.unlink(); link.symlink_to(invalid)
+        try:both('3.90.2')
+        finally:
+            link.unlink(); link.symlink_to(follow)
+        print('PASS invalid update target leaves the loaded viewer available')
+        cli(release/'v3.90.2/switch.py','rollback')
+        both('3.90.1')
+        cli(release/'v3.90.1/switch.py','rollback')
+        both(original_version)
+        assert config.read_bytes()==frozen and link.resolve()==new/'entry/codex-swarm'
+        print('PASS two rollbacks without plugin or backend restart')
+        # The historic route is independent of the latest pointer.
+        newer=P(json.loads(cli(cli_path,'--plan',plan,tid=first))['run'])
+        assert newer!=run
+        assert call(second,'open_hive',run=run.name)['status']=='unavailable'
+        assert call(first,'open_hive',run=run.name)['status']=='requested'
+        target=dict(mount=os.urandom(12).hex(),expanded=True,key='',seen=0)
+        restored=call(first,'read_hive',**target)
+        assert restored['key']==a['key'] and restored['view']['version']==updated['view']['version']
+        assert call(first,'open_hive')['status']=='requested'
+        latest=call(first,'read_hive',**dict(target,mount=os.urandom(12).hex()))
+        assert latest['key']!=restored['key']
+        assert call(first,'read_hive',**dict(target,key=restored['key'],seen=restored['view']['version']))['status']=='same'
+        print('PASS explicit original run, stable mount and untouched latest pointer')
     finally:
         proc.stdin.close()
         try:proc.wait(4)

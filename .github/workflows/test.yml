@@ -1,35 +1,139 @@
-name: Test
-on: [push, pull_request]
+name: Native write verification
+on:
+  push:
+    branches:
+      - 'ci/native-350-*'
+  workflow_dispatch:
 permissions:
   contents: read
-
+concurrency:
+  group: native-350-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
-  regression:
+  native:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
-        node: [18, 22]
+        os: [windows-2025, ubuntu-24.04]
+        python: ['3.11', '3.14']
+        arch: [x64]
+        include:
+          - {os: windows-11-arm, python: '3.11', arch: arm64}
+          - {os: windows-11-arm, python: '3.14', arch: arm64}
+          - {os: windows-11-arm, python: '3.14', arch: x64}
+    name: ${{ matrix.os }} / ${{ matrix.arch }} / Python ${{ matrix.python }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 18
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v6
         with:
-          node-version: ${{ matrix.node }}
-      - uses: actions/setup-python@v5
+          persist-credentials: false
+      - uses: actions/setup-node@v6
         with:
-          python-version: '3.10'
-      - run: node --test
-      - name: Verify the two distribution archives
+          node-version: '22'
+          architecture: ${{ matrix.arch }}
+          package-manager-cache: false
+      - uses: actions/setup-python@v6
+        id: companion
+        if: matrix.os == 'windows-11-arm' && matrix.arch == 'x64'
+        with:
+          python-version: ${{ matrix.python }}
+          architecture: arm64
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+          architecture: ${{ matrix.arch }}
+      - name: Check architecture and runtimes
         run: |
-          out="$RUNNER_TEMP/swarm-packages"
-          python3 scripts/package_release.py "$out"
-          tar -xzf "$out"/codex-swarm-*.tar.gz -C "$out"
-          python3 -m zipfile -e "$out"/codex-swarm-*.zip "$out/standalone"
-          src="$out/codex-swarm-v$(node -p "require('./package.json').version")"
-          diff -r "$src/skills/codex-swarm" "$out/standalone/codex-swarm"
-          cd "$src"
-          node --test tests/install.test.mjs
-      - run: python3 scripts/swarm.py --help
-      - run: python3 install.py codex --skills-dir "$RUNNER_TEMP/swarm-skills"
-      - run: python3 "$RUNNER_TEMP/swarm-skills/codex-swarm/scripts/swarm.py" --help
+          python -IB -c "import platform,sys; print(platform.platform(),platform.machine(),sys.version); assert sys.maxsize > 2**32 and (sys.platform=='win32' or platform.machine()=='x86_64')"
+          node --version
+          git --version
+      - name: Verify as a standard Windows user with its own profile
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          SWARM_ARM64_PYTHON: ${{ steps.companion.outputs.python-path }}
+        run: ./.github/ci/windows-standard.ps1 -Architecture ${{ matrix.arch }} -Target '${{ matrix.os == 'windows-11-arm' && '11' || 'Server' }}'
+      - name: Linux x64 package and native policy
+        if: runner.os == 'Linux'
+        run: |
+          uname -sm
+          python -IB scripts/swarm.py --check-isolation
+          python -IB tests/package-check.py
+          python -IB tests/check.py --require-write
+      - name: Linux x64 history, permissions, recovery and integration
+        if: runner.os == 'Linux'
+        run: |
+          python -IB tests/console/cli.test.py
+          python -IB tests/console/permissions.py
+          python -IB tests/console/failures.py
+          python -IB tests/console/pipeline.py
+
+  # Only an expressly requested evaluation run on the designated test branch
+  # may install this time-limited edition. Never start a VM on a pull request.
+  # A normal regression run does not create or activate a Windows guest.
+  windows-evaluation:
+    name: ${{ contains(github.event.head_commit.message, '[win11-eval]') && 'Windows 11 Enterprise 26H2' || contains(github.event.head_commit.message, '[win10-eval]') && 'Windows 10 Enterprise 22H2' || 'Optional Windows evaluation' }} / x64 / Python 3.11 and 3.14
+    env:
+      SWARM_EVAL_WINDOWS: ${{ contains(github.event.head_commit.message, '[win11-eval]') && '11' || '10' }}
+    if: github.actor == 'chd44' && github.repository == 'chd44/codex-swarm' && github.ref == 'refs/heads/ci/native-350-20261229' && github.event_name == 'push' && (contains(github.event.head_commit.message, '[win10-eval]') != contains(github.event.head_commit.message, '[win11-eval]'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Prepare the temporary hypervisor
+        run: |
+          test -c /dev/kvm
+          df -h /
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends qemu-system-x86 qemu-utils ntfs-3g mtools dosfstools fdisk genisoimage tesseract-ocr tesseract-ocr-eng
+          if [[ "$SWARM_EVAL_WINDOWS" == 11 ]]; then
+            sudo apt-get install -y -qq --no-install-recommends ovmf swtpm python3-virt-firmware
+          fi
+      - name: Validate PowerShell bootstrap syntax
+        shell: pwsh
+        run: |
+          foreach ($file in @('windows-eval-guest.ps1','windows-tests.ps1')) {
+            $failures = $null
+            $null = [System.Management.Automation.Language.Parser]::ParseFile(
+              (Resolve-Path ".github/ci/$file").Path, [ref]$null, [ref]$failures)
+            if ($failures.Count) { throw $failures[0] }
+          }
+      - name: Verify media and start the disposable x64 client
+        run: |
+          state="$RUNNER_TEMP/swarm-guest"
+          mkdir -m 700 "$state"
+          (set +e; bash .github/ci/windows-eval-host.sh; echo "$?" > "$state/status") >"$state/output" 2>&1 < /dev/null &
+          while ! grep -q '^Guest booting from verified' "$state/output" 2>/dev/null; do
+            if test -f "$state/status"; then cat "$state/output"; exit 1; fi
+            sleep 5
+          done
+          grep -E '(OK$|^KVM |^Guest booting)' "$state/output"
+      - name: Install and boot the Windows desktop
+        run: |
+          state="$RUNNER_TEMP/swarm-guest"
+          while ! grep -q '^Guest login command started' "$state/output"; do
+            if test -f "$state/status"; then cat "$state/output"; exit 1; fi
+            sleep 5
+          done
+      - name: Verify guest identity and evaluation activation
+        run: |
+          state="$RUNNER_TEMP/swarm-guest"
+          while ! grep -q '^Guest PASS Windows evaluation licensed and offline' "$state/output" 2>/dev/null; do
+            if test -f "$state/status"; then cat "$state/output"; exit 1; fi
+            sleep 5
+          done
+          grep -E '^(KVM |Guest (Win1[01] |Windows evaluation |virtual link|PASS Windows evaluation|Windows network))' "$state/output"
+      - name: Check isolated writes on the licensed disconnected client
+        run: |
+          state="$RUNNER_TEMP/swarm-guest"
+          while ! test -f "$state/status"; do sleep 5; done
+          cat "$state/output"
+          test "$(cat "$state/status")" = 0
+          grep -q "^PASS Windows $SWARM_EVAL_WINDOWS guest finished all checks" "$state/output"
+          grep -q '^Guest temporary media and disk removed' "$state/output"
+      - name: Remove temporary progress logs
+        if: always()
+        run: rm -f -- "$RUNNER_TEMP/swarm-guest/status" "$RUNNER_TEMP/swarm-guest/output"

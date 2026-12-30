@@ -1,12 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import {spawnSync} from 'node:child_process';
-import {fileURLToPath} from 'node:url';
+import {backend,runRestricted} from './isolation.mjs';
 import {createHash} from 'node:crypto';
 import {snapshotCwd} from './worktrees.mjs';
 import {observeCheck} from './gates.mjs';
 import {excerpts} from './materials.mjs';
-const runner=fileURLToPath(new URL('restricted.py',import.meta.url));
 const hash=data=>createHash('sha256').update(data).digest('hex');
 
 function readCheck(root,relative){
@@ -34,24 +32,19 @@ export function runGuard(h,t,command){
     throw Error('需要尚未检查的独立复核轮次');
   const root=snapshotCwd(h.s,t);
   excerpts(h.s,t,root);
-  const interpreter=process.env.SWARM_GUARD_PYTHON;
-  if(process.platform!=='darwin'||!path.isAbsolute(interpreter||''))throw Error('当前环境缺少受限检查入口，禁止降级');
   const results=[];
   for(const pin of t.pins){
     if(readCheck(root,pin.file)!==pin.sha256||readCheck(h.s.cwd,pin.file)!==pin.sha256)
       throw Error('指定检查脚本已变化');
-    const r=spawnSync(interpreter,['-IBS',runner,pin.file,pin.sha256],{
-      cwd:root,timeout:12000,killSignal:'SIGKILL',maxBuffer:65536,encoding:'utf8',
-      stdio:['ignore','pipe','pipe'],env:{LANG:'en_US.UTF-8',PATH:'/usr/bin:/bin'}
-    });
-    const restricted=r.stdout?.startsWith('restricted-v1\n')===true;
+    const r=runRestricted(root,pin.file,pin.sha256);
+    const {restricted}=r;
     const ok=restricted&&!r.error&&!r.signal&&r.status===0;
-    results.push({restricted,ok,exit:r.status,error:r.error?.code||r.signal||null,
+    results.push({restricted,ok,backend,file:pin.file,sha256:pin.sha256,exit:r.status,error:r.error?.code||r.signal||null,
       digest:hash(JSON.stringify([r.stdout,r.stderr]))});
     if(!ok)break;
   }
   snapshotCwd(h.s,t);
-  const guard={revision:t.snapshot.revision,round:t.round+(pending?1:0),results,
+  const guard={backend,snapshot:t.snapshot.digest,revision:t.snapshot.revision,round:t.round+(pending?1:0),results,
     ok:results.length===t.pins.length&&results.every(r=>r.ok)};
   if(pending)t.lease.guard=guard;
   else applyGuard(t,guard);
@@ -69,8 +62,10 @@ export function applyGuard(t,guard){
 }
 export function checkGuard(s,t){
   const guard=t.probe?.guard;
-  if(!guard?.ok||guard.revision!==t.snapshot.revision||guard.round!==t.round||
-     guard.results.length!==t.checks.length||!guard.results.every(r=>r.ok&&r.restricted&&r.exit===0))
+  if(!guard?.ok||!backend||guard.backend!==backend||guard.snapshot!==t.snapshot?.digest||guard.revision!==t.snapshot.revision||guard.round!==t.round||
+     guard.results.length!==t.checks.length||guard.results.length!==t.pins?.length||
+     !guard.results.every((r,i)=>r.ok===true&&r.restricted===true&&r.exit===0&&r.backend===backend&&
+       r.file===t.pins[i].file&&r.sha256===t.pins[i].sha256&&t.checks[i]==='python3 -IB '+r.file))
     throw Error('缺少当轮系统只读检查');
   for(const pin of t.pins||[])if(readCheck(s.cwd,pin.file)!==pin.sha256)throw Error('验收检查基线已变化');
 }

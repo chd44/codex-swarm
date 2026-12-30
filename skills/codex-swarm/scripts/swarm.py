@@ -2,7 +2,7 @@
 """Native chat dispatcher and read-only pixel panel. Never opens a browser."""
 import argparse
 import datetime as dt
-import fcntl
+import runpy
 import hashlib
 import http.server
 import json
@@ -19,7 +19,51 @@ from uuid import uuid4
 from urllib.parse import quote
 
 SCRIPTS = Path(__file__).resolve().parent
-ENGINE_VERSION = json.loads((SCRIPTS.parent / 'package.json').read_text())['version']
+# -I deliberately excludes the checkout and working directory from sys.path.
+# Load only the helper next to this launcher, including from a standalone ZIP.
+host = runpy.run_path(str(SCRIPTS / 'host_files.py'))
+private_bytes = host['private_bytes']
+require_private = host['require_private']
+lock_file = host['lock_file']
+WINDOWS = sys.platform == 'win32'
+if WINDOWS:
+    for stream in (sys.stdout, sys.stderr):
+        stream.reconfigure(encoding='utf-8', newline='\n')
+
+
+def windows_program(name, workspace=None):
+    for entry in os.get_exec_path():
+        folder = Path(entry.strip('"'))
+        if folder.is_absolute() and (folder / name).is_file():
+            resolved = (folder / name).resolve(strict=True)
+            if folder != Path.cwd() and (workspace is None or not resolved.is_relative_to(workspace)):
+                return str(resolved)
+    raise FileNotFoundError('请核对 PATH，找不到 ' + name)
+
+
+def node():
+    if not WINDOWS:
+        return 'node'
+    return windows_program('node.exe')
+
+
+def git_command(workspace):
+    git = windows_program('git.exe', workspace) if WINDOWS else 'git'
+    return [git, '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath='+os.devnull,
+            '-C', str(workspace)]
+
+
+def git_environment():
+    clean = {k: v for k, v in os.environ.items() if not k.upper().startswith('GIT_') or k.upper() == 'GIT_CEILING_DIRECTORIES'}
+    return dict(clean, GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL=os.devnull,
+                GIT_OPTIONAL_LOCKS='0', GIT_TERMINAL_PROMPT='0')
+
+
+def local_href(path):
+    return path.as_uri() if WINDOWS else quote(str(path), safe='/')
+
+
+ENGINE_VERSION = json.loads((SCRIPTS.parent / 'package.json').read_text(encoding='utf-8'))['version']
 CHANNEL = 'test' if os.environ.get('CODEX_SWARM_TEST') == '1' else 'native'
 THREAD = os.getenv('CODEX_THREAD_ID')
 CHAT_HOME = Path(os.getenv('CODEX_HOME') or Path.home() / '.codex').expanduser().resolve()
@@ -30,7 +74,7 @@ def run_root(workspace):
 
 
 def read(path):
-    return json.loads(path.read_text())
+    return json.loads(path.read_text(encoding='utf-8'))
 
 
 def chat_link(workspace):
@@ -40,16 +84,34 @@ def chat_link(workspace):
         return run_root(workspace) / ('.chat-' + key)
 
 
-def linked_run(link):
+def linked_run(link, *, legacy=False):
     if not link or not link.is_file():
         return None
-    name = link.read_text().strip()
+    if legacy:
+        require_private(link, writable_only=True)
+        name = link.read_text(encoding='utf-8').strip()
+    else:
+        name = private_bytes(link, 80).decode('ascii')
+        require(RUN_ID.fullmatch(name), '聊天绑定无效')
     if not name or name.startswith('.') or Path(name).name != name:
         raise SystemExit('聊天绑定无效，请使用 --run 指定运行目录')
     run = link.parent / name
-    if run.is_symlink() or not (run / 'state.json').is_file():
+    if host['is_link'](run) or not (run / 'state.json').is_file():
         raise SystemExit('已绑定的运行目录不可用，请检查原目录')
     return run
+
+
+def replace_file(source, target):
+    # A short-lived reader on Windows can prevent renaming the destination.
+    # Retry only the same atomic rename. Never truncate or unlink the old file.
+    for attempt in range(6):
+        try:
+            os.replace(source, target)
+            return
+        except PermissionError as error:
+            if not WINDOWS or error.winerror not in (5, 32, 33) or attempt == 5:
+                raise
+            time.sleep(0.01 * 2**attempt)
 
 
 def bind_run(link, run):
@@ -57,8 +119,9 @@ def bind_run(link, run):
         temp = link.with_name(link.name + '.' + uuid4().hex + '.tmp')
         try:
             temp.touch(mode=0o600, exist_ok=False)
-            temp.write_text(run.name)
-            temp.replace(link)
+            host['secure_file'](temp)
+            temp.write_bytes(run.name.encode('ascii'))
+            replace_file(temp, link)
         finally:
             temp.unlink(missing_ok=True)
 
@@ -77,13 +140,93 @@ def marker_text(run):
 
 def board_link(run, owner):
     marker = board_marker(run)
-    if THREAD and THREAD == owner and not marker.is_symlink() and marker.is_file():
-        st = marker.stat()
-        if (st.st_uid == os.getuid() and not st.st_mode & 0o077 and st.st_nlink == 1 and st.st_size < 512
-                and marker.read_bytes() == marker_text(run).encode()):
-            href = quote(str(marker), safe='/')
-            return dict(board_path=str(marker), open_board='[打开蜂巢看板](' + href + ')')
+    if THREAD and THREAD == owner:
+        try:
+            if private_bytes(marker, 511) == marker_text(run).encode():
+                return dict(board_path=str(marker), open_board='[打开蜂巢看板](' + local_href(marker) + ')')
+        except (OSError, ValueError):
+            pass
     return dict(open_board=None)
+
+
+def finished(state):
+    return bool(state['tasks']) and all(t['status'] in ('done', 'failed', 'stopped') for t in state['tasks'])
+
+
+def final_render(run, state):
+    tasks = state['tasks']
+    for name in ('.board-link.json', '.sidebar.json'):
+        try:
+            receipt = json.loads(private_bytes(run/name, 4095))
+            fields = ('at', 'rendered', 'first', 'updates', 'total', 'done', 'accepted')
+            if (all(type(receipt[k]) is int and receipt[k] >= 0 for k in fields)
+                    and receipt.get('expanded') is True and receipt['updates'] > 0
+                    and 0 < receipt['first'] <= receipt['rendered'] == state['version']
+                    and receipt['total'] == len(tasks)
+                    and receipt['done'] == sum(t['status'] == 'done' for t in tasks)
+                    and receipt['accepted'] == sum((t.get('acceptance') or {}).get('stage') in
+                                                    ('passed', 'applied') for t in tasks)
+                    and 0 < receipt['at'] <= time.time()*1000+1000):
+                return True
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    return False
+
+
+def publish_replay(run, state, create):
+    version = state['version']
+    prefix = f'Swarm-{run.name}-v{version}-'
+    if not create and not any(run.glob(prefix+'*.html')):
+        return None
+    # Regenerate from the verified public view even on cache hits. Never
+    # return a link to HTML solely because its filename looks legitimate.
+    data = subprocess.run([node(), str(SCRIPTS/'replay.mjs'), state['cwd'], run.name, str(version)],
+                          stdin=subprocess.DEVNULL, capture_output=True, check=True, timeout=30,
+                          env={**os.environ, 'SWARM_HOST_PYTHON': sys.executable}).stdout
+    require(data.startswith(b'<!doctype html>') and data.rstrip().endswith(b'</html>'), '回放内容无效')
+    dest = run/(prefix+hashlib.sha256(data).hexdigest()[:20]+'.html')
+    if not os.path.lexists(dest):
+        if not create:
+            return None
+        fd, temp = tempfile.mkstemp(dir=run, prefix='.replay-')
+        try:
+            with os.fdopen(fd, 'wb') as out:
+                out.write(data)
+                out.flush()
+                os.fsync(out.fileno())
+            require(checked(run)['state'] == state, '状态已变化，请重新取得链接')
+            try:
+                os.link(temp, dest)
+            except FileExistsError:
+                pass
+        finally:
+            Path(temp).unlink(missing_ok=True)
+    require(private_bytes(dest, len(data)) == data, '回放副本已变化')
+    return dict(replay_path=str(dest), open_replay='[打开蜂巢离线回放]('+local_href(dest)+')')
+
+
+def delivery_links(run, state, *, create=False, force=False):
+    links = board_link(run, state['owner'])
+    if force:
+        require(links['open_board'] and finished(state), '仅可导出本聊天已结束的侧栏任务')
+    if not links['open_board'] or not finished(state):
+        return links
+    links['preferred_board'] = links['open_board']
+    if not force and final_render(run, state):
+        return links
+    try:
+        replay = publish_replay(run, state, create)
+        if replay:
+            # Older chats may only understand open_board. Give those clients
+            # the usable link too, with the native route available separately.
+            links.update(replay, native_board=links['open_board'], open_board=replay['open_replay'],
+                         preferred_board=replay['open_replay'])
+        else:
+            links['replay_pending'] = True
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+        # Display failure must never roll back observations or replay commands.
+        links['replay_error'] = '未能核对或保存回放。原记录保留，请检查目录权限与剩余空间后重试。'
+    return links
 
 
 def reopen_command(run):
@@ -91,11 +234,9 @@ def reopen_command(run):
         return '$codex-swarm 打开 ' + run.name
     return None
 def has_git_baseline(workspace):
-    env = os.environ.copy()
-    for key in ('GIT_DIR', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE', 'GIT_WORK_TREE'):
-        env.pop(key, None)
+    env = git_environment()
     try:
-        result = subprocess.run(['git', '-C', str(workspace), 'rev-parse', '--is-inside-work-tree',
+        result = subprocess.run([*git_command(workspace), 'rev-parse', '--is-inside-work-tree',
                                  '--verify', 'HEAD^{commit}'], env=env, timeout=10,
                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     except (OSError, subprocess.TimeoutExpired):
@@ -104,19 +245,31 @@ def has_git_baseline(workspace):
 
 
 def parallel_base(workspace):
-    env = dict(os.environ, GIT_OPTIONAL_LOCKS='0')
-    for key in ('GIT_DIR', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE', 'GIT_WORK_TREE'):
-        env.pop(key, None)
+    env = git_environment()
     def git(*args):
-        return subprocess.check_output(['git', '-C', str(workspace), *args], env=env,
+        return subprocess.check_output([*git_command(workspace), *args], env=env,
                                        timeout=10, stderr=subprocess.DEVNULL).strip()
     try:
         base = git('rev-parse', '--verify', 'HEAD^{commit}')
+        # An unrelated empty or ignored folder below a checkout must never
+        # acquire the parent's baseline just because Git walked upwards.
+        if git('rev-parse', '--show-prefix') and git('cat-file', '-t', 'HEAD:./') != b'tree':
+            return None
         if not git('status', '--porcelain', '--untracked-files=normal', '--', '.', ':(exclude)work/codex-swarm'):
             return base.decode('ascii')
     except (OSError, subprocess.SubprocessError, UnicodeError):
         pass
     return None
+
+
+def isolation_status():
+    result = subprocess.run([node(), str(SCRIPTS/'isolation.mjs'), '--probe'],
+                            capture_output=True, encoding='utf-8', timeout=60,
+                            env={**os.environ, 'SWARM_GUARD_PYTHON': sys.executable})
+    require(result.returncode == 0, '隔离能力检测失败，请核对运行环境')
+    status = json.loads(result.stdout)
+    require(isinstance(status.get('available'), bool), '隔离能力回执无效')
+    return status
 
 
 def select_route(args, workspace):
@@ -169,6 +322,12 @@ def select_route(args, workspace):
             blocker = '独立验收需要有提交的 Git 工作区，请核对 HEAD'
         elif fallback and not parallel_base(workspace):
             blocker = '请确认验收输入已在干净的 Git 基线中，不能跳过复核'
+    if args.explain_route and args.write:
+        status = isolation_status()
+        if not status['available']:
+            blocker = status['reason']
+        elif selected in ('independent','swarm') and not blocker and not parallel_base(workspace):
+            blocker = '写入需要干净且已有提交的 Git 基线'
     capacity = min(units, args.max_parallel or units) if base else None
     if capacity:
         reason += f'，隔离写入并发上限 {capacity}'
@@ -187,7 +346,7 @@ def unique_json(text):
 
 
 def read_contract_json(path):
-    return unique_json(path.read_text(encoding='utf-8'))
+    return unique_json(path.read_text(encoding='utf-8-sig'))
 
 
 def require(condition, message):
@@ -198,18 +357,19 @@ def require(condition, message):
 def save(file, obj):
     fd, tmp = tempfile.mkstemp(dir=file.parent)
     try:
-        with os.fdopen(fd, 'w') as output:
+        with os.fdopen(fd, 'w', encoding='utf-8', newline='\n') as output:
             json.dump(obj, output, ensure_ascii=False, allow_nan=False)
             output.flush()
             os.fsync(output.fileno())
-        os.replace(tmp, file)
+        require_private(Path(tmp))
+        replace_file(tmp, file)
     finally:
         Path(tmp).unlink(missing_ok=True)
 
 
 def engine(**params):
-    result = subprocess.run(['node', str(SCRIPTS / 'engine.mjs')], text=True, encoding='utf-8',
-                            input=json.dumps(params, allow_nan=False), capture_output=True, timeout=90,
+    result = subprocess.run([node(), str(SCRIPTS / 'engine.mjs')], text=True, encoding='utf-8',
+                            input=json.dumps(params, allow_nan=False), capture_output=True, timeout=250 if WINDOWS else 90,
                             env={**os.environ, 'SWARM_GUARD_PYTHON':sys.executable})
     require(result.returncode == 0, result.stderr.strip() or '原生桥接失败')
     return json.loads(result.stdout)
@@ -316,11 +476,9 @@ def scan(state, cursors, joining=None):
 def checked(run):
     run = run.absolute()
     require(RUN_ID.fullmatch(run.name) and run == run.resolve(strict=True), '运行路径无效')
-    info = run.stat()
-    require(info.st_uid == os.getuid() and not info.st_mode & 0o077, '运行目录必须由本人独占')
+    require_private(run, directory=True)
     file = run/'state.json'
-    require(file.is_file() and not file.is_symlink(), '无有效记录')
-    record = read(file)
+    record = json.loads(private_bytes(file, 64 * 1024 * 1024))
     state = record['state']
     require(state.get('native') == 3 and run_root(Path(state['cwd'])) == run.parent
             and state['runDir'] == str(run), '拒绝接管旧版本或其他工作区')
@@ -357,8 +515,7 @@ def watch_cases(run, command):
 def transact(run, command=None):
     require(THREAD, '需要当前聊天')
     require(checked(run)['state'].get('swarmVersion') == ENGINE_VERSION,'原任务请用创建时的版本继续')
-    with os.fdopen(os.open(run/'chat.lock', os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600), 'w') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    with lock_file(run/'chat.lock'):
         record = checked(run)
         state = record['state']
         owner = THREAD == state['owner']
@@ -381,12 +538,19 @@ def transact(run, command=None):
         if isinstance(result, dict) and result.get('tool') in ('spawn_agent', 'followup_task'):
             payload = json.loads(result['args']['message'])
             payload['cli'] = str(SCRIPTS/'swarm.py')
-            payload['protocol'] = ('先执行 python3 -IB <cli> --run <run> --command <join的JSON> 登记。'
+            payload['python'] = sys.executable
+            if WINDOWS:
+                entry = ('请使用 python 字段的绝对路径调用解释器，PowerShell 用 & 调用。'
+                         '执行 -IB "<cli>" --run "<run>" --command-file "<join的UTF-8 JSON文件>" 登记。'
+                         '命令文件放在本人临时目录，使用后删除。也可用 --command 传单个 JSON 参数。')
+            else:
+                entry = '先执行 python3 -IB "<cli>" --run "<run>" --command <join的JSON> 登记。'
+            payload['protocol'] = (entry +
                                    '最后用同一命令提交含 op=deliver、id=岗位编号和 text=结论 的 JSON。'
                                    '审查岗另传 verdict=pass/return/blocked，退回时 target 取 returnTargets 中的岗位 id，不能传要求编号。'
                                    '接到有 mailId 的信后，先核对原文，再提交 op=ack、id、mailId、body 和 text=答复。'
                                    '有 requirements 时交付须在 covers 列出实际完成的要求编号。有 excerpts 时按要求提交 findings 数组，每项含 id、answer 和 citations 数组，每条引用含 material、line、quote 原行。'
-                                   '代码检查只由蜂后执行受限检查，不能自行执行或用普通命令代替。所有指令仅限本次模拟任务，禁止浏览器、网络、其他目录及再派工。')
+                                   '代码检查只由蜂后执行受限检查，不能自行执行或用普通命令代替。仅在本次任务范围内操作，禁止浏览器、网络、访问无关目录及再派工。')
             if payload.get('counterexamples'):
                 payload['protocol'] += ('先用 op=propose、id、basis=依据、expected=预期 JSON 值、source=仅输出一个 JSON 值的 Python 源码提出反例。'
                     '蜂后受限执行，结果以回执为准。如 pending，用 op=case_result、id、key 查询。match 可放行，mismatch 退回，仅当 error 回执带 fixture 且确属测试构造错误，才可用原 expected 与 replaces=原 key 提交修正版。等待蜂后对比原件和修正版并明确确认，通过 case_result 查询 confirmed。真实不符不得替换，证据不足则 blocked。')
@@ -408,23 +572,38 @@ def initialize(args, workspace):
     if args.turn_budget is None:
         args.turn_budget = spec.get('turnBudget')
     args.strategy = args.strategy or 'swarm'
+    if args.strategy == 'independent':
+        tasks = spec.get('tasks', [])
+        writers = [t for t in tasks if isinstance(t,dict) and t.get('workspace')=='worktree']
+        reviewers = [t for t in tasks if isinstance(t,dict) and t.get('assignment')=='verifier']
+        require(args.write and len(writers)==len(reviewers)==1 and len(tasks)==2 and
+                reviewers[0].get('dependencies') == [writers[0].get('id')] and reviewers[0].get('checks'),
+                '独立验收需声明一名独立写入岗、一名依赖它的复核岗和已授权的固定检查')
+        args.regression = reviewers[0]['checks']
     route = select_route(args, workspace)
-    require(route['ready'] and route['selected']=='swarm', '当前任务不适合多人派工')
+    require(route['ready'] and (route['selected']=='swarm' or args.strategy=='independent'),
+            route['blocker'] or '当前任务不适合多人派工')
     if args.write:
+        require(any(isinstance(t, dict) and t.get('workspace') == 'worktree'
+                    for t in spec.get('tasks', [])), '写入计划缺少独立工作树岗位')
         base = parallel_base(workspace)
         require(base, '写入实验仅允许有干净基线的独立 Git 工程')
         route.update(parallelBase=base, writerCapacity=min(args.parallel_units or 1, args.max_parallel or args.parallel_units or 1))
     spec.update(owner=THREAD, runDir=str(run), cwd=str(workspace), write=args.write, routing=route,
                 parallelLimit=args.max_parallel, turnBudget=args.turn_budget)
     packet = engine(spec=spec)
-    run.mkdir(mode=0o700,parents=True)
+    host['private_mkdir'](run)
+    require_private(run, directory=True)
     save(run/'state.json', dict(state=packet['state'], view=packet['view'], cursors={}))
     result = {'run':str(run),'routing':route,'tasks':[t['id'] for t in spec['tasks']],
               'panel':None if args.no_panel else 'codex' if args.browser_panel else 'sidebar'}
+    if args.write:
+        result['isolation'] = packet['state']['isolation']
     if result['panel'] == 'sidebar':
         try:
-            with os.fdopen(os.open(board_marker(run), os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600), 'w', encoding='utf8') as marker:
-                marker.write(marker_text(run))
+            flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_BINARY', 0)
+            with os.fdopen(os.open(board_marker(run), flags, 0o600), 'wb') as marker:
+                marker.write(marker_text(run).encode('utf-8'))
             result.update(board_link(run, THREAD))
         except OSError:
             result.update(open_board=None, link_error='链接创建失败，请沿用原面板，不要重建计划')
@@ -462,24 +641,22 @@ def panel(run, status_only=False):
     info = run/'.viewer.json'
     if status_only and not lock.exists():
         return {'active':False}
-    flags = os.O_NOFOLLOW | os.O_RDWR | (0 if status_only else os.O_CREAT)
-    with os.fdopen(os.open(lock, flags, 0o600), 'r+') as control:
-        try:
-            fcntl.flock(control, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            # A second caller must never issue a second browser request.
-            for _ in range(15):
-                if info.is_file() and not info.is_symlink():
-                    data = read(info)
-                    return dict(active=True,reused=True,port=data['port'],rendered=data['rendered'])
-                time.sleep(.02)
-            return {'active':True,'reused':True,'rendered':None}
-        if status_only:
-            return {'active':False}
-        try:
-            return serve_panel(run, info)
-        finally:
-            info.unlink(missing_ok=True)
+    try:
+        with lock_file(lock, blocking=False, create=not status_only):
+            if status_only:
+                return {'active': False}
+            try:
+                return serve_panel(run, info)
+            finally:
+                info.unlink(missing_ok=True)
+    except BlockingIOError:
+        # A second caller must never issue a second browser request.
+        for _ in range(15):
+            if info.is_file() and not info.is_symlink():
+                data = json.loads(private_bytes(info, 4096))
+                return dict(active=True, reused=True, port=data['port'], rendered=data['rendered'])
+            time.sleep(.02)
+        return {'active': True, 'reused': True, 'rendered': None}
 
 
 def serve_panel(run, info):
@@ -550,8 +727,7 @@ def archived_status(run, workspace=None):
     # An explicit local query never attaches, executes an older binary or falls
     # back to another project's chat. The projection uses the existing verifier.
     file = run/'state.json'
-    require(file.resolve(strict=True)==file and file.is_file() and file.stat().st_uid==os.getuid(),
-            '旧记录必须是自己的本地普通文件')
+    require_private(file, writable_only=True)
     state = read(file)
     require(isinstance(state,dict) and 'state' not in state and 'native' not in state and
             any(k in state for k in ('tasks','pendingProgress','unsent')), '不是可读的旧记录')
@@ -562,8 +738,8 @@ def archived_status(run, workspace=None):
     reviews = {t['id']:t['acceptance'] for t in tasks if t.get('acceptance')}
     if checks:
         payload = dict(tasks=checks, receiptProtocol=state.get('receiptProtocol'))
-        out = subprocess.run(['node',str(SCRIPTS/'review-state.js')],input=json.dumps(payload),
-                             capture_output=True,text=True,timeout=10)
+        out = subprocess.run([node(),str(SCRIPTS/'review-state.js')],input=json.dumps(payload),
+                             capture_output=True,text=True,encoding='utf-8',timeout=10)
         require(out.returncode==0,'旧复核记录无法验证')
         for t,v in zip(checks,json.loads(out.stdout),strict=True):
             row = dict(stage=v['stage'],scope=t.get('checkKind','worktree'),sources=t.get('dependencies',[]))
@@ -579,20 +755,60 @@ def archived_status(run, workspace=None):
                 pendingProgress=state.get('pendingProgress',[]),unsent=state.get('unsent',[]))
 
 
+def continue_original(run, *, display_only=False):
+    """Only installed, verified builds can receive a command for their own run."""
+    state = checked(run)['state']
+    version = state.get('swarmVersion')
+    if version == ENGINE_VERSION or CHANNEL == 'test':
+        return
+    base = Path.home()/'.local/share/codex-swarm'
+    if SCRIPTS != base/'releases'/('v'+ENGINE_VERSION)/'entry/codex-swarm/scripts':
+        return
+    if not isinstance(version, str) or not re.fullmatch(r'3\.\d+\.\d+', version):
+        return
+    registry = base/'sidebar-v1.json'
+    if not registry.is_file() or registry.is_symlink():
+        return
+    trusted = read(registry)['releases'].get(version)
+    if not trusted or state.get('runtime') != trusted['runtime']:
+        return
+    # Historical display never runs an old command. Keep all work and
+    # event collection pinned to the original verified execution version.
+    if display_only and finished(state) and version in ('3.1.3','3.2.0','3.2.1','3.3.0','3.4.0'):
+        return True
+    # Never execute the path from a task, a marker, or the working directory.
+    old = base/'releases'/('v'+version)/'entry/codex-swarm/scripts'
+    require_private(old, directory=True, writable_only=True)
+    h = hashlib.sha256()
+    for name in ['../package.json', *sorted(f.name for f in old.iterdir()
+                                             if f.suffix in ('.mjs','.cjs','.js','.py'))]:
+        file = old/name
+        require(not file.is_symlink() and file.is_file(), '旧任务的安装文件异常')
+        h.update(name.encode()+b'\0'+file.read_bytes()+b'\0')
+    require(h.hexdigest() == trusted['runtime']['coreId'] and
+            read(old.parent/'package.json')['version'] == version, '原执行版本已变化，未切换')
+    os.execv(sys.executable, [sys.executable, '-IB', str(old/'swarm.py'), *sys.argv[1:]])
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--workspace',type=Path,default=Path.cwd())
     parser.add_argument('--version',action='version',version='codex-swarm '+ENGINE_VERSION)
     group=parser.add_mutually_exclusive_group(required=True)
+    group.add_argument('--check-isolation', action='store_true',
+                       help='test local write prerequisites without running project code')
     group.add_argument('--plan',type=Path)
     group.add_argument('--run',type=Path)
     group.add_argument('--status',type=Path)
     for option in ['history','chat-status','diagnose','explain-route']:
         group.add_argument('--'+option,action='store_true')
-    parser.add_argument('--command',help='one JSON operation from the current chat')
+    commands = parser.add_mutually_exclusive_group()
+    commands.add_argument('--command', help='one JSON operation from the current chat')
+    commands.add_argument('--command-file', type=Path, help='one UTF-8 JSON operation, without shell quoting')
     parser.add_argument('--no-panel',action='store_true',help='create this plan without requesting a Codex panel')
     parser.add_argument('--browser-panel',action='store_true',help='request the compatibility viewer explicitly')
-    parser.add_argument('--board-link',action='store_true',help='return the owner’s existing board link without starting anything')
+    parser.add_argument('--board-link',action='store_true',help='return native link and privately save a missing final replay')
+    parser.add_argument('--replay',action='store_true',help='export a read-only replay for a finished sidebar run')
     parser.add_argument('--link-status',action='store_true',help='check a file viewer receipt separately from automatic opens')
     parser.add_argument('--sidebar-status',action='store_true',help='last observed panel render, not an acceptance decision')
     parser.add_argument('--panel-status',action='store_true',help='inspect this run’s viewer without starting it')
@@ -604,10 +820,19 @@ def main():
         parser.add_argument('--'+option,action='store_true')
     parser.add_argument('--regression',action='append')
     a=parser.parse_args()
+    if a.check_isolation:
+        if any(k not in ('workspace', 'check_isolation') and v is not None and v is not False
+               for k, v in vars(a).items()):
+            parser.error('--check-isolation 是单独的能力检查')
+        return isolation_status()
+    if a.command_file is not None:
+        a.command = a.command_file.read_text(encoding='utf-8-sig')
+    if a.command is not None and not a.command.strip():
+        parser.error('请提供一个 JSON 操作')
     workspace=a.workspace.resolve(strict=True)
     if a.browser_panel and (a.no_panel or not a.plan):
         parser.error('--browser-panel 仅用于显式启用兼容看板')
-    queries = (a.sidebar_status, a.link_status, a.board_link)
+    queries = (a.sidebar_status, a.link_status, a.board_link, a.replay)
     if any(queries) and (sum(queries)>1 or not a.run or a.serve or a.panel_status or a.command):
         parser.error('侧栏与链接查询仅用于单独查询运行')
     if a.no_panel and not a.plan:
@@ -638,7 +863,7 @@ def main():
         if channel in ('development','release') and CHANNEL!='test':
             old_link=run_root(workspace).parent/('.'+channel)/chat_link(workspace).name
             require(old_link.resolve()==old_link,'绑定路径无效')
-            old=linked_run(old_link)
+            old=linked_run(old_link, legacy=True)
             if old:
                 return archived_status(old,workspace)
     if not run:
@@ -646,16 +871,21 @@ def main():
     run=run.absolute()
     if a.status and run.parent.name not in ('.native','.test'):
         return archived_status(run)
-    if a.sidebar_status or a.link_status or a.board_link:
+    if not a.run and not a.status:
+        require(THREAD and checked(run)['state']['owner'] == THREAD, '当前聊天与任务绑定不符')
+    historical = False
+    if (a.run or a.chat_status) and run.parent.name == '.native':
+        historical = continue_original(run, display_only=a.board_link or a.chat_status or a.replay)
+    if any(queries):
         saved = checked(run)['state']
-        require(THREAD and saved['owner']==THREAD and saved.get('swarmVersion')==ENGINE_VERSION,'仅当前版本的蜂后可核对侧栏')
-        if a.board_link:
-            return board_link(run, saved['owner'])
+        require(THREAD and saved['owner']==THREAD and (historical or saved.get('swarmVersion')==ENGINE_VERSION),'仅原任务蜂后可核对侧栏')
+        if a.board_link or a.replay:
+            return delivery_links(run, saved, create=True, force=a.replay)
         file = run/('.board-link.json' if a.link_status else '.sidebar.json')
         if not file.exists():
             return {'rendered':None,'current':saved['version']}
         require(file.is_file() and not file.is_symlink() and file.stat().st_size<4096,'侧栏回执无效')
-        receipt = read(file)
+        receipt = json.loads(private_bytes(file, 4095))
         fields = ('rendered','at','updates','first','total','done','accepted')
         require(all(type(receipt.get(k)) is int and receipt[k]>=0 for k in fields) and receipt['rendered']<=saved['version'],'侧栏进度无效')
         return dict({k:receipt[k] for k in fields},current=saved['version'],expanded=receipt.get('expanded') is True)
@@ -663,12 +893,13 @@ def main():
         return panel(run,a.panel_status)
     if a.command:
         command=unique_json(a.command)
+        require(isinstance(command,dict) and isinstance(command.get('op'),str),'须提供一个 JSON 操作')
         if command['op']=='watch_cases':
             return watch_cases(run,command)
         reply=transact(run,command)
         if command.get('op')=='propose':
             # Release the state lock while waiting for the owner's process.
-            until=time.monotonic()+20
+            until=time.monotonic()+(55 if WINDOWS else 20)
             while reply['status']=='pending' and time.monotonic()<until:
                 time.sleep(.45)
                 reply=transact(run,dict(op='case_result',id=command['id'],key=reply['key']))
@@ -677,13 +908,22 @@ def main():
     if a.diagnose:
         v=record['view']
         return dict(source='saved',run=run.name,paused=v['paused'],statuses={t['id']:t['status'] for t in v['tasks']})
-    if a.chat_status and record['state'].get('swarmVersion') == ENGINE_VERSION and THREAD == record['state']['owner']:
-        link = board_link(run, THREAD)
-        if link['open_board']:
-            return dict(record['view'], open_board=link['open_board'])
+    if a.chat_status and (historical or record['state'].get('swarmVersion') == ENGINE_VERSION) and THREAD == record['state']['owner']:
+        links = delivery_links(run, record['state'])
+        if links['open_board']:
+            return dict(record['view'], **{k:v for k,v in links.items() if not k.endswith('_path')})
     if a.status or a.chat_status:
         return record['view']
-    return transact(run) if record['state']['owner']==THREAD else record['view']
+    if record['state']['owner'] != THREAD:
+        return record['view']
+    view = transact(run)
+    if finished(view):
+        saved = checked(run)['state']
+        if saved['version'] == view['version'] and saved['owner'] == THREAD:
+            links = delivery_links(run, saved, create=True)
+            if links['open_board']:
+                return dict(view, **{k:v for k,v in links.items() if not k.endswith('_path')})
+    return view
 
 
 if __name__=='__main__':

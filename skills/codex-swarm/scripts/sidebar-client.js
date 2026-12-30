@@ -1,6 +1,7 @@
 // This bridge is included only in the MCP App. It never reads a URL or local storage.
 window.swarmBridge=(()=>{
   document.documentElement.style.setProperty('--hive-meadow','url("'+window.swarmArt.meadow+'")');
+  const version=document.documentElement.dataset?.swarmRelease||'3.5.0';
   const mount=Array.from(crypto.getRandomValues(new Uint8Array(12)),n=>n.toString(16).padStart(2,'0')).join('');
   const pending=new Map();
   let board='',signal;
@@ -57,13 +58,16 @@ window.swarmBridge=(()=>{
     if(data.error)job.reject(Error('未能连接本机蜂巢'));else job.resolve(data.result);
   });
   async function init(){
-    const r=await call('ui/initialize',{protocolVersion:'2026-01-26',appInfo:{name:'Codex Swarm',version:'3.1.3'},
+    const r=await call('ui/initialize',{protocolVersion:'2026-01-26',appInfo:{name:'Codex Swarm',version},
       appCapabilities:{availableDisplayModes:['fullscreen']}});
     send({method:'ui/notifications/initialized',params:{}});
     if(!mode)context(r.hostContext);
   }
   // Finish the host handshake even if the first document is hidden.
-  session=init().catch(()=>{session=null});
+  // Keep the rejection observable by read(). Swallowing it here used to
+  // strand the very first read inside waitForPanel with no retry scheduled.
+  session=init();
+  session.catch(()=>{session=null});
   async function read(seen){
     if(disabled||stopped)throw Error('本次展示已结束');
     try{
@@ -81,7 +85,7 @@ window.swarmBridge=(()=>{
         return {status:304,ok:true};
       }
       if(row.status!=='ready'||row.view?.viewOnly!==true||!row.key||key&&key!==row.key){
-        const msg={empty:'当前聊天还没有蜂巢任务。启动计划后再查看。',legacy:'请用创建此任务的旧版入口继续。',replaced:'本次展示已结束。请重新打开当前蜂巢。',unavailable:'无法核对当前聊天与任务，请在原聊天检查绑定。'};
+        const msg={empty:'当前聊天还没有蜂巢任务。启动计划后再查看。',legacy:'此连接暂不支持任务版本。请在原聊天索取离线回放。',replaced:'本次展示已结束。请重新打开当前蜂巢。',unavailable:'无法核对当前聊天与任务，请在原聊天检查绑定。'};
         if(key||['legacy','replaced'].includes(row.status))disabled=true;
         const error=Error(msg[row.status]||'蜂巢暂不可用');
         error.clearBoard=true;
@@ -101,5 +105,5 @@ window.swarmBridge=(()=>{
     const r=await call('ui/download-file',{contents:[{type:'resource',resource}]});
     if(r?.isError)throw Error('侧栏下载未完成，可用兼容看板导出。');
   }
-  return {read,download,get delay(){return delay},get ended(){return stopped||disabled}};
+  return {read,download,version,get delay(){return delay},get ended(){return stopped||disabled}};
 })();

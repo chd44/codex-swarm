@@ -85,7 +85,10 @@ for(const reason of ['hash','outside','symlink','hardlink','missing-ref','duplic
     const {spec,make,cwd}=fixture(t);const a=spec.materials[0];
     if(reason==='hash')a.sha256='0'.repeat(64);
     if(reason==='outside')a.path='../x';
-    if(reason==='symlink'){symlinkSync(join(cwd,a.path),join(cwd,'sym'));a.path='sym'}
+    if(reason==='symlink'&&process.platform==='win32'){
+      // A junction needs no symlink privilege. It must be rejected even as an ancestor.
+      symlinkSync(cwd,join(cwd,'redirect'),'junction');a.path='redirect/'+a.path;
+    }else if(reason==='symlink'){symlinkSync(join(cwd,a.path),join(cwd,'sym'));a.path='sym'}
     if(reason==='hardlink')linkSync(join(cwd,a.path),join(cwd,'hard'));
     if(reason==='missing-ref')spec.requirements[0].sources[0].material='bad';
     if(reason==='duplicate')spec.materials.push({...a});

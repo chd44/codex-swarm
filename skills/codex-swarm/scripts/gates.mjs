@@ -45,4 +45,3 @@ export function observeCheck(t,e,dir){
   const i=e.checkIndex;
   if(Number.isSafeInteger(i)&&i>=0&&i<t.checks.length&&!record.seen.includes(i))record.seen.push(i);
 }
-
