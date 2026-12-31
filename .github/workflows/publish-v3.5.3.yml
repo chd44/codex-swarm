@@ -1,0 +1,89 @@
+name: Publish Codex Swarm v3.5.3
+on:
+  push:
+    branches: ['ci/publish-v3.5.3']
+    paths: ['.github/workflows/publish-v3.5.3.yml']
+permissions: {}
+concurrency: publish-codex-swarm-353
+jobs:
+  release:
+    if: github.repository == 'chd44/codex-swarm' && github.event.before == '03d469a0e36ae866c040c3def69d3b55e8226779'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    permissions:
+      contents: write
+    env:
+      TARGET: 03d469a0e36ae866c040c3def69d3b55e8226779
+      GH_REPO: chd44/codex-swarm
+    steps:
+      - name: Fetch the exact Windows-tested source and verify its tree
+        run: |
+          set -euo pipefail
+          git init -q .
+          git remote add origin https://github.com/chd44/codex-swarm.git
+          git fetch -q --no-tags --depth=1 origin "$TARGET"
+          git checkout -q --detach "$TARGET"
+          test "$(git rev-parse HEAD^{tree})" = '25bee02c8864faaac9b6f2264e91da63c5880d2c'
+          test -z "$(git ls-remote --tags origin 'refs/tags/v3.5.3')"
+          test "$(python3 -IB scripts/swarm.py --version)" = 'codex-swarm 3.5.3'
+      - name: Package and compare all archives with the tagged files
+        run: |
+          set -euo pipefail
+          python3 -IB scripts/package_release.py dist --release-channel --desktop-zip
+          python3 -IB - <<'PY'
+          import subprocess, tarfile, zipfile
+          from pathlib import Path
+          paths = set(subprocess.check_output(['git','ls-files','-z']).decode().strip('\0').split('\0'))
+          prefix = 'codex-swarm-v3.5.3'
+          base = 'dist/' + prefix
+          assert len(paths) == 101
+          with zipfile.ZipFile(base + '-desktop.zip') as full, zipfile.ZipFile(base + '.zip') as skill, tarfile.open(base + '.tar.gz') as source:
+              assert sorted(full.namelist()) == sorted(source.getnames()) == sorted(prefix+'/'+p for p in paths)
+              assert sorted(skill.namelist()) == sorted(p[7:] for p in paths if p.startswith('skills/'))
+              for p in paths:
+                  key = prefix + '/' + p
+                  data = Path(p).read_bytes()
+                  assert data == full.read(key) == source.extractfile(key).read()
+                  if p.startswith('skills/'):
+                      assert skill.read(p[7:]) == data
+          PY
+          cd dist
+          cat > SHA256SUMS.txt <<'CHECKSUMS'
+          f7651429376a4d3e84d781fcf6fa17ebc3251a1c471e7221ba564c4dad3c7720  codex-swarm-v3.5.3.tar.gz
+          54d35832918346e91f05739e9f980e2ca09eb997339263a3249ce9ce8ccfcce3  codex-swarm-v3.5.3.zip
+          87040b70e3039a24fee7ca6f880aa47bb0570d4580ee394d36b424e1641ef45f  codex-swarm-v3.5.3-desktop.zip
+          CHECKSUMS
+          sha256sum -c SHA256SUMS.txt
+      - name: Create the v3.5.3 release with all four attachments
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/notes.md" <<'NOTES'
+          [**下载完整 ZIP · Download the full ZIP**](https://github.com/chd44/codex-swarm/releases/download/v3.5.3/codex-swarm-v3.5.3-desktop.zip) · [中文安装](https://github.com/chd44/codex-swarm/blob/v3.5.3/README.zh-CN.md#解压和准备) · [English setup](https://github.com/chd44/codex-swarm/blob/v3.5.3/README.md#get-started) · [SHA-256](https://github.com/chd44/codex-swarm/releases/download/v3.5.3/SHA256SUMS.txt)
+
+          ## 侧栏启动和 Windows 工蜂提交
+
+          - **首帧显示**　宿主允许侧栏展开后，Swarm 会并行读取任务进度和加载图像。回到前台时会刷新过期快照，首帧可见并完成绘制后立即确认。若 Codex 尚未加载后台对话，切回该对话后才能看到看板。
+          - **工蜂登记和交付**　新增 `--command-stdin`，Windows 工蜂优先通过 UTF-8 管道提交单个 JSON 对象，省去创建、删除临时操作文件的步骤。保留 `--command` 和 `--command-file`，Codex 的审批规则仍然生效。
+
+          **实测**　在 Windows 11 x64 上用两名真实工蜂验证了这两项改动。一次前台任务的首帧回执用时 823 毫秒，两名工蜂均成功交付中文结果，未观察到等待审批。实际耗时受宿主和窗口状态影响。
+
+          **升级**　保留旧版本和任务目录。使用 Node.js 22、Python 3.11+ 和 Git，从解压后的完整 ZIP 目录运行侧栏安装器。
+
+          ## Sidebar startup and Windows worker commands
+
+          - **First frame**　The sidebar loads its initial snapshot and artwork in parallel. It refreshes stale data on return and acknowledges the first visible frame as soon as it renders. If Codex has not loaded a background chat, return to that chat to display the board.
+          - **Registration and delivery**　Windows workers now prefer `--command-stdin` for a single UTF-8 JSON operation. This removes temporary command files from the usual workflow. Existing command options and host approval checks still apply.
+
+          **Verification**　In one foreground test of these changes on Windows 11 x64, the first frame was acknowledged in 823 ms. Both workers delivered Chinese text without an observed approval wait. The release passed Windows installation, packaging, sidebar, isolation and write tests.
+
+          **Upgrade**　Keep existing versions and task folders. Use Node.js 22, Python 3.11+ and Git. Follow the setup guide in the extracted full ZIP.
+
+          [纯技能包 · Skill ZIP](https://github.com/chd44/codex-swarm/releases/download/v3.5.3/codex-swarm-v3.5.3.zip) · [源码包 · Source tarball](https://github.com/chd44/codex-swarm/releases/download/v3.5.3/codex-swarm-v3.5.3.tar.gz) · [更新记录 · Changelog](https://github.com/chd44/codex-swarm/blob/v3.5.3/CHANGELOG.md) · [3.5.2 → 3.5.3](https://github.com/chd44/codex-swarm/compare/v3.5.2...v3.5.3)
+
+          `main` 保留 2.3.3 旧版命令行代码。Use the [v3.5.3 tag](https://github.com/chd44/codex-swarm/tree/v3.5.3) or the full ZIP for this release.
+          NOTES
+          gh release create v3.5.3 --repo "$GH_REPO" --target "$TARGET" --latest \
+            --title 'Codex Swarm v3.5.3 · 侧栏启动与 Windows 工蜂提交 / Sidebar startup and Windows worker commands' --notes-file "$RUNNER_TEMP/notes.md" \
+            dist/codex-swarm-v3.5.3-desktop.zip dist/codex-swarm-v3.5.3.zip dist/codex-swarm-v3.5.3.tar.gz dist/SHA256SUMS.txt
