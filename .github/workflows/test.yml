@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: native-358-${{ github.ref }}-${{ (contains(github.event.head_commit.message, '[controls-358-10]') || contains(github.event.head_commit.message, '[controls-358-11]')) && github.sha || (contains(github.event.head_commit.message, '[diagnostics-358]') || contains(github.event.head_commit.message, '[pythonorg-358]')) && 'diagnostic' || 'suite' }}
+  group: native-358-${{ github.ref }}-${{ contains(github.event.head_commit.message, '[recheck-358-11]') && github.sha || (contains(github.event.head_commit.message, '[controls-358-10]') || contains(github.event.head_commit.message, '[controls-358-11]')) && github.sha || (contains(github.event.head_commit.message, '[diagnostics-358]') || contains(github.event.head_commit.message, '[pythonorg-358]')) && 'diagnostic' || 'suite' }}
   cancel-in-progress: false
 jobs:
   output-diagnostic:
@@ -88,7 +88,7 @@ jobs:
           Write-Output "PASS CPython 3.14.11 official x64 components"
           ./.github/ci/windows-standard.ps1 -Diagnostic -Architecture x64 -Target Server
   native:
-    if: ${{ !(contains(github.event.head_commit.message, '[controls-358-10]') || contains(github.event.head_commit.message, '[controls-358-11]')) && !contains(github.event.head_commit.message, '[diagnostics-358]') && !contains(github.event.head_commit.message, '[pythonorg-358]') }}
+    if: ${{ !contains(github.event.head_commit.message, '[recheck-358-11]') && !(contains(github.event.head_commit.message, '[controls-358-10]') || contains(github.event.head_commit.message, '[controls-358-11]')) && !contains(github.event.head_commit.message, '[diagnostics-358]') && !contains(github.event.head_commit.message, '[pythonorg-358]') }}
     strategy:
       fail-fast: false
       matrix:
@@ -156,20 +156,21 @@ jobs:
   # may install this time-limited edition. Never start a VM on a pull request.
   # A normal regression run does not create or activate a Windows guest.
   windows-evaluation:
-    name: Windows ${{ matrix.client }} Enterprise x64 / Python 3.11 and 3.14 / ${{ (contains(github.event.head_commit.message, '[controls-358-10]') || contains(github.event.head_commit.message, '[controls-358-11]')) && 'isolated controls' || 'full' }}
+    name: Windows ${{ matrix.client }} Enterprise x64 / Python ${{ matrix.round }} / ${{ (contains(github.event.head_commit.message, '[controls-358-10]') || contains(github.event.head_commit.message, '[controls-358-11]')) && 'isolated controls' || 'full' }}
     if: >-
       github.actor == 'chd44' && github.repository == 'chd44/codex-swarm' &&
       github.ref == 'refs/heads/ci/native-358-20270101' && github.event_name == 'push' &&
-      (contains(github.event.head_commit.message, '[win-desktops-358]') || (contains(github.event.head_commit.message, '[controls-358-10]') || contains(github.event.head_commit.message, '[controls-358-11]')))
+      (contains(github.event.head_commit.message, '[recheck-358-11]') || contains(github.event.head_commit.message, '[win-desktops-358]') || (contains(github.event.head_commit.message, '[controls-358-10]') || contains(github.event.head_commit.message, '[controls-358-11]')))
     strategy:
       fail-fast: false
       matrix:
-        client: ${{ fromJSON(contains(github.event.head_commit.message, '[controls-358-10]') && '["10"]' || contains(github.event.head_commit.message, '[controls-358-11]') && '["11"]' || '["10","11"]') }}
+        round: ${{ fromJSON(contains(github.event.head_commit.message, '[recheck-358-11]') && '["311","314"]' || '["both"]') }}
+        client: ${{ fromJSON(contains(github.event.head_commit.message, '[recheck-358-11]') && '["11"]' || contains(github.event.head_commit.message, '[controls-358-10]') && '["10"]' || contains(github.event.head_commit.message, '[controls-358-11]') && '["11"]' || '["10","11"]') }}
     env:
       SWARM_EVAL_WINDOWS: ${{ matrix.client }}
-      SWARM_GUEST_MODE: ${{ (contains(github.event.head_commit.message, '[controls-358-10]') || contains(github.event.head_commit.message, '[controls-358-11]')) && 'diagnostic' || 'full' }}
+      SWARM_GUEST_MODE: ${{ contains(github.event.head_commit.message, '[recheck-358-11]') && matrix.round || (contains(github.event.head_commit.message, '[controls-358-10]') || contains(github.event.head_commit.message, '[controls-358-11]')) && 'diagnostic' || 'full' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 85
+    timeout-minutes: 140
     steps:
       - uses: actions/checkout@v6
         with:

@@ -1,5 +1,6 @@
 param(
     [switch]$Diagnostic,
+    [switch]$Recheck,
     [Parameter(Mandatory)] [string]$Python,
     [Parameter(Mandatory)] [string]$Node,
     [Parameter(Mandatory)] [string]$Git,
@@ -103,6 +104,25 @@ try {
     foreach ($key in $checks.Keys) {
         try { Invoke-TestStep $key $checks[$key] }
         catch { Add-Content -LiteralPath $log -Value $_.Exception.Message; $failures += $key }
+    }
+    if ($Recheck) {
+        # Keep the broad suite's status. Independently run the failed case,
+        # measure both streams and finish any tests blocked by fail-fast.
+        $env:SWARM_GUARD_PYTHON = $Python
+        $env:CASE_OS_TEST = '1'
+        try {
+            Invoke-TestStep 'snapshot' { & $Node --test --test-reporter=tap '--test-name-pattern=v358 V357-2 snapshot iteration' tests/blind.test.mjs }
+        } catch { Add-Content -LiteralPath $log -Value $_.Exception.Message; $failures += 'snapshot' }
+        Remove-Item Env:SWARM_GUARD_PYTHON,Env:CASE_OS_TEST
+        try {
+            Invoke-TestStep 'measurements' { & $Python -IBu "$PSScriptRoot\windows-output-358.py" }
+        } catch { Add-Content -LiteralPath $log -Value $_.Exception.Message; $failures += 'measurements' }
+        if ($failures -contains 'native') {
+            try { Invoke-TestStep 'guard' { & $Python -IBu tests/windows-guard.py } }
+            catch { Add-Content -LiteralPath $log -Value $_.Exception.Message; $failures += 'guard' }
+            try { Invoke-TestStep 'write' { & $Python -IBu tests/portable-write.py } }
+            catch { Add-Content -LiteralPath $log -Value $_.Exception.Message; $failures += 'write' }
+        }
     }
     if ($failures.Count) {
         # Independent diagnostics retain the first native error even if setup failed.

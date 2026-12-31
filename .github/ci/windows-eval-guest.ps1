@@ -5,7 +5,7 @@ if ($env:USERNAME -ine 'SwarmSetup' -or $env:COMPUTERNAME -ine 'SWARMTEST') { ex
 $target = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'target.txt'))
 if ($target -notin @('10','11')) { throw 'Unexpected Windows target' }
 $mode = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'mode.txt'))
-if ($mode -cnotin @('full','diagnostic')) { throw 'Unknown suite' }
+if ($mode -cnotin @('full','diagnostic','311','314') -or ($mode -cin @('311','314') -and $target -ne '11')) { throw 'Unknown suite' }
 $expected = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'guest.id'))
 if ($expected -cnotmatch '^[a-f0-9]{32}$') { throw 'Invalid media identifier' }
 if ($target -eq '11') {
@@ -119,9 +119,10 @@ function Invoke-GuestRound([string]$Version, [string]$Suffix) {
             '-Node', $node, '-Git', $git, '-ExpectedUser', $user,
             '-Architecture', 'x64', '-Target', $target
         )
-        if ($mode -eq 'diagnostic') {
+        if ($mode -ne 'full') {
             Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'windows-output-358.py') -Destination $work
-            $arguments += '-Diagnostic'
+            if ($mode -eq 'diagnostic') { $arguments += '-Diagnostic' }
+            else { $arguments += '-Recheck' }
         }
         Write-GuestResult "Python $Version suite=$mode"
         $log = Join-Path $work 'results.txt'
@@ -180,8 +181,17 @@ Path(sys.argv[2]).write_text(' '.join(str(int(flag)) for flag in flags), encodin
         }
         $lines = @(Get-Content -LiteralPath $log -Encoding UTF8)
         # The guest only has synthetic data. Avoid exposing account names and paths.
+        $failureContext = 0
         foreach ($line in $lines) {
-            if ($line -cmatch '^(Windows standard account, |Runtime |PASS |OUTPUT_DIAGNOSTIC |FAIL |Checking |Desktop |.{0,6}assert |.+Error: |# (tests|pass|fail|skipped) |Windows AppContainer |OK$|Ran \d+ tests|not ok |[A-Za-z]+Error: |[A-Za-z]+Exception: |\{"platform"|READ-ONLY)') {
+            if ($line -cmatch '^not ok ') { $failureContext = 24 }
+            if ($failureContext -gt 0) {
+                $failureContext--
+                if ($line -notmatch '(?i)secret|credential|token|password|private.key|@') {
+                    $detail = ($line.Replace($user, 'fixture') -replace '[A-Za-z]:\\\S+', '[path]') -replace '[^\x20-\x7e]', '?'
+                    Write-GuestResult "Failure $Version TAP $($detail.Substring(0,[Math]::Min(240,$detail.Length)))"
+                }
+            }
+            if ($line -cmatch '^(Windows standard account, |Runtime |PASS |OUTPUT_DIAGNOSTIC |FAIL |Checking |ok .*v358 V357-2|[a-z]+ returned |Desktop |.{0,6}assert |.+Error: |# (tests|pass|fail|skipped) |Windows AppContainer |OK$|Ran \d+ tests|not ok |[A-Za-z]+Error: |[A-Za-z]+Exception: |\{"platform"|READ-ONLY)') {
                 $clean = ($line.Replace($user, 'fixture') -replace '[A-Za-z]:\\\S+', '[path]') -replace '[^\x20-\x7e]', '?'
                 Write-GuestResult "Python $Version $($clean.Substring(0,[Math]::Min(330,$clean.Length)))"
             }
@@ -201,6 +211,7 @@ Path(sys.argv[2]).write_text(' '.join(str(int(flag)) for flag in flags), encodin
         } else {
             $required += @('probe','package','native','permissions','upgrades')
         }
+        if ($mode -in @('311','314')) { $required += @('snapshot','measurements') }
         foreach ($check in $required) {
             if ($lines -cnotcontains "Checking $check") { $allChecksStarted = $false }
         }
@@ -229,6 +240,10 @@ Path(sys.argv[2]).write_text(' '.join(str(int(flag)) for flag in flags), encodin
         } else {
             $markers += @('PASS Windows native permissions and source integrity',
                           'PASS six previous desktop upgrades with real CLI')
+        }
+        if ($mode -in @('311','314')) {
+            $markers += 'PASS 12 output limit checks'
+            if (-not ($lines -cmatch '^ok .*v358 V357-2 snapshot iteration')) { throw 'Missing V357-2 success' }
         }
         foreach ($marker in $markers) {
             if ($lines -cnotcontains $marker) { throw 'Missing acceptance marker' }
@@ -397,9 +412,15 @@ try {
     }
     Write-GuestResult 'PASS Windows Node binary matches distribution'
     $stage = 'run-rounds'
-    $passed311 = Invoke-GuestRound '3.11' '311'
-    $passed314 = Invoke-GuestRound '3.14' '314'
-    $passed = $passed311 -and $passed314
+    if ($mode -eq '311') {
+        $passed = Invoke-GuestRound '3.11' '311'
+    } elseif ($mode -eq '314') {
+        $passed = Invoke-GuestRound '3.14' '314'
+    } else {
+        $passed311 = Invoke-GuestRound '3.11' '311'
+        $passed314 = Invoke-GuestRound '3.14' '314'
+        $passed = $passed311 -and $passed314
+    }
 } catch {
     Write-GuestResult "Win$target guest error=$stage line=$($_.InvocationInfo.ScriptLineNumber) type=$($_.Exception.GetType().Name)"
 } finally {

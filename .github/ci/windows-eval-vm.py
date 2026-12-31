@@ -164,12 +164,18 @@ def run_guest(args, target):
         verified = False
         started_test = False
         completed_rounds = set()
+        mode = Path('seed/mode.txt').read_text(encoding='ascii')
+        required = {'Python 3.11 PASS', 'Python 3.14 PASS'}
+        if mode in ('311','314') and target == '11':
+            required = {'Python 3.' + mode[1:] + ' PASS'}
+        elif mode not in ('full', 'diagnostic'):
+            raise ValueError('Invalid desktop test selection')
         while vm.poll() is None:
             elapsed = int(time.monotonic() - started)
             if connected is not None and elapsed - connected > 200:
                 network(False)
                 raise TimeoutError("Official activation exceeded its time window")
-            if elapsed > 4200 or (elapsed > 1800 and not pos) or (elapsed > 2100 and not verified):
+            if elapsed > 7200 or (elapsed > 2700 and not pos) or (elapsed > 3100 and not verified):
                 raise TimeoutError("Guest setup or test did not finish")
             if not login_seen and Path("serial.log").exists():
                 if not specialize and b"SWARM_SPECIALIZE" in Path("serial.log").read_bytes():
@@ -226,7 +232,7 @@ def run_guest(args, target):
                     if line == f"SWARM_WIN{target}_FAIL":
                         raise RuntimeError(f"Windows {target} guest test failed")
                     if line == f"SWARM_WIN{target}_PASS":
-                        if not verified or len(completed_rounds) != 2 or connected is not None:
+                        if not verified or completed_rounds != required or connected is not None:
                             raise RuntimeError("Missing guest evidence")
                         print(f"PASS Windows {target} guest finished all checks", flush=True)
                         return

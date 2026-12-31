@@ -20,7 +20,8 @@ trap cleanup EXIT
 mkdir "$temp/seed"
 python3 -IB .github/ci/stage-358.py "$temp/seed" x64
 cp .github/ci/windows-eval-guest.ps1 .github/ci/windows-output-358.py "$temp/seed/"
-[[ "$SWARM_GUEST_MODE" == diagnostic || "$SWARM_GUEST_MODE" == full ]]
+[[ "$SWARM_GUEST_MODE" == diagnostic || "$SWARM_GUEST_MODE" == full ||
+   ( "$SWARM_EVAL_WINDOWS" == 11 && "$SWARM_GUEST_MODE" =~ ^(311|314)$ ) ]]
 printf '%s' "$SWARM_GUEST_MODE" >"$temp/seed/mode.txt"
 cd "$temp"
 download() {
