@@ -39,7 +39,10 @@ print(json.dumps(result))
     legacy = subprocess.run([sys.executable, '-IB', 'tests/console/permissions.py'],
                             capture_output=True, timeout=100)
     print('Runtime POSIX diagnostic exit', legacy.returncode, 'symlink step',
-          b'.symlink_to(' in legacy.stderr, 'WinError 1314', b'WinError 1314' in legacy.stderr, flush=True)
+          b'.symlink_to(' in legacy.stderr, 'WinError 1314', b'WinError 1314' in legacy.stderr,
+          'launch failed', b'assert result.returncode' in legacy.stderr,
+          'protocol assertion', b'assert rows[0]' in legacy.stderr,
+          'timeout', b'TimeoutExpired' in legacy.stderr, flush=True)
     for trial in (1, 2):
         for stream in ('stdout', 'stderr'):
             for size in (20001, 65536, 65537):

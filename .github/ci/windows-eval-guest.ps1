@@ -4,6 +4,8 @@ $ErrorActionPreference = 'Stop'
 if ($env:USERNAME -ine 'SwarmSetup' -or $env:COMPUTERNAME -ine 'SWARMTEST') { exit 1 }
 $target = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'target.txt'))
 if ($target -notin @('10','11')) { throw 'Unexpected Windows target' }
+$mode = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'mode.txt'))
+if ($mode -cnotin @('full','diagnostic')) { throw 'Unknown suite' }
 $expected = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'guest.id'))
 if ($expected -cnotmatch '^[a-f0-9]{32}$') { throw 'Invalid media identifier' }
 if ($target -eq '11') {
@@ -117,6 +119,11 @@ function Invoke-GuestRound([string]$Version, [string]$Suffix) {
             '-Node', $node, '-Git', $git, '-ExpectedUser', $user,
             '-Architecture', 'x64', '-Target', $target
         )
+        if ($mode -eq 'diagnostic') {
+            Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'windows-output-358.py') -Destination $work
+            $arguments += '-Diagnostic'
+        }
+        Write-GuestResult "Python $Version suite=$mode"
         $log = Join-Path $work 'results.txt'
         if ($target -eq '11') {
             # Let Windows construct the environment for this user's loaded
@@ -174,7 +181,7 @@ Path(sys.argv[2]).write_text(' '.join(str(int(flag)) for flag in flags), encodin
         $lines = @(Get-Content -LiteralPath $log -Encoding UTF8)
         # The guest only has synthetic data. Avoid exposing account names and paths.
         foreach ($line in $lines) {
-            if ($line -cmatch '^(Windows standard account, |Runtime |PASS |Checking |Desktop |.{0,6}assert |.+Error: |# (tests|pass|fail|skipped) |Windows AppContainer |OK$|Ran \d+ tests|not ok |[A-Za-z]+Error: |[A-Za-z]+Exception: |\{"platform"|READ-ONLY)') {
+            if ($line -cmatch '^(Windows standard account, |Runtime |PASS |OUTPUT_DIAGNOSTIC |FAIL |Checking |Desktop |.{0,6}assert |.+Error: |# (tests|pass|fail|skipped) |Windows AppContainer |OK$|Ran \d+ tests|not ok |[A-Za-z]+Error: |[A-Za-z]+Exception: |\{"platform"|READ-ONLY)') {
                 $clean = ($line.Replace($user, 'fixture') -replace '[A-Za-z]:\\\S+', '[path]') -replace '[^\x20-\x7e]', '?'
                 Write-GuestResult "Python $Version $($clean.Substring(0,[Math]::Min(330,$clean.Length)))"
             }
@@ -188,7 +195,13 @@ Path(sys.argv[2]).write_text(' '.join(str(int(flag)) for flag in flags), encodin
             }
         }
         $allChecksStarted = $true
-        foreach ($check in @('unpack', 'fixture Git repository', 'index', 'Python identity', 'Node identity', 'frozen', 'probe', 'package', 'native', 'permissions', 'upgrades')) {
+        $required = @('unpack', 'fixture Git repository', 'index', 'Python identity', 'Node identity', 'frozen')
+        if ($mode -eq 'diagnostic') {
+            $required += @('measurements','guard','write')
+        } else {
+            $required += @('probe','package','native','permissions','upgrades')
+        }
+        foreach ($check in $required) {
             if ($lines -cnotcontains "Checking $check") { $allChecksStarted = $false }
         }
         $expectedRuntime = '^Runtime Python win-amd64 ' + [regex]::Escape($Version) + '\.[0-9]+\b.* build ' + $os.BuildNumber + ' type 1$'
@@ -204,15 +217,20 @@ Path(sys.argv[2]).write_text(' '.join(str(int(flag)) for flag in flags), encodin
             $lines -cnotcontains 'PASS standard Windows account') {
             throw 'Test evidence incomplete or failing'
         }
-        foreach ($marker in @('Runtime Windows native=x64 process=x64',
+        $markers = @('Runtime Windows native=x64 process=x64',
                                 'PASS host loopback before Node startup',
                                 'PASS Windows guard runtime win-amd64 -> win-amd64',
                                 'PASS installed CPython binaries unchanged',
-                                'PASS Windows native permissions and source integrity',
-                                'PASS six previous desktop upgrades with real CLI',
                                 'Windows AppContainer native acceptance passed',
                                 'PASS rejected ordinary AppContainer before resume',
-                                'PASS write plan, fixed script, counterexample, independent approval, stale rejection, confirmed apply')) {
+                                'PASS write plan, fixed script, counterexample, independent approval, stale rejection, confirmed apply')
+        if ($mode -eq 'diagnostic') {
+            $markers += 'PASS 12 output limit checks'
+        } else {
+            $markers += @('PASS Windows native permissions and source integrity',
+                          'PASS six previous desktop upgrades with real CLI')
+        }
+        foreach ($marker in $markers) {
             if ($lines -cnotcontains $marker) { throw 'Missing acceptance marker' }
         }
         $roundPassed = $true
