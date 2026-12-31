@@ -5,7 +5,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: native-359-${{ github.ref }}
+  group: native-359-${{ github.ref }}-${{ github.sha }}
   cancel-in-progress: false
 jobs:
   smoke:
@@ -79,7 +79,7 @@ jobs:
       - name: Linux x64 package and native policy
         if: runner.os == 'Linux'
         run: |
-          git worktree add --detach "$RUNNER_TEMP/frozen" 72d3cb0d0391570f0652b5b10c8a4ce411d0a15b
+          git worktree add --detach "$RUNNER_TEMP/frozen" 38f5f3dd220c5ba429593bd380313ff6133ca251
           cd "$RUNNER_TEMP/frozen"
           uname -sm
           python -IB "$GITHUB_WORKSPACE/.github/ci/windows-gates.py" identity

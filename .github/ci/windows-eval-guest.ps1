@@ -191,7 +191,7 @@ Path(sys.argv[2]).write_text(' '.join(str(int(flag)) for flag in flags), encodin
                     Write-GuestResult "Failure $Version TAP $($detail.Substring(0,[Math]::Min(240,$detail.Length)))"
                 }
             }
-            if ($line -cmatch '^(Windows standard account, |Runtime |PASS |OUTPUT_DIAGNOSTIC |FAIL |Checking |ok .*v358 V357-2|[a-z]+ returned |Desktop |.{0,6}assert |.+Error: |# (tests|pass|fail|skipped) |Windows AppContainer |OK$|Ran \d+ tests|not ok |[A-Za-z]+Error: |[A-Za-z]+Exception: |\{"platform"|READ-ONLY)') {
+            if ($line -cmatch '^(Windows standard account, |Runtime |PASS |OUTPUT_DIAGNOSTIC |FAIL |Checking |ok .*v358 V357-2|ok .*V359 distinct|[a-z]+ returned |Desktop |.{0,6}assert |.+Error: |# (tests|pass|fail|skipped) |Windows AppContainer |OK$|Ran \d+ tests|not ok |[A-Za-z]+Error: |[A-Za-z]+Exception: |\{"platform"|READ-ONLY)') {
                 $clean = ($line.Replace($user, 'fixture') -replace '[A-Za-z]:\\\S+', '[path]') -replace '[^\x20-\x7e]', '?'
                 Write-GuestResult "Python $Version $($clean.Substring(0,[Math]::Min(330,$clean.Length)))"
             }

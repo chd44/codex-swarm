@@ -12,8 +12,8 @@ import tempfile
 import zipfile
 
 Path = pathlib.Path
-FROZEN = '72d3cb0d0391570f0652b5b10c8a4ce411d0a15b'
-TREE = 'fbc12b112a2547ba2d1889aac309be5075da4881'
+FROZEN = '38f5f3dd220c5ba429593bd380313ff6133ca251'
+TREE = '1192c627bfb469ec95227bf28766729180025e44'
 CLI = {
     'x64': ('x86_64', 'd2lvL89PG2IqUOoF66EeGOUP9swhXcXDrjcEUqf0oEwa6jUWbGGpi6pnZWugr4UsqsHNcPgMlA5JnHINRH6g0Q=='),
     'arm64': ('aarch64', 'Xgm/yL/aXoyP3AGMPKCGf7n0MK6svAjEr9KZCjodbGnhESTLEpxgw13Qotc4swycbqmRVLOTMvArq/jrVOFbcw=='),

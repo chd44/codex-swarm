@@ -11,7 +11,7 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 APP = Path.cwd()
 PY = sys.executable
-EXPECTED = '53634f33c05d8a00ac3577bef86766dbb3c2549453ddab1d46cdb8c0a035a965'
+EXPECTED = '7f8d8e9a60b4def3eb33274c69d6589fbd12f01cf4b43317a00c06b6c3e2d764'
 SCRIPTS = APP / 'skills/codex-swarm/scripts'
 
 
