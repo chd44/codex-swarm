@@ -1,14 +1,16 @@
-# Codex Swarm 3.5.8 · Local candidate
+# Codex Swarm 3.5.9 · Local candidate
 
 [简体中文](README.zh-CN.md) · [Published 3.5.3](https://github.com/chd44/codex-swarm/releases/tag/v3.5.3)
 
-This local candidate builds on 3.5.7. The platform table describes 3.5.0. Test the new package on each target system.
+This local candidate builds on 3.5.8. The platform table describes 3.5.0. Test the new package on each target system.
 
 Coordinate native Codex agents in chat. One agent edits a separate Git worktree. A fresh reviewer checks a frozen copy of the changes. Swarm runs pinned Python checks and counterexamples under OS restrictions. You choose whether to apply the reviewed revision. **Windows runs natively in PowerShell or CMD without WSL.**
 
 Follow handoffs, messages and usage on a read-only pixel dashboard when your Codex host supports the sidebar. If the chat is in the background, return to it to see the first frame. Reopen a saved run from the original chat or view a finished run as a private offline HTML replay.
 
 ## Platform support
+
+**New in 3.5.9**　Windows keeps interpreter startup messages separate from script output. Only an empty isolation probe can retry once after a timeout. The permissions test now works with ordinary Windows accounts.
 
 **New in 3.5.8**　Reviewer cases can sort with `operator.itemgetter`, iterate over snapshot files and read inherited project constants. Failed assertions retain their messages. See [case syntax and allowed modules](docs/VERIFY.md#358-case-language).
 
@@ -43,7 +45,7 @@ On Windows, the broker stages a disposable read-only runtime. It uses the execut
 
 ## Get started
 
-Verify the local codex-swarm-v3.5.8-desktop.zip against SHA256SUMS.txt before extracting it. Run the offline tests in the extracted directory before installation. Choose one installation method. Both use the same skill location.
+Verify the local codex-swarm-v3.5.9-desktop.zip against SHA256SUMS.txt before extracting it. Run the offline tests in the extracted directory before installation. Choose one installation method. Both use the same skill location.
 
 ### Standalone skill
 
@@ -65,11 +67,11 @@ python3 -IB install.py codex
 python3 -IB scripts/swarm.py --version
 ```
 
-Keep the extracted directory. The skill links to it. To deactivate, remove only the link at ~/.agents/skills/codex-swarm after verifying its destination. The standalone codex-swarm-v3.5.8.zip is for manual skill installation only. In PowerShell, set `$OutputEncoding = [System.Text.UTF8Encoding]::new($false)` before piping a single operation object with `$operation | ConvertTo-Json -Compress -Depth 20 | & $python -IB $cli --run $run --command-stdin`. The UTF-8 input limit is 1 MiB including newlines and any BOM. Choose one of `--command-stdin`, `--command-file` or `--command`. For older runs use the options supported by their original build.
+Keep the extracted directory. The skill links to it. To deactivate, remove only the link at ~/.agents/skills/codex-swarm after verifying its destination. The standalone codex-swarm-v3.5.9.zip is for manual skill installation only. In PowerShell, set `$OutputEncoding = [System.Text.UTF8Encoding]::new($false)` before piping a single operation object with `$operation | ConvertTo-Json -Compress -Depth 20 | & $python -IB $cli --run $run --command-stdin`. The UTF-8 input limit is 1 MiB including newlines and any BOM. Choose one of `--command-stdin`, `--command-file` or `--command`. For older runs use the options supported by their original build.
 
 ### Install the skill and sidebar together
 
-If you already use the 3.1.3, 3.5.0, 3.5.1, 3.5.2, 3.5.3, 3.5.4, 3.5.5, 3.5.6 or 3.5.7 sidebar, keep the installed version and task folders. Run the new installer from the extracted 3.5.8 folder. Start the desktop application once before the first installation. On Windows and Linux, set SWARM_CODEX_CLI to the absolute path of your host's CLI with local marketplace and plugin support. Windows needs an actual .exe. The installer detects the default macOS application paths. Run the following in the extracted folder, using `python` on Windows.
+If you already use the 3.1.3, 3.5.0, 3.5.1, 3.5.2, 3.5.3, 3.5.4, 3.5.5, 3.5.6, 3.5.7 or 3.5.8 sidebar, keep the installed version and task folders. Run the new installer from the extracted 3.5.9 folder. Start the desktop application once before the first installation. On Windows and Linux, set SWARM_CODEX_CLI to the absolute path of your host's CLI with local marketplace and plugin support. Windows needs an actual .exe. The installer detects the default macOS application paths. Run the following in the extracted folder, using `python` on Windows.
 
 ```sh
 python3 -IB scripts/sidebar_install.py install

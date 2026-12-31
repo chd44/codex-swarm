@@ -114,12 +114,20 @@ def main():
     import msvcrt
     if not (sys.flags.isolated and sys.flags.no_site and sys.flags.dont_write_bytecode):
         raise RuntimeError('the AppContainer interpreter must run in isolated mode')
-    config, handle = sys.argv[1:]
+    config, handle, error_handle = sys.argv[1:]
     request = json.loads(Path(config).read_bytes())
     root = Path(request['root'])
     network = probe(request, root)
     data, filename = prepare_execution(request, root)
     sys.stdout.reconfigure(newline='\n')
+    # CPython may warn on startup in an AppContainer. Only connect fd 2
+    # to the script's pipe after the trusted bootstrap, before project code.
+    sys.stderr.flush()
+    errors = msvcrt.open_osfhandle(int(error_handle), os.O_WRONLY | os.O_BINARY)
+    try:
+        os.dup2(errors, 2, inheritable=False)
+    finally:
+        os.close(errors)
     sys.stderr.reconfigure(newline='\n')
 
     fd = msvcrt.open_osfhandle(int(handle), os.O_WRONLY | os.O_BINARY)

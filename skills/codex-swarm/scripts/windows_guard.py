@@ -25,7 +25,8 @@ HANDLE = W.HANDLE
 DWORD_PTR = C.POINTER(DWORD)
 CASE_LIMIT = 16 * 1024
 CHECK_LIMIT = 1024 * 1024
-OUTPUT_LIMITS = (64 * 1024, 64 * 1024, 256 * 1024)
+# Script stdout, script stderr, private receipt, interpreter bootstrap stderr.
+OUTPUT_LIMITS = (64 * 1024, 64 * 1024, 256 * 1024, 8192)
 READY = b'restricted-worker-ready\n'
 REPARSE = 0x400
 
@@ -310,6 +311,10 @@ def inventory(folder, excluded):
     return entries
 
 
+class IsolationDeadline(RuntimeError):
+    """Only an expired clock can justify another empty preflight."""
+
+
 class CopyBudget:
     def __init__(self, byte_limit, item_limit, deadline):
         self.remaining = byte_limit
@@ -318,8 +323,10 @@ class CopyBudget:
 
     def copy(self, source, dest, excluded):
         self.items -= 1
-        if self.items < 0 or time.monotonic() > self.deadline:
-            raise RuntimeError('isolated copy exceeded size or preparation limit')
+        if self.items < 0:
+            raise RuntimeError('isolated copy exceeded item limit')
+        if time.monotonic() > self.deadline:
+            raise IsolationDeadline('preparation')
         if source.resolve(strict=True) != source:
             raise RuntimeError('isolated input traversed a reparse point')
         state = checked_stat(source)
@@ -519,7 +526,7 @@ def read_output(api, process, streams):
         for handle, output, limit in zip(streams, outputs, OUTPUT_LIMITS):
             while True:
                 if time.monotonic() > deadline:
-                    raise RuntimeError('isolated process exceeded its time limit')
+                    raise IsolationDeadline('execution')
                 available = DWORD()
                 if not api.peek(handle, None, 0, None, C.byref(available), None):
                     if C.get_last_error() in (109, 232):  # Closed pipe.
@@ -647,6 +654,7 @@ def launch(api, sid, executable, worker, config, root, host, name):
         stdout, output_parent, close_output = pipe(api, stack)
         stderr, error_parent, close_error = pipe(api, stack)
         diagnostic, diagnostic_parent, close_diagnostic = pipe(api, stack)
+        bootstrap, bootstrap_parent, close_bootstrap = pipe(api, stack)
         close_input(input_parent)
 
         job = require(api.create_job(None, None), 'CreateJobObjectW')
@@ -660,7 +668,7 @@ def launch(api, sid, executable, worker, config, root, host, name):
         require(api.set_job(job, 9, C.byref(limits), C.sizeof(limits)), 'SetInformationJobObject')
 
         attributes = (
-            (HANDLE_LIST, (HANDLE * 4)(stdin.value, stdout.value, stderr.value, diagnostic.value)),
+            (HANDLE_LIST, (HANDLE * 5)(stdin.value, stdout.value, stderr.value, diagnostic.value, bootstrap.value)),
             (SECURITY_CAPABILITIES, SecurityCapabilities(sid, None, 0, 0)),
             (JOB_LIST, (HANDLE * 1)(job)),
             (CHILD_PROCESS_POLICY, DWORD(1)),  # PROCESS_CREATION_CHILD_PROCESS_RESTRICTED.
@@ -683,7 +691,7 @@ def launch(api, sid, executable, worker, config, root, host, name):
         startup.StartupInfo.dwFlags = 0x100  # STARTF_USESTDHANDLES.
         startup.StartupInfo.hStdInput = stdin
         startup.StartupInfo.hStdOutput = stdout
-        startup.StartupInfo.hStdError = stderr
+        startup.StartupInfo.hStdError = bootstrap
         startup.lpAttributeList = C.cast(values, PTR)
         system_root = api.system_root()
         # Windows needs the launching account's LocalAppData to resolve
@@ -700,7 +708,7 @@ def launch(api, sid, executable, worker, config, root, host, name):
             f'{key}={value}' for key, value in sorted(environment.items(), key=lambda p: p[0].upper())
         ) + '\0\0')
         command = utf16_buffer(subprocess.list2cmdline([
-            str(executable), '-IBSu', '-X', 'utf8', str(worker), str(config), str(diagnostic.value)
+            str(executable), '-IBSu', '-X', 'utf8', str(worker), str(config), str(diagnostic.value), str(stderr.value)
         ]))
         # A background process has no interactive desktop to dismiss a
         # loader error. Inherit fail-fast error handling in the child.
@@ -726,7 +734,7 @@ def launch(api, sid, executable, worker, config, root, host, name):
 
         stack.callback(stop_process)
         for handle, close in ((stdin, close_input), (stdout, close_output), (stderr, close_error),
-                              (diagnostic, close_diagnostic)):
+                              (diagnostic, close_diagnostic), (bootstrap, close_bootstrap)):
             close(handle)
 
         verify_process(api, stack, process.hProcess, sid, job)
@@ -737,7 +745,7 @@ def launch(api, sid, executable, worker, config, root, host, name):
         config.write_text(json.dumps(request, ensure_ascii=True), encoding='ascii')
         if api.resume(process.hThread) != 1:
             raise RuntimeError('isolated process was not suspended as expected')
-        return read_output(api, process.hProcess, (output_parent, error_parent, diagnostic_parent))
+        return read_output(api, process.hProcess, (output_parent, error_parent, diagnostic_parent, bootstrap_parent))
 
 
 def run():
@@ -822,15 +830,15 @@ def run():
             'catalog': catalog, 'port': listener.getsockname()[1], 'write_test': '.' + name,
         }, ensure_ascii=True), encoding='ascii')
         if time.monotonic() > deadline:
-            raise RuntimeError('isolated copy exceeded preparation limit')
+            raise IsolationDeadline('preparation')
 
-        status, out, err, diagnostic = launch(api, sid, runtime, worker, config, root, host, name)
+        status, out, err, diagnostic, bootstrap = launch(api, sid, runtime, worker, config, root, host, name)
         if select.select([listener], [], [], 0)[0]:
             raise RuntimeError('isolated process reached the loopback listener')
         if not diagnostic.startswith(READY) and status == 0xc0000017 and emulated and not pinned:
             raise RuntimeError('x64 emulation failed; use native ARM64 CPython')
         if not diagnostic.startswith(READY):
-            raise RuntimeError(f'Windows isolation self-test failed (exit 0x{status:08x}): ' + err.decode('utf-8', 'replace')[-1300:])
+            raise RuntimeError(f'Windows isolation self-test failed (exit 0x{status:08x}): ' + (bootstrap + err).decode('utf-8', 'replace')[-1300:])
         payload = diagnostic[len(READY):]
         if mode == '--case':
             # The receiver is never staged or imported in the AppContainer.
@@ -853,8 +861,21 @@ def run():
         }
 
 
+def checked_run():
+    try:
+        return run()
+    except IsolationDeadline as exc:
+        if sys.argv[1:] != ['--probe']:
+            raise
+        # The old container has been destroyed. Recheck every restriction in
+        # a fresh one, once, under the launcher's existing overall timeout.
+        result = run()
+        result['meta']['probeRetry'] = exc.args[0]
+        return result
+
+
 def main():
-    result = run()
+    result = checked_run()
     sys.stdout.buffer.write(json.dumps(result, ensure_ascii=True).encode('ascii') + b'\n')
 
 

@@ -21,6 +21,8 @@ function preflightFailure(text){
     [/local CPython|standard local CPython|standard library unavailable/i,'需要本机标准 CPython 安装'],
     [/CreateAppContainerProfile|GetAppContainerFolderPath/,'无法建立本机临时应用容器'],
     [/LPAC|CreateProcessW|process policy|JobObject/,'无法确认 Windows 的进程限制'],
+    [/IsolationDeadline: preparation/,'准备隔离副本超时'],
+    [/IsolationDeadline: execution/,'隔离进程自检超时'],
     [/exceeded.*limit/i,'临时副本或受限进程达到资源上限'],
     [/seccomp/i,'系统调用限制不可用，请核对 libseccomp.so.2'],
     [/Landlock|landlock_/,'内核文件访问限制不可用，请核对 Landlock'],
@@ -101,6 +103,7 @@ export function isolationStatus(){
     }
     const r=invoke(dir,['--probe']);
     if(!r.restricted||r.status!==0||r.stdout.trim()!=='ok')throw Error(r.error?.code||'PROBE_FAILED');
+    if(windows && ['preparation','execution'].includes(r.meta?.probeRetry))status.probeRetry=r.meta.probeRetry;
     status.available=true;
   }catch(e){
     status.reason='系统隔离自检失败，写入与验收已阻止。'+hint+'。'+(e.code||e.message);

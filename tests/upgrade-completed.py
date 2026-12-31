@@ -14,6 +14,8 @@ ROOT = Path(__file__).resolve().parents[1]
 CURRENT = json.loads((ROOT/'package.json').read_bytes())['version']
 # Two distinct packages circulated under 3.5.3. Test both without editing their files.
 PREVIOUS = {
+    'bf0c6cbc4d27680dee5b49f72150551e33493572225b3cdf5bd17c2ff60753f8':
+        ('3.5.8', '0c02c1d5d28eb86e870db1ef83111d267f319e1ec2389abed4d5cdfdaefee67a'),
     '76e4e47558c5f24d16996d0b0befb29b1251d325c5d6f971ab53457f955c85a8':
         ('3.5.7', '93225b58b644d8edca20c2ec2e8b195a5ebcb4dfca8a2962400294b4d3ae25a7'),
     '03d486ad7eb0e00f32ef11d845d002ed6eac6d5c2dc27932fa038b3bf1ce7c45':

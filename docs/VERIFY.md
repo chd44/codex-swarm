@@ -1,4 +1,4 @@
-# Verifying 3.5.8
+# Verifying 3.5.9
 
 ## Native operating system checks
 
@@ -14,6 +14,12 @@ python -IB tests/check.py --require-write
 The test creates temporary users' directories, local fixtures and synthetic event records. It does not contact a model. The tests verify private files, process locks, rejection of links, registration failure recovery, rollback, an actual stdio viewer with simulated host input, conflicting assignments, UTF-8 JSON files, history, cross-thread rejection and a private offline HTML replay. A single successful assignment must be recorded after the race. On Windows also verify ACL inheritance, refusal of overly broad grants, junction traversal refusal and the write gate. An unavailable feature is not a successful desktop test.
 
 In a disposable Windows or Linux account with a compatible desktop host, set SWARM_CODEX_CLI to its absolute path and try the sidebar installer. Verify the selected task after reopening and compare the rendered version with the saved one. On a host without a sidebar, confirm that a completed task can still be replayed and the client does not dispatch the job twice. If isolation is unavailable, write plans must be refused before dispatch. Otherwise verify that the portable write test exercises a fixed script, a real counterexample and a version-confirmed application. A changed source or test file must prevent application. Do not run the following macOS-specific probes on those systems.
+
+## Windows output and permissions in 3.5.9
+
+Run `python -IB scripts/swarm.py --check-isolation` in a fresh standard account. Require `available=true`. A reported `probeRetry` means the empty probe exceeded its preparation or execution deadline once and passed a fresh check. A second failure must block writing. Scripts and cases never retry.
+
+Run `python -IB tests/console/permissions.py` and `python -IB tests/windows-guard.py`. The first uses the Windows JSON receipt and tests a local NTFS junction without requiring symlink privileges. The second requires clean output at 20,001 and 65,536 bytes on each stream, refusal at 65,537 bytes, and preservation of warnings deliberately printed by a script. Test both Python 3.11 and 3.14.
 
 ## macOS desktop
 
@@ -67,7 +73,7 @@ The integration test uses synthetic agent events with actual Git copies, a restr
 ```sh
 python3 -IB scripts/package_release.py dist --release-channel --desktop-zip
 cd dist
-shasum -a 256 codex-swarm-v3.5.8.tar.gz codex-swarm-v3.5.8.zip codex-swarm-v3.5.8-desktop.zip
+shasum -a 256 codex-swarm-v3.5.9.tar.gz codex-swarm-v3.5.9.zip codex-swarm-v3.5.9-desktop.zip
 ```
 
 Compare all three local archives with the source files. No publication is required.
@@ -76,7 +82,7 @@ Run python3 -IB tests/sidebar-host.py with the bundled Codex CLI available. It c
 
 ## Completed upgrades and case evidence
 
-With a local desktop CLI, pass an original, checksum-pinned 3.5.3, 3.5.4, 3.5.5, 3.5.6 or 3.5.7 desktop ZIP to `python3 -IB tests/upgrade-completed.py path/to/previous-desktop.zip`. The test creates an isolated home, finishes a task with the older installation, upgrades to this package, checks the original and current routers, checks offline replay and status, and rolls back. Supply both 3.5.3 archives as separate arguments to test both identities. It never edits a saved runtime to simulate an upgrade.
+With a local desktop CLI, pass an original, checksum-pinned 3.5.3, 3.5.4, 3.5.5, 3.5.6, 3.5.7 or 3.5.8 desktop ZIP to `python3 -IB tests/upgrade-completed.py path/to/previous-desktop.zip`. The test creates an isolated home, finishes a task with the older installation, upgrades to this package, checks the original and current routers, checks offline replay and status, and rolls back. Supply both 3.5.3 archives as separate arguments to test both identities. It never edits a saved runtime to simulate an upgrade.
 
 Cases support data expressions, assignments, loops, comprehensions, typed exception handlers, public project functions and selected standard library operations such as json.dumps and math.sqrt. Reflection, exception bindings, unrestricted imports and dynamic code are unavailable. Use pinned checks for full Python scripts. Run cases only on trusted projects. An independent receiver collects execution events and requires a normal completion marker as well as exit code zero. The tests cover unavailable capabilities, project exceptions, shutdown-time exit overrides, empty replacements, large call lists and the original confirmation flow.
 

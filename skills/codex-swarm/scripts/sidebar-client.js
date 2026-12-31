@@ -1,7 +1,7 @@
 // This bridge is included only in the MCP App. It never reads a URL or local storage.
 window.swarmBridge=(()=>{
   document.documentElement.style.setProperty('--hive-meadow','url("'+window.swarmArt.meadow+'")');
-  const version=document.documentElement.dataset?.swarmRelease||'3.5.8';
+  const version=document.documentElement.dataset?.swarmRelease||'3.5.9';
   const mount=Array.from(crypto.getRandomValues(new Uint8Array(12)),n=>n.toString(16).padStart(2,'0')).join('');
   const pending=new Map();
   let board='',signal;

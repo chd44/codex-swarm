@@ -1,5 +1,11 @@
 # Changelog / 更新记录
 
+## 3.5.9 · 本地候选版
+
+- 分离 Windows 解释器启动消息和脚本标准错误，保留各 64 KiB 的输出限制。
+- 仅空白隔离自检遇到准备或执行超时后允许全新重试一次。普通账户权限测试改用原生 JSON 回执和 NTFS 目录联接。兼容 3.5.8 历史任务。
+- Separate Windows startup diagnostics from script stderr, retry a timed-out empty preflight once and test native permissions without symlink privileges.
+
 ## 3.5.8 · 本地候选版
 
 - 修复反例中 itemgetter 选取和排序、只读快照文件逐行迭代、继承类常量的读取与副本隔离。

@@ -153,7 +153,7 @@ def native(root):
                      *other.glob('*.pyd'), *(other/'DLLs').glob('*.pyd')]
     before = {path:digest(path.read_bytes()) for path in binaries}
     probe = result(invoke(blank, '--probe'))
-    assert probe['stdout'] == 'ok\n', probe
+    assert probe['stdout'] == 'ok\n' and probe['stderr'] == '', probe
     assert probe['meta']['network'] in ('loopback-connect-denied', 'winsock-startup-blocked'), probe
     import sysconfig
     expected = 'win-arm64' if companion else sysconfig.get_platform()
@@ -185,9 +185,22 @@ def native(root):
             (project / 'check.py').write_bytes(check)
             r = invoke(project, 'check.py', digest(check))
             if size <= 65536:
-                assert result(r)[stream] == 'a'*size
+                row = result(r)
+                other = 'stderr' if stream == 'stdout' else 'stdout'
+                assert row['exit'] == 0 and row[stream] == 'a'*size and not row[other], (
+                    stream, size, len(row['stdout']), len(row['stderr']))
             else:
                 reject(r)
+    # A script can print the same text as a startup warning. It is still output.
+    prefix = b'Failed to find real location of python.exe\n'
+    check = f'import os, sys\nos.write(2, {prefix!r})\nsys.stderr.write("z"*{65536-len(prefix)})\n'.encode()
+    (project / 'check.py').write_bytes(check)
+    report = result(invoke(project, 'check.py', digest(check)))
+    assert report['exit'] == 0 and report['stderr'].encode() == prefix + b'z'*(65536-len(prefix))
+    check += b'os.write(2, b"!")\n'
+    (project / 'check.py').write_bytes(check)
+    reject(invoke(project, 'check.py', digest(check)))
+    print('PASS V358-1 startup, script stderr and exact stream limits', flush=True)
     check = b'while True: pass\n'
     (project / 'check.py').write_bytes(check)
     reject(invoke(project, 'check.py', digest(check)))
@@ -211,14 +224,57 @@ def worker_architecture(root):
             raise AssertionError('Invalid worker image accepted')
 
 
+def cold_start(root):
+    # Exercise the real deadline and dispatcher without needing a slow VM.
+    broker = runpy.run_path(str(BROKER))
+    try:
+        broker['CopyBudget'](128, 1, 0).copy(root, root / 'unused', set())
+    except RuntimeError as exc:
+        deadline = exc
+    else:
+        raise AssertionError('expired staging deadline accepted')
+    assert str(deadline) == 'preparation', 'time and size failures need distinct handling'
+    entry = broker['checked_run']
+    saved = sys.argv
+    try:
+        for args, error, retry, success in (
+            (['--probe'], deadline, True, True),
+            (['--probe'], broker['IsolationDeadline']('execution'), True, True),
+            (['--probe'], deadline, True, False),
+            (['--probe'], RuntimeError('isolated process exceeded its output limit'), False, False),
+            (['--probe'], RuntimeError('unverified isolation'), False, False),
+            (['check.py','0'*64], deadline, False, False),
+            (['--case','0'*64], deadline, False, False),
+        ):
+            attempts = []
+            def attempt():
+                attempts.append(1)
+                if len(attempts) == 1 or not success:
+                    raise error
+                return {'restricted': True, 'meta': {'calls': []}}
+            entry.__globals__['run'] = attempt
+            sys.argv = [str(BROKER), *args]
+            try:
+                reply = entry()
+            except RuntimeError as exc:
+                assert not success and exc is error
+            else:
+                assert success and reply['restricted'] and reply['meta']['probeRetry'] in ('execution', 'preparation')
+            assert len(attempts) == 1 + int(retry)
+    finally:
+        sys.argv = saved
+    print('PASS V358-2 retry only the empty probe once on deadline', flush=True)
+
+
 def main():
     with TemporaryDirectory(prefix='swarm-win-acceptance-') as directory:
         root = Path(directory).resolve(strict=True)
-        assert runpy.run_path(str(BROKER))['OUTPUT_LIMITS'] == (65536, 65536, 262144)
+        assert runpy.run_path(str(BROKER))['OUTPUT_LIMITS'] == (65536, 65536, 262144, 8192)
         check_metadata_denial(root)
         copy_boundary(root)
         changed_tree(root)
         worker_architecture(root)
+        cold_start(root)
         if sys.platform == 'win32':
             native(root)
             print('Windows AppContainer native acceptance passed')

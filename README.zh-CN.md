@@ -1,14 +1,16 @@
-# Codex Swarm 3.5.8 · 本地候选版
+# Codex Swarm 3.5.9 · 本地候选版
 
 [English](README.md) · [3.5.3 正式版](https://github.com/chd44/codex-swarm/releases/tag/v3.5.3)
 
-本地候选从 3.5.7 续修。下表记录 3.5.0 的历史验证范围。新包需要在目标系统重新验收。
+本地候选从 3.5.8 续修。下表记录 3.5.0 的历史验证范围。新包需要在目标系统重新验收。
 
 在 Codex 聊天中分工，让一名成员在独立 Git 工作树里修改代码，另一名成员检查同一份改动。蜂巢在系统隔离环境中运行指定脚本和反例。审核通过后，只有你确认的版本才能合回。**Windows 可直接在 PowerShell 或 CMD 中使用，无需 WSL。**
 
 宿主支持侧栏时，可以在右侧的像素看板查看进度、交接、留言和用量。没有侧栏也能在聊天里协作，任务结束后可以打开本机 HTML 回放。
 
 ## 代码写入与独立验收
+
+**3.5.9 更新**　Windows 将 Python 启动消息与脚本输出分开。只有空白隔离自检超时才重试一次。普通账户可以直接运行权限测试。
 
 **3.5.8 更新**　反例支持用 `operator.itemgetter` 排序、逐行读取快照文件及读取继承的项目常量。断言失败时保留自定义消息。详见[语法与标准库清单](docs/ISOLATION.zh-CN.md#语法与属性)。
 
@@ -55,9 +57,9 @@ Windows 会在临时副本中调整与 Python 主程序完全相同的重复应�
 
 ## 解压和准备
 
-本地完整包为 `codex-swarm-v3.5.8-desktop.zip`。解压前对照同目录的 `SHA256SUMS.txt`，用 PowerShell 的 `Get-FileHash`、Linux 的 `sha256sum` 或 Mac 的 `shasum -a 256` 核对文件。
+本地完整包为 `codex-swarm-v3.5.9-desktop.zip`。解压前对照同目录的 `SHA256SUMS.txt`，用 PowerShell 的 `Get-FileHash`、Linux 的 `sha256sum` 或 Mac 的 `shasum -a 256` 核对文件。
 
-先把 ZIP 解压到自己有权限、可以长期保留的目录。以下命令在解压出的 `codex-swarm-v3.5.8` 内运行。首次安装在下面两种方式中选一种，两者共用同一个技能位置。
+先把 ZIP 解压到自己有权限、可以长期保留的目录。以下命令在解压出的 `codex-swarm-v3.5.9` 内运行。首次安装在下面两种方式中选一种，两者共用同一个技能位置。
 
 ### 方式一 · 只装技能
 
@@ -87,11 +89,11 @@ python3 -IB install.py codex
 python3 -IB scripts/swarm.py --version
 ```
 
-离线测试使用临时目录和模拟记录，不会在真实聊天派工。确认测试成功后再安装。版本查询应显示 `codex-swarm 3.5.8`。另有只含技能的 `codex-swarm-v3.5.8.zip`，适合手动管理技能时使用。它不含侧栏安装器。
+离线测试使用临时目录和模拟记录，不会在真实聊天派工。确认测试成功后再安装。版本查询应显示 `codex-swarm 3.5.9`。另有只含技能的 `codex-swarm-v3.5.9.zip`，适合手动管理技能时使用。它不含侧栏安装器。
 
 ### 方式二 · 同时安装技能和侧栏
 
-从 3.1.3、3.5.0、3.5.1、3.5.2、3.5.3、3.5.4、3.5.5、3.5.6 或 3.5.7 侧栏版升级时，保留原安装和任务目录，在新解压的 3.5.8 目录运行下方安装器。首次安装前，先在支持本机插件与 MCP Apps 文件查看器的 Codex 里完成首次启动。Windows 和 Linux 需要把环境变量 `SWARM_CODEX_CLI` 指向配套的命令行程序绝对路径。必须支持本地插件登记，Windows 须为实际的 .exe 文件。下面的路径仅为示例，先换成本机路径。Mac 会自动查找默认位置。
+从 3.1.3、3.5.0、3.5.1、3.5.2、3.5.3、3.5.4、3.5.5、3.5.6、3.5.7 或 3.5.8 侧栏版升级时，保留原安装和任务目录，在新解压的 3.5.9 目录运行下方安装器。首次安装前，先在支持本机插件与 MCP Apps 文件查看器的 Codex 里完成首次启动。Windows 和 Linux 需要把环境变量 `SWARM_CODEX_CLI` 指向配套的命令行程序绝对路径。必须支持本地插件登记，Windows 须为实际的 .exe 文件。下面的路径仅为示例，先换成本机路径。Mac 会自动查找默认位置。
 
 ```powershell
 $env:SWARM_CODEX_CLI = 'C:\实际目录\codex.exe'
@@ -124,7 +126,7 @@ python3 -IB scripts/sidebar_install.py check
 ## 停用和回退
 
 - 只装技能时，先确认技能位置是指向本次解压目录的链接。停用时只移除这个目录链接，保留源目录和项目记录。遇到实体目录或指向其他版本的链接，停止操作。
-- 通过安装器装侧栏时，在当前发行目录 `~/.local/share/codex-swarm/releases/v3.5.8` 下运行 `python3 -IB switch.py rollback` 切回上一个已验证的版本。首次安装没有旧版时，用 `python3 -IB switch.py uninstall` 停用。Windows 把 python3 换成 python，继续保留原来的 SWARM_CODEX_CLI 设置。
+- 通过安装器装侧栏时，在当前发行目录 `~/.local/share/codex-swarm/releases/v3.5.9` 下运行 `python3 -IB switch.py rollback` 切回上一个已验证的版本。首次安装没有旧版时，用 `python3 -IB switch.py uninstall` 停用。Windows 把 python3 换成 python，继续保留原来的 SWARM_CODEX_CLI 设置。
 - 保留项目下 `work/codex-swarm` 及原版安装目录。旧任务用创建它的版本继续。隔离检查失败时不得改用普通命令放行。
 
 更多细节见[技能说明](skills/codex-swarm/SKILL.md)、[验证流程](docs/VERIFY.md)及[素材来源](docs/ASSETS.md)。

@@ -297,24 +297,24 @@ print(json.dumps(sys.argv[1:]))
 raise SystemExit(int(sys.argv[-1]))
 """
         base = self.home/'.local/share/codex-swarm'
-        old = base/'releases/v3.5.7/entry/codex-swarm/scripts'
+        old = base/'releases/v3.5.8/entry/codex-swarm/scripts'
         old.mkdir(parents=True)
         (old/'swarm.py').write_bytes(code.encode())
-        (old.parent/'package.json').write_bytes(b'{"version":"3.5.7"}')
+        (old.parent/'package.json').write_bytes(b'{"version":"3.5.8"}')
         h = hashlib.sha256()
         for name in ('../package.json','swarm.py'):
             h.update(name.encode()+b'\0'+(old/name).read_bytes()+b'\0')
-        runtime = {'version':'3.5.7','coreId':h.hexdigest()}
+        runtime = {'version':'3.5.8','coreId':h.hexdigest()}
         registry = base/'sidebar-v1.json'
-        registry.write_text(json.dumps({'format':1,'releases':{'3.5.7':{'runtime':runtime}}}),encoding='utf-8')
+        registry.write_text(json.dumps({'format':1,'releases':{'3.5.8':{'runtime':runtime}}}),encoding='utf-8')
         driver = """import json,sys,runpy
 from pathlib import Path
 script=sys.argv.pop(1)
 call=runpy.run_path(script)['continue_original']
 base=Path.home()/'.local/share/codex-swarm'
-runtime=json.loads((base/'sidebar-v1.json').read_bytes())['releases']['3.5.7']['runtime']
-call.__globals__.update(WINDOWS=True,CHANNEL='native',SCRIPTS=base/'releases/v3.5.8/entry/codex-swarm/scripts',
-    ENGINE_VERSION='3.5.8',checked=lambda run:{'state':{'swarmVersion':'3.5.7','runtime':runtime}},
+runtime=json.loads((base/'sidebar-v1.json').read_bytes())['releases']['3.5.8']['runtime']
+call.__globals__.update(WINDOWS=True,CHANNEL='native',SCRIPTS=base/'releases/v3.5.9/entry/codex-swarm/scripts',
+    ENGINE_VERSION='3.5.9',checked=lambda run:{'state':{'swarmVersion':'3.5.8','runtime':runtime}},
     require_private=lambda *a,**kw:None)
 call(Path.cwd())
 raise AssertionError('launcher returned')

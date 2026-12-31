@@ -116,6 +116,7 @@ function snapshot(root,thread,id,cores){
   guard(s.native===3&&s.owner===thread&&s.cwd===root&&s.runDir===run);
   // Display-only compatibility. Never load a prior engine for mutation.
   const previousCore=new Map([
+    ['3.5.8','0c02c1d5d28eb86e870db1ef83111d267f319e1ec2389abed4d5cdfdaefee67a'],
     ['3.5.7','93225b58b644d8edca20c2ec2e8b195a5ebcb4dfca8a2962400294b4d3ae25a7'],
     ['3.5.6','da744b0af76f1114a3003e55abb67a420373bf1a627bf67a816c40f02d34dd82'],
     ['3.5.5','88460b94e3256e492f354be8d25f72c42c28b01efe41385a2caf498fd4635001'],
