@@ -8,6 +8,8 @@ import os
 from pathlib import Path
 import queue
 import re
+import runpy
+import shlex
 import shutil
 import stat
 import subprocess
@@ -211,6 +213,178 @@ class PortableFlow(unittest.TestCase):
             self.assertNotEqual(self.cli_process(*args, *conflict, pipe=valid).returncode, 0)
         self.assertNotEqual(self.cli_process(*args, thread=self.other, pipe=valid).returncode, 0)
         self.assertEqual((run / 'state.json').read_bytes(), before)
+
+    def test_control_commands_are_single_literal_invocations(self):
+        api = runpy.run_path(str(SIDEBAR.with_name('swarm.py')))
+        run = str(self.workspace)
+        control = lambda argv: api['control_call'](argv, run, 'qa')
+        prefix = [sys.executable, '-IB', str(SIDEBAR.with_name('swarm.py')), '--run', run]
+        command = prefix + ['--command', json.dumps(dict(op='deliver', id='qa', text='x ; y # quoted'))]
+        self.assertTrue(control(command))
+        self.assertTrue(control(prefix + ['--command-stdin']))
+        self.assertFalse(control(prefix + ['--command-stdin', '--command', '{}']))
+        self.assertTrue(control(prefix + ['--command-file', str(self.workspace/'a b.json')]))
+        self.assertFalse(control([*command, 'extra']))
+        self.assertFalse(control([*command[:2], 'swarm.py', *command[3:]]))
+        self.assertFalse(control('false # --command swarm.py'))
+        if os.name == 'posix':
+            line = shlex.join(command)
+            self.assertTrue(control(['/bin/zsh','-lc',line]))
+            for suffix in ('; true', ' # extra', ' && true', ' || true', ' | true', '\ntrue', '$(true)', ' > out'):
+                self.assertFalse(control(line + suffix))
+        else:
+            literal = '& ' + ' '.join("'"+word+"'" for word in command)
+            self.assertTrue(control(literal))
+            self.assertFalse(control(literal+'; exit'))
+
+    def test_literal_windows_worker_input_and_rejected_shell_syntax(self):
+        # Parse recorded PowerShell text on every platform. Never run the text.
+        entry = SIDEBAR.with_name('swarm.py')
+        control = runpy.run_path(str(entry))['control_call']
+        control.__globals__['WINDOWS'] = True
+        run = str(self.workspace)
+        action = json.dumps(dict(op='deliver', id='qa', text="已核对 worker's 输入 | #"), ensure_ascii=False)
+        call = f'& "{sys.executable}" -IB "{entry}" --run "{run}" --command-stdin'
+        pipe = "'" + action.replace("'", "''") + "' | " + call
+        setup = '$OutputEncoding = [System.Text.UTF8Encoding]::new($false); '
+        for line in (pipe, setup + pipe, ['pwsh.exe','-NoProfile','-Command', pipe]):
+            self.assertTrue(control(line, run, 'qa'))
+        for line in (pipe+'; exit', 'dir | '+call, pipe+' # ignored', pipe+' | more',
+                     pipe.replace('qa','other'), pipe.replace('--command-stdin','--command-file a'),
+                     setup+'dir; '+pipe, pipe+' && echo', pipe+'\nexit', pipe.replace(' -IB ', ' -c ')):
+            self.assertFalse(control(line, run, 'qa'))
+        self.assertFalse(control(pipe, run+'-other', 'qa'))
+
+    def test_dispatch_input_errors(self):
+        def refused(*args):
+            result = self.cli_process(*args)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertNotIn('Traceback', result.stderr)
+            return result.stderr
+
+        for option in ('--turn-budget', '--max-parallel'):
+            for value in ('0', '-2', 'a'):
+                self.assertIn('正整数', refused('--explain-route', option, value))
+        self.assertIn('目录', refused('--workspace', self.plan, '--history'))
+        original = json.loads(self.plan.read_bytes())
+        for field in ('parallelLimit', 'turnBudget'):
+            for value in ('2', False, -1, None):
+                self.plan.write_text(json.dumps({**original, field:value}), encoding='utf-8')
+                self.assertIn('正整数', refused('--plan', self.plan))
+        self.plan.write_text(json.dumps(original), encoding='utf-8')
+        run = self.cli('--plan', self.plan)['run']
+        for command in ('[]', 'null', '{}'):
+            self.assertIn('JSON', refused('--run', run, '--command', command))
+        self.assertIn('不支持', refused('--run', run, '--command', '{"op":"unknown"}'))
+
+    def test_v355_windows_cwd_requires_exact_local_snapshot(self):
+        same = runpy.run_path(str(SIDEBAR.with_name('swarm.py')))['same_command_directory']
+        same.__globals__['WINDOWS'] = True
+        cwd = r'D:\Work Space\项目\snap'
+        for local in (cwd, 'd:/Work Space/项目/snap', 'file:///d:/Work%20Space/%E9%A1%B9%E7%9B%AE/snap',
+                      'file:///D:/Work Space/项目/snap'):
+            self.assertTrue(same(local, cwd), local)
+        for other in (None, 'file://someone/D:/Work Space/项目/snap', 'D:Work Space/项目/snap',
+                      'E:/Work Space/项目/snap', 'D:/Work Space/项目/../项目/snap', 'D:/work space/项目/snap',
+                      'file:///D:/Work%20Space/%E9%A1%B9%E7%9B%AE/snap?x', cwd + '/other'):
+            self.assertFalse(same(other, cwd), other)
+
+    def test_v355_windows_previous_command_waits_for_json_and_preserves_exit(self):
+        # Exercise the Windows branch with a real child process on every host.
+        # Use only temporary files, including the registry and the simulated launcher.
+        code = """import json,sys
+print(json.dumps(sys.argv[1:]))
+raise SystemExit(int(sys.argv[-1]))
+"""
+        base = self.home/'.local/share/codex-swarm'
+        old = base/'releases/v3.5.7/entry/codex-swarm/scripts'
+        old.mkdir(parents=True)
+        (old/'swarm.py').write_bytes(code.encode())
+        (old.parent/'package.json').write_bytes(b'{"version":"3.5.7"}')
+        h = hashlib.sha256()
+        for name in ('../package.json','swarm.py'):
+            h.update(name.encode()+b'\0'+(old/name).read_bytes()+b'\0')
+        runtime = {'version':'3.5.7','coreId':h.hexdigest()}
+        registry = base/'sidebar-v1.json'
+        registry.write_text(json.dumps({'format':1,'releases':{'3.5.7':{'runtime':runtime}}}),encoding='utf-8')
+        driver = """import json,sys,runpy
+from pathlib import Path
+script=sys.argv.pop(1)
+call=runpy.run_path(script)['continue_original']
+base=Path.home()/'.local/share/codex-swarm'
+runtime=json.loads((base/'sidebar-v1.json').read_bytes())['releases']['3.5.7']['runtime']
+call.__globals__.update(WINDOWS=True,CHANNEL='native',SCRIPTS=base/'releases/v3.5.8/entry/codex-swarm/scripts',
+    ENGINE_VERSION='3.5.8',checked=lambda run:{'state':{'swarmVersion':'3.5.7','runtime':runtime}},
+    require_private=lambda *a,**kw:None)
+call(Path.cwd())
+raise AssertionError('launcher returned')
+"""
+        for rc in (0, 17):
+            argv = ['--run',str(self.workspace),'--command','{"op": "list", "text":"test 中文"}',str(rc)]
+            proc = subprocess.run([sys.executable,'-IB','-c',driver,str(SIDEBAR.with_name('swarm.py')),*argv],
+                                  cwd=self.workspace,env=self.env,capture_output=True,encoding='utf-8',timeout=30)
+            self.assertEqual(proc.returncode,rc,proc.stderr)
+            self.assertEqual(json.loads(proc.stdout),argv)
+
+    def test_damaged_rollout_blocks_delivery_without_advancing_the_cursor(self):
+        run = Path(self.cli('--plan', self.plan)['run'])
+        lease = self.cli(*self.command(run, 'assign'))
+        folder = self.home/'sessions'/datetime.date.today().strftime('%Y/%m/%d')
+        folder.mkdir(parents=True)
+        trace = folder/f'rollout-synthetic-{self.child}.jsonl'
+        self.append_event(trace, dict(id=self.child, parent_thread_id=self.owner,
+                                      agent_path='/root/reader'), 'session_meta')
+        self.append_event(trace, dict(type='task_started', turn_id='turn'))
+        self.cli(*self.command(run, 'join', nonce=lease['nonce']), thread=self.child)
+        state = run/'state.json'
+        saved, initial = state.read_bytes(), trace.read_bytes()
+        partial = b'{"type":"event_msg","payload":'
+        with trace.open('ab') as f:
+            f.write(partial)
+        self.assertEqual(self.cli('--run', run)['tasks'][0]['status'], 'running')
+        self.assertEqual(state.read_bytes(), saved)
+        for corrupted in (b'private-marker', b'\xff'):
+            with trace.open('r+b') as f:
+                f.seek(len(initial))
+                f.write(partial + corrupted + b'\n')
+                f.truncate()
+            self.append_event(trace, dict(type='task_complete', turn_id='turn'))
+            for command, thread in [(('--run', run), self.owner),
+                                    (self.command(run, 'deliver', text='no'), self.child)]:
+                result = self.cli_process(*command, thread=thread)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn('工蜂事件记录损坏', result.stderr)
+                self.assertIn(str(len(initial)), result.stderr)
+                self.assertNotRegex(result.stderr, r'Traceback|JSONDecodeError|private-marker|Expecting')
+                self.assertEqual(state.read_bytes(), saved)
+        # Repair only the synthetic event. The next delivery must read it.
+        with trace.open('r+b') as f:
+            f.seek(len(initial))
+            f.write(partial + b'null}\n')
+            f.truncate()
+        self.assertTrue(self.cli(*self.command(run, 'deliver', text='ok'), thread=self.child)['submitted'])
+
+    def test_next_day_trace_null_payload_repeated_join_and_usage(self):
+        run = self.cli('--plan', self.plan)['run']
+        lease = self.cli(*self.command(run, 'assign'))
+        tomorrow = datetime.date.today() + datetime.timedelta(days=1)
+        session = self.home / 'sessions' / tomorrow.strftime('%Y/%m/%d')
+        session.mkdir(parents=True)
+        trace = session / f'rollout-synthetic-{self.child}.jsonl'
+        self.append_event(trace, dict(id=self.child, parent_thread_id=self.owner,
+                                      agent_path='/root/reader'), 'session_meta')
+        self.append_event(trace, dict(type='task_started', turn_id='turn'))
+        cmd = self.command(run, 'join', nonce=lease['nonce'])
+        self.cli(*cmd, thread=self.child)
+        error = self.cli_process(*cmd, thread=self.child)
+        self.assertEqual(error.returncode, 1)
+        self.assertIn('派工', error.stderr)
+        self.append_event(trace, None)
+        self.append_event(trace, dict(type='item_completed', item=None))
+        for total in (150, 1500):
+            self.append_event(trace, dict(response_id=None, turn_token_usage=dict(total_tokens=total)),
+                              'token_usage_record')
+        self.assertEqual(self.cli('--run', run)['usage']['total']['totalTokens'], 1500)
 
     def prepare_read_only_flow(self):
         created = self.cli('--plan', self.plan)

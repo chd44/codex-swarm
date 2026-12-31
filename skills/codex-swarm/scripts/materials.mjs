@@ -11,33 +11,46 @@ export function validMaterialPath(file){
   return file.split('/').every(x=>x&&!/[. ]$/.test(x)&&!['.git','.codex','work'].includes(x.toLowerCase())&&
     !/^(?:con|prn|aux|nul|conin\$|conout\$|com[1-9¹²³]|lpt[1-9¹²³]) *(?:\.|$)/i.test(x));
 }
+export function sameMaterialPath(original,resolved,platform=process.platform){
+  if(platform==='darwin')return original.normalize('NFC')===resolved.normalize('NFC');
+  if(platform==='win32'){
+    const spelling=p=>p.replaceAll('\\','/').replace(/^[a-z]:/i,d=>d.toUpperCase());
+    return spelling(original)===spelling(resolved);
+  }
+  return original===resolved;
+}
 function read(root,file){
   need(validMaterialPath(file),'材料路径不受支持');
   const full=path.join(root,file);
   const original=fs.lstatSync(full,{bigint:true});
-  need(original.isFile()&&fs.realpathSync(full)===full,'材料路径不能通过符号链接');
+  const canonical=()=>sameMaterialPath(full,fs.realpathSync(full))&&
+    sameMaterialPath(full,fs.realpathSync.native(full));
+  need(original.isFile()&&canonical(),'材料路径不能通过符号链接或大小写别名');
   const fd=fs.openSync(full,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK);
   try{
     const opened=fs.fstatSync(fd,{bigint:true});
-    need(original.dev===opened.dev&&original.ino===opened.ino&&fs.realpathSync(full)===full,'材料打开时路径变化');
+    need(original.dev===opened.dev&&original.ino===opened.ino&&canonical(),'材料打开时路径变化');
     const st=fs.fstatSync(fd);
     need(st.isFile()&&st.nlink===1&&st.size<=1048576,'材料需为不超过 1 MiB 的单一普通文件');
     const data=fs.readFileSync(fd);
     need(data.length===st.size,'材料在读取时变化');
+    need(!data.subarray(0,3).equals(Buffer.from([0xef,0xbb,0xbf])),'材料须为无 BOM 的 UTF-8 文件');
     const text=new TextDecoder('utf-8',{fatal:true}).decode(data);
     need(!text.includes('\0'),'材料需要 UTF-8 纯文本');
-    return {sha256:hash(data),lines:text.split(/\r\n?|\n/)};
+    return {sha256:hash(data),lines:text.split(/\r\n?|\n/),identity:opened.dev+':'+opened.ino};
   }finally{fs.closeSync(fd)}
 }
 function collect(s,scope,folder){
-  const files=new Map(),rows=[];
+  const files=new Map(),identities=new Set(),rows=[];
   for(const req of scope){
     for(const ref of req.sources||[]){
       const meta=s.materials.find(m=>m.id===ref.material);
       need(meta,'缺少指定材料');
       if(!files.has(meta.id)){
         let doc;
-        try{doc=read(folder,meta.path)}catch{throw Error('材料不存在、链接异常或格式不受支持')}
+        try{doc=read(folder,meta.path)}catch{throw Error('材料路径或内容无效，需无 BOM 的 UTF-8 普通文件，不能用链接或路径别名')}
+        need(!identities.has(doc.identity),'材料文件重复绑定');
+        identities.add(doc.identity);
         need(doc.sha256===meta.sha256,'材料已变化，必须重新核定');
         files.set(meta.id,doc);
       }

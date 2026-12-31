@@ -1,4 +1,4 @@
-# Verifying 3.5.3
+# Verifying 3.5.8
 
 ## Native operating system checks
 
@@ -67,9 +67,48 @@ The integration test uses synthetic agent events with actual Git copies, a restr
 ```sh
 python3 -IB scripts/package_release.py dist --release-channel --desktop-zip
 cd dist
-shasum -a 256 codex-swarm-v3.5.3.tar.gz codex-swarm-v3.5.3.zip codex-swarm-v3.5.3-desktop.zip
+shasum -a 256 codex-swarm-v3.5.8.tar.gz codex-swarm-v3.5.8.zip codex-swarm-v3.5.8-desktop.zip
 ```
 
 Compare all three local archives with the source files. No publication is required.
 
 Run python3 -IB tests/sidebar-host.py with the bundled Codex CLI available. It checks two upgrades and rollbacks on a single backend with no model turn. Use python3 -IB tests/sidebar-migration.py <installed-3.1.3-directory> <desktop-cli> to exercise the previous installer in a temporary home. The test only copies version files.
+
+## Completed upgrades and case evidence
+
+With a local desktop CLI, pass an original, checksum-pinned 3.5.3, 3.5.4, 3.5.5, 3.5.6 or 3.5.7 desktop ZIP to `python3 -IB tests/upgrade-completed.py path/to/previous-desktop.zip`. The test creates an isolated home, finishes a task with the older installation, upgrades to this package, checks the original and current routers, checks offline replay and status, and rolls back. Supply both 3.5.3 archives as separate arguments to test both identities. It never edits a saved runtime to simulate an upgrade.
+
+Cases support data expressions, assignments, loops, comprehensions, typed exception handlers, public project functions and selected standard library operations such as json.dumps and math.sqrt. Reflection, exception bindings, unrestricted imports and dynamic code are unavailable. Use pinned checks for full Python scripts. Run cases only on trusted projects. An independent receiver collects execution events and requires a normal completion marker as well as exit code zero. The tests cover unavailable capabilities, project exceptions, shutdown-time exit overrides, empty replacements, large call lists and the original confirmation flow.
+
+### 3.5.8 case language
+
+Use `operator.itemgetter(1)` for one key or `sorted(rows, key=operator.itemgetter("group", "id"))` for several. Read a regular snapshot file by relative path with `open` in `r`, `rt` or `rb` mode. Iteration shares the cursor with `read`, `readline` and `readlines`. Call `close()` when done. The native handle, file descriptor and buffer stay private. A project subclass or its instance can read a public data constant defined by a project base class. Each read returns an independent copy.
+
+An assertion evaluates its optional message only on failure. Use an explicit exception such as `raise ValueError("invalid quantity")`. The syntax check rejects bare `raise`, bare `except:` and starred assignment targets even in unreachable branches. Positional argument expansion in calls remains supported.
+
+A generator creates its first iterator immediately. Filters, inner iterables and output expressions read current bindings during iteration. Augmented assignments to local names preserve aliases for lists, dictionaries, sets, Counter, defaultdict and deque. Use an explicit assignment for indexed writes.
+
+The reviewer supplies syntax. The interpreter evaluates data, slicing, assignments, unpacking, indexed container writes, conditions, for/else, break, continue, comprehensions, generator expressions, assertions, raise, typed exception tuples, positional unpacking and named arguments. It supports public project fields, properties, inherited methods, static and class methods, named tuples, SimpleNamespace, Enum members, cached functions and classes re-exported inside the snapshot. Container constants are detached copies. No private attributes, frame inspection, exception binding, format methods or dynamic execution. Only plain scalar interpolation is available. The vars helper returns a copy of approved exports.
+
+The case interpreter and trusted project code share an OS-confined process. The receiver is separate. A trusted project is required. Use pinned checks for full scripts. Check the exact method lists in [VALUE_API and CLASS_API](../skills/codex-swarm/scripts/case_worker.py). SSL and SQLite expose metadata only. Library availability depends on the interpreter build.
+
+| Module | Allowed exports |
+|---|---|
+| `json` | `dumps loads` |
+| `hashlib` | `sha224 sha256 sha384 sha512 sha3_256 sha3_512 blake2b blake2s` |
+| `urllib.parse` | `quote unquote quote_plus unquote_plus urlencode parse_qs parse_qsl urlparse urlsplit urljoin urlunparse urlunsplit` |
+| `dataclasses` | `asdict` |
+| `sqlite3` | `sqlite_version sqlite_version_info` |
+| `ssl` | `OPENSSL_VERSION OPENSSL_VERSION_INFO OPENSSL_VERSION_NUMBER HAS_TLSv1_3` |
+| `math` | 公开成员 / Public members |
+| `cmath` | 公开成员 / Public members |
+| `statistics` | `mean median mode fmean multimode stdev variance quantiles` |
+| `itertools` | `accumulate chain combinations permutations product repeat islice pairwise` |
+| `collections` | `Counter defaultdict deque` |
+| `decimal` | `Decimal` |
+| `fractions` | `Fraction` |
+| `datetime` | `date datetime time timedelta timezone` |
+| `re` | `match fullmatch search findall split sub escape compile IGNORECASE MULTILINE` |
+| `string` | `ascii_letters ascii_lowercase ascii_uppercase digits punctuation whitespace` |
+| `functools` | `reduce` |
+| `operator` | `add sub mul truediv itemgetter` |

@@ -7,7 +7,6 @@ from pathlib import Path
 import runpy
 import stat
 import sys
-import traceback
 
 
 def confine(root):
@@ -21,49 +20,27 @@ def confine(root):
     enter.argtypes = (ctypes.c_char_p, ctypes.c_uint64, ctypes.POINTER(ctypes.c_char_p))
     enter.restype = ctypes.c_int
     # No write, network, process execution, fork, mach lookup or signals.
-    stdlib = str(Path(os.__file__).resolve().parent)
+    stdlib = Path(os.__file__).resolve().parent
+    # Framework builds install extension dependencies next to the stdlib.
+    # Grant individual libraries, never the whole interpreter prefix.
+    libs = {file.resolve() for folder in (stdlib.parent, Path(sys.base_prefix)/'lib')
+            for file in folder.glob('*.dylib') if file.is_file()}
+    trees = (stdlib, root, Path('/usr/lib'), Path('/System/Library'))
+    files = (Path('/dev/urandom'), Path('/dev/null'), *sorted(libs))
+    parents = {p for item in (*trees, *files) for p in item.parents}
+    def rules(kind, paths):
+        return ' '.join('(' + kind + ' ' + json.dumps(str(p), ensure_ascii=False) + ')' for p in paths)
     policy = """(version 1)
 (deny default)
 (allow sysctl-read)
-(allow file-read-metadata)
-(allow file-read* (subpath "/usr/lib") (subpath "/System/Library")
- (literal "/dev/urandom") (literal "/dev/null") (subpath %s) (subpath %s))
-(deny file-read* (subpath %s))
-""" % tuple(json.dumps(x, ensure_ascii=False) for x in (stdlib, str(root), str(root/'.git')))
+(allow file-read-metadata %s)
+(allow file-read* %s %s)
+(deny file-read* %s)
+""" % (rules('literal', sorted(parents)), rules('subpath', trees), rules('literal', files),
+       rules('subpath', (root/'.git', root/'.GIT')))
     error = ctypes.c_char_p()
     if enter(policy.encode(), 0, ctypes.byref(error)):
         raise RuntimeError('sandbox unavailable')
-
-
-def run_case(source, root):
-    # Separate diagnostic pipe. A project exception or any chained exception
-    # is ineligible. A case-only exception still requires independent review.
-    summary = {}
-    calls = set()
-    start = str(root) + os.sep
-    def profile(frame, event, arg):
-        if event != 'call':
-            return
-        code = frame.f_code
-        filename = code.co_filename
-        if filename.startswith(start) and code.co_name != '<module>' and len(calls)<128:
-            calls.add(filename[len(start):]+':'+code.co_qualname)
-    try:
-        code=compile(source,'<case>','exec')
-        sys.setprofile(profile)
-        exec(code, {'__name__':'__main__'})
-    except (ValueError, KeyError, IndexError, TypeError, NameError) as exc:
-        tb=exc.__traceback__.tb_next
-        if (tb and tb.tb_next is None and tb.tb_frame.f_code is code and
-                exc.__cause__ is None and exc.__context__ is None):
-            summary['fixture']={'type':type(exc).__name__,'line':tb.tb_lineno}
-        raise
-    finally:
-        sys.setprofile(None)
-        summary['calls']=sorted(calls)
-        data=json.dumps(summary,ensure_ascii=False).encode()
-        if len(data)<=16384:
-            os.write(3,data)
 
 
 def probe(root):
@@ -108,6 +85,7 @@ def main():
         return probe(root)
     if sys.argv[1]=='--case':
         # Never evaluate or import project content before entering the OS policy.
+        observe = runpy.run_path(str(Path(__file__).with_name("case_worker.py")))["observe"]
         confine(root)
         data=sys.stdin.buffer.read(16385)
         if len(data)>16384 or hashlib.sha256(data).hexdigest()!=sys.argv[2]:
@@ -115,7 +93,8 @@ def main():
         sys.argv=['<case>']
         sys.path.insert(0,str(root))
         print('restricted-v1',flush=True)
-        run_case(data.decode('utf-8'),root)
+        with os.fdopen(3, 'wb', buffering=0) as pipe:
+            observe(data.decode('utf-8'), root, pipe.write)
         return
     script = root/sys.argv[1]
     if (script.resolve(strict=True) != script or not script.is_relative_to(root) or

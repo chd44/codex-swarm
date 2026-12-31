@@ -51,12 +51,20 @@ function recordedAgent(e){
   // Older snapshots recorded stalls as events only.
   return e.kind==='stalled'?{...e.agent,stalled:true}:e.agent;
 }
+// Native dispatch records the coordinator as a sender, never as a worker.
+const coordinator=()=>({id:'@plan',title:'蜂后',role:'queen',status:'done',dependencies:[],events:[]});
+function recordMember(people,e){
+  if(e.kind==='assign'&&e.from==='@plan'&&!people.has('@plan'))people.set('@plan',coordinator());
+  if(e.kind==='removed')people.delete(e.agent.id);else people.set(e.agent.id,recordedAgent(e));
+}
 function team(){
-  if(cursor===null)return tasks();
-  const people=new Map();
-  for(const e of entries().slice(0,frame()+1)){
-    if(e.kind==='removed')people.delete(e.agent.id);else people.set(e.agent.id,recordedAgent(e));
+  if(cursor===null){
+    const members=tasks();
+    return !members.some(t=>t.id==='@plan')&&entries().some(e=>e.kind==='assign'&&e.from==='@plan')
+      ?[coordinator(),...members]:members;
   }
+  const people=new Map();
+  for(const e of entries().slice(0,frame()+1))recordMember(people,e);
   return [...people.values()];
 }
 function stopReplay(){playing=false;clearTimeout(replayTimer);}
@@ -123,7 +131,7 @@ function postText(e){
   return e.kind==='userMessage'&&e.message?.startsWith(prefix)?e.message.slice(prefix.length):e.message;
 }
 function mentionIds(p,ids){
-  if(!['done','mailReply'].includes(p.e.kind) || typeof swarmRecipients!=='function')return [];
+  if(!['done','mailReply'].includes(p.e.kind)||typeof p.e.message!=='string'||typeof swarmRecipients!=='function')return [];
   return swarmRecipients(p.e.message,Array.from(ids,id=>({id})),p.sender).map(m=>m.to);
 }
 function edgeGroups(rows,mode){
@@ -251,7 +259,7 @@ function nextSteps({workers,planner,messages=[],paused,manage,stale=false}){
     const status=memberStatus(t);
     if(status==='returned'||status==='reviewBlocked')
       add(t,'bad',statuses[status]+(t.verdict?.category?' · '+t.verdict.category:'')+(t.verdict?.reason?'：'+t.verdict.reason:''),'open',fix);
-    else if(status==='partial')add(t,'warn','待补测 · '+t.partialReport.gap,'open',manage?'查看并补测':'查看');
+    else if(status==='partial')add(t,'warn','待补测 · '+(t.partialReport?.gap||''),'open',manage?'查看并补测':'查看');
     else if(status==='failed')add(t,'bad','任务失败'+(t.error?'：'+t.error:''),'open',fix);
     else if(status==='stopped')add(t,'idle','任务已停止'+(t.error?'：'+t.error:''),'open',fix);
     else if(!stale&&(t.stalled||delivering?.stalled)){
@@ -708,7 +716,7 @@ function letterRow({post,mail,from,to,reply}){
   if(reply||mail?.reply||mail?.error){
     const label=reply?.e.kind==='mailUnconfirmed'?'送达记录':mail?.error||reply?.e.kind==='mailFailed'?'投递失败':
       mail?.inline&&!mail.receipt?'旧版轮次结果':'答复';
-    part(reply,label,reply?.e.message||mail.reply||mail.error);
+    part(reply,label,reply?.e.message||mail?.reply||mail?.error||'');
   }
   row.append(route,details);
   return row;
@@ -1389,7 +1397,7 @@ async function exportReplay(){
     for(const [step,{first,last}] of selected.entries()){
       while(i<=last){
         const e=events[i++];
-        if(e.kind==='removed')people.delete(e.agent.id);else people.set(e.agent.id,recordedAgent(e));
+        recordMember(people,e);
       }
       const e=events[last],bees=[...people.values()];
       const workers=stations(bees,ids,replyIds(events,last),false);

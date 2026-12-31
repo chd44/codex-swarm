@@ -1,5 +1,6 @@
 // Shared by the mail router and the browser's classic scripts.
 function swarmVisibleLines(text, keepPosition = false) {
+  if(typeof text!=='string')return [];
   const lines = [];
   let paragraph = [];
   let first = 0;
@@ -65,6 +66,7 @@ function swarmVisibleLines(text, keepPosition = false) {
 function swarmAddressLines(text) {
   const lines = swarmVisibleLines(text,true);
   const source = lines.map(l => l.visible).join('\n');
+  const raw = lines.map(l => l.raw.padEnd(l.visible.length)).join('\n');
   const pairs = {'“':'”', '‘':'’', '「':'」', '『':'』', '«':'»', '"':'"', "'":"'"};
   const pending = new Map(), spans = new Map();
   for (const {0:q,index:i} of source.matchAll(/\\[\s\S]|[“”‘’「」『』«»"']/g)) {
@@ -72,6 +74,11 @@ function swarmAddressLines(text) {
     if ((q === "'" || q === '’') && /[a-z0-9]/i.test(source.charAt(i-1)) &&
         /[a-z0-9]/i.test(source.charAt(i+1))) continue;
     const stack = pending.get(q);
+    // Markdown spans have already been masked. Consult the original position
+    // for a possessive suffix. A pending quote can still close after a plural.
+    if(q==="'"&&!stack?.length&&(
+      (/[sS]/.test(source[i-1]||'')&&!/[a-z0-9]/i.test(source[i+1]||''))||
+      (raw.charCodeAt(i-1)===96&&/^[sS]\b/.test(source.slice(i+1)))))continue;
     if (stack?.length) spans.set(stack.pop(), i+1);
     else if (pairs[q]) {
       if (!pending.has(pairs[q])) pending.set(pairs[q], []);

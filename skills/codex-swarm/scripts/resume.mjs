@@ -8,7 +8,7 @@ export function resume(h,t,c){
   if(t.assignment!=='worker'||!['stopped','failed','stopping'].includes(t.status)||t.lease||!t.thread||t.applied)
     throw Error('仅可核对已中断、失联待停或失败的已登记岗位');
   if(!t.worktree&&t.workspace==='worktree')throw Error('独立工作区缺失');
-  if(t.worktree)verifyParallelBase(s);
+  if(t.worktree)verifyParallelBase(s,t);
   const revision=h.revision(t);
   const deps=h.deps(t);
   if(deps.some(d=>d.status!=='done'||h.revision(d)!==t.sources[d.id]))throw Error('上游版本已变化，不能续做');
@@ -19,7 +19,7 @@ export function resume(h,t,c){
     return {ticket,revision,priorRound:t.round,until:t.resume.until,requiresStop:t.status==='stopping',
       files:t.worktree?worktreeDiff(s,t).files:[],
       uncertainMessages:s.messages.filter(m=>[m.to,m.from].includes(t.id)&&['queued','failed'].includes(m.status)).length,
-      affected:h.all().filter(d=>d.dependencies.includes(t.id)).map(d=>d.id)};
+      affected:[...h.affected(t)].filter(id=>id!==t.id)};
   }
   const p=t.resume;
   if(!p||p.ticket!==c.ticket||c.confirmed!==true||p.until<=Date.now()||p.version!==s.version||
@@ -32,7 +32,6 @@ export function resume(h,t,c){
   const slot=t.status;
   if(slot==='stopping')t.status='stopped';
   try{h.invalidate(t,'resume')}catch(error){t.status=slot;throw error}
-  h.mailroom.end(t);
   const next=h.next(replacement,'assign',c.text);
   replacement.lease.resumeRevision=revision;
   delete replacement.resume;

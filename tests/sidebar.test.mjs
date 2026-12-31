@@ -179,18 +179,35 @@ test('the mounted file frame passes only its file name, never the resource URI o
   assert.equal(invoke('--run',run,'--sidebar-status').rendered,null);
 });
 
-test('3.1.3 task remains visible on a later board, without accepting an unknown build',ctx=>{
-  const {run,read,invoke}=setup(ctx);
+for(const [version,coreId] of [
+  ['3.1.3','f5a54669763be6a7d26f019f3e0311795dfa8b009d363a342b124306319fc9f1'],
+  ['3.3.0','24c96caa7ed75df7eeff608a27b1357900134b1c16c2cb2324f9421d58ae10dd'],
+  ['3.5.7','93225b58b644d8edca20c2ec2e8b195a5ebcb4dfca8a2962400294b4d3ae25a7'],
+  ['3.5.6','da744b0af76f1114a3003e55abb67a420373bf1a627bf67a816c40f02d34dd82'],
+  ['3.5.5','88460b94e3256e492f354be8d25f72c42c28b01efe41385a2caf498fd4635001'],
+  ['3.5.4','fbddaca19076b091b77606dac0cda3265d0662228f0090f1e08a167de5b069ed'],
+  ['3.5.3','380db5ff4e1aba930aea4efce897a55df3d42e8123e2981fe9b3789726c1a2b2'],
+  ['3.5.3','d4da5ef1a03eaba443dfafba98a0f13a1254e6b8f1e273d78a8bee6e3466f5b3'],
+  ['3.5.2','d1631b0f7f2104b220a4de7a10c08655d5f6e4cab64f35571f9083ee3c03d2ca']
+])test(version+' task remains visible on a later board, without accepting an unknown build',ctx=>{
+  const {run,read,invoke,threadId,root}=setup(ctx);
   const file=path.join(run,'state.json'),record=JSON.parse(fs.readFileSync(file));
-  record.state.swarmVersion='3.1.3';
-  record.state.runtime={channel:'release',version:'3.1.3',engineBuild:6,protocol:3,
-    coreId:'f5a54669763be6a7d26f019f3e0311795dfa8b009d363a342b124306319fc9f1'};
+  record.state.swarmVersion=version;
+  record.state.runtime={channel:'release',version,engineBuild:6,protocol:3,coreId};
   const marker=path.basename(invoke('--run',run,'--board-link').board_path);
   fs.writeFileSync(file,JSON.stringify(record));
   const saved=fs.readFileSync(file);
   assert.equal(read().status,'ready');
   assert.equal(read({board:marker}).status,'ready');
   assert.deepEqual(fs.readFileSync(file),saved);
+  const installed='1'.repeat(64);
+  const handle=server(root,{cores:new Map([[version,installed]])});
+  const bound=()=>handle('tools/call',{name:'read_hive',_meta:{threadId},
+    arguments:{key:'',seen:0,mount:'a'.repeat(24),expanded:true}}).structuredContent.status;
+  assert.equal(bound(),'legacy','a fallback must never override a registered version');
+  record.state.runtime.coreId=installed;
+  fs.writeFileSync(file,JSON.stringify(record));
+  assert.equal(bound(),'ready');
   record.state.runtime.coreId='0'.repeat(64);
   fs.writeFileSync(file,JSON.stringify(record));
   assert.equal(read({board:marker}).status,'legacy');
@@ -206,4 +223,30 @@ test('preserved 3.1 viewer URIs accept only the previously shipped resource name
   }
   for(const key of ['board-3-1-9','link-3-1-0','../board-3-1-0','board-3-1-1.html?x=1'])
     assert.throws(()=>handle('resources/read',{uri:'ui://codex-swarm/'+key+'.html'}));
+});
+
+test('M12 M13 private render checks and instant expansion for the same version',ctx=>{
+  const {read,run,invoke,threadId,root}=setup(ctx);
+  const a=read({expanded:false}),ack={key:a.key,seen:a.view.version};
+  const file=path.join(run,'.sidebar.json');
+  const write=value=>fs.writeFileSync(file,JSON.stringify(value),{mode:0o600});
+  write({first:0,updates:0,rendered:ack.seen});
+  read({...ack,expanded:false});
+  const status=()=>invoke('--run',run,'--sidebar-status');
+  assert.equal(status().first,ack.seen);assert.equal(status().updates,1);assert.equal(status().expanded,false);
+  read(ack);assert.equal(status().expanded,true);
+  read({...ack,expanded:false});assert.equal(status().expanded,false);
+  const valid=JSON.parse(fs.readFileSync(file));
+  for(const [flag,name] of [['--sidebar-status','.sidebar.json'],['--link-status','.board-link.json']]){
+    const dest=path.join(run,name);
+    const refuse=()=>{
+      const p=spawnSync('python3',['-IB',cli,'--run',run,flag],{encoding:'utf8',env:{...process.env,CODEX_HOME:root,CODEX_THREAD_ID:threadId}});
+      assert.equal(p.status,1);assert.match(p.stderr,/侧栏/);assert.doesNotMatch(p.stderr,/Traceback/);
+    };
+    for(const bad of [[],null,...[{first:0},{first:99},{updates:0},{at:4102444800000},{done:1},{accepted:1},{total:0}].map(x=>({...valid,...x}))]){
+      fs.writeFileSync(dest,JSON.stringify(bad),{mode:0o600});refuse();
+    }
+    fs.writeFileSync(dest,JSON.stringify(valid));fs.chmodSync(dest,0o644);refuse();
+    fs.unlinkSync(dest);fs.symlinkSync('missing',dest);refuse();fs.unlinkSync(dest);
+  }
 });

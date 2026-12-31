@@ -1,5 +1,38 @@
 # Changelog / 更新记录
 
+## 3.5.8 · 本地候选版
+
+- 修复反例中 itemgetter 选取和排序、只读快照文件逐行迭代、继承类常量的读取与副本隔离。
+- 断言失败时保留消息。预检统一拒绝裸 except、星号解包赋值和无参数 raise。兼容 3.5.7 任务。
+- Restore itemgetter, line iteration and inherited constants in reviewer cases. Preserve assertion messages and reject unsupported syntax before execution.
+
+## 3.5.7 · 本地候选版
+
+- 修正反例生成器对首个数据源和外部变量的求值时机，保留短路求值与局部循环变量。
+- 修正共享容器的增强赋值，补测错误预期无法通过审查。保留 3.5.6 已完成任务的查看和回放。
+- Fix generator evaluation order and mutable container updates in reviewer cases. Verify both correct and incorrect expectations.
+
+## 3.5.6 · 本地候选版
+
+- 反例开放标准库值与项目公开接口、常用循环和位置参数展开。过滤注解求值，保留原系统隔离和独立回执。
+- 补齐历史版本、登记结构与 Windows 命令移交，修订路径、输出上限与文件占用处理。
+- Linux 按需读取标准库与共享库，链接改动在交付阶段明确提示。改进工作树丢弃说明。
+- Local candidate for case compatibility, verified launcher handoff, read-only runtime dependencies and platform consistency.
+
+## 3.5.5 · 本地候选版
+
+- 核对历史版本身份，安装登记优先。兼容两份 3.5.3 和本地 3.5.4 的已完成任务、侧栏和离线回放。
+- 反例使用受限 Python 语法，独立接收进程汇总项目调用和异常。结算须有完整的正常结束记录和成功退出码。
+- 首次拒派后可先预览再凭短时票据确认丢弃副本。损坏的完整日志行、嵌套 Git 仓库和安装配置类型错误会给出具体提示。
+- Local candidate covering previous desktop upgrades, restricted case evaluation, review evidence, confirmed discard after a rejected first dispatch, and input validation.
+
+## 3.5.4 · 本地候选版
+
+- 派工未受理可重派。独立写入、返工、联合验收和清理提前检查基线、暂存区及审查结论。
+- 固定检查实际失败后可以退回。反例校验统一处理负零，检查诊断完整性，保留构造错误的人工确认。
+- 修复侧栏回执、派工连线、估算用量、安装权限及命令参数错误。保留 3.5.3 的侧栏首帧优化、可见绘制确认与 Windows UTF-8 标准输入。
+- Local candidate for testing dispatch recovery, worktree integrity, review evidence, usage and sidebar compatibility.
+
 ## [v3.5.3](https://github.com/chd44/codex-swarm/releases/tag/v3.5.3) · 2026-12-31
 
 - Start the first sidebar read alongside artwork decoding once the host allows the panel to expand. Refresh stale snapshots on return and acknowledge only a visible, rendered frame.

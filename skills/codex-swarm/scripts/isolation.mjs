@@ -39,7 +39,8 @@ function invoke(root,argv,input){
   const r=spawnSync(python,['-IBS',runner,...argv],{
     cwd:root,env,encoding:'utf8',input,windowsHide:true,killSignal:'SIGKILL',
     stdio:windows?['pipe','pipe','pipe']:[input===undefined?'ignore':'pipe','pipe','pipe','pipe'],
-    maxBuffer:windows?512*1024:65536,timeout:windows?45000:12000
+    // The Windows JSON envelope escapes control and non-ASCII bytes.
+    maxBuffer:windows?2*1024*1024:input===undefined?65536:384*1024,timeout:windows?45000:12000
   });
   const failed=code=>({restricted:false,status:null,signal:r.signal,error:{code},stdout:'',stderr:'',meta:null});
   if(r.error||r.signal)return failed(r.error?.code||r.signal);
@@ -57,7 +58,20 @@ function invoke(root,argv,input){
   }
   if(!r.stdout?.startsWith(marker))return failed('ISOLATION_UNAVAILABLE');
   let meta=null;
-  try{meta=JSON.parse(r.output[3])}catch{}
+  if(argv[0]==='--case'){
+    if(Buffer.byteLength(r.stdout)>65536||Buffer.byteLength(r.stderr)>65536)return failed('ENOBUFS');
+    try{
+      // Decode only after the worker exits. The receiver gets no case source,
+      // project path, project modules or inherited worker handles.
+      const receiver=path.join(path.dirname(runner),'case_monitor.py');
+      const facts=r.output[3];
+      if(!facts||Buffer.byteLength(facts)>256*1024)throw Error();
+      const result=spawnSync(python,['-IBS',receiver],{cwd:path.dirname(runner),env,input:facts,
+        encoding:'utf8',maxBuffer:256*1024,timeout:3000,killSignal:'SIGKILL'});
+      if(result.error||result.status!==0)throw Error();
+      meta=JSON.parse(result.stdout);
+    }catch{return failed('INVALID_CASE_DIAGNOSTIC')}
+  }
   return {restricted:true,status:r.status,signal:null,stdout:r.stdout.slice(marker.length),stderr:r.stderr,meta};
 }
 

@@ -12,12 +12,13 @@ import uuid
 import subprocess
 import sys
 import tempfile
+import time
 
 if sys.version_info < (3, 11):
     raise SystemExit('The sidebar installer needs Python 3.11 or newer.')
 import tomllib
 
-VERSION = '3.5.3'
+VERSION = '3.5.8'
 WINDOWS = os.name == 'nt'
 HOME = Path.home().resolve()
 BASE = HOME / '.local/share/codex-swarm'
@@ -129,6 +130,8 @@ def cli(*args):
 def save(path, data):
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open('x', encoding='utf-8') as stream:
+        if not WINDOWS:
+            os.fchmod(stream.fileno(), 0o600)
         stream.write(json.dumps(data, ensure_ascii=False, indent=2) + '\n')
     if WINDOWS:
         host_files.secure_file(path)
@@ -147,7 +150,12 @@ def hashes(folder, *, installed=True):
 
 
 def settings():
-    return tomllib.loads(CONFIG.read_text(encoding='utf-8'))
+    config = tomllib.loads(CONFIG.read_text(encoding='utf-8'))
+    for name, key in (('marketplaces', MARKET), ('plugins', IDENT), ('mcp_servers', SERVER)):
+        table = config.get(name, {})
+        check(isinstance(table, dict), f'config.toml 中的 {name} 必须是 TOML 表，请检查配置')
+        check(isinstance(table.get(key, {}), dict), f'config.toml 中的 {name}.{key} 必须是 TOML 表，请检查配置')
+    return config
 
 
 def stage_release():
@@ -194,10 +202,16 @@ def stage_release():
             shutil.copyfile(original, destination)
             if WINDOWS:
                 host_files.secure_file(destination)
-        save(stage / 'manifest.json', dict(bridge=1, config=str(CONFIG), files=hashes(stage)))
-        probe(stage)
+        if not WINDOWS:
+            # copytree preserves source permissions, including group write.
+            for item in stage.rglob('*'):
+                check(not item.is_symlink(), 'Unexpected symlink in release.')
+                item.chmod(0o700 if item.is_dir() or item.stat().st_mode & 0o100 else 0o600)
+        files = hashes(stage)
+        runtime = probe(stage)
+        save(stage / 'manifest.json', dict(bridge=1, config=str(CONFIG), files=files, runtime=runtime))
         check(not os.path.lexists(RELEASE), 'Installation directory changed.')
-        stage.rename(RELEASE)
+        rename_file(stage, RELEASE)
 
 
 def release(version):
@@ -253,6 +267,7 @@ def verify(version, index):
         runtime = dict(version=LEGACY,channel='release',engineBuild=6,protocol=3,coreId=LEGACY_CORE)
     else:
         runtime = probe(root)
+    check('runtime' not in manifest or manifest['runtime'] == runtime, 'Release manifest identity changed.')
     check(not known or known['runtime']==runtime, 'Runtime identity changed.')
     return dict(digest=fingerprint, runtime=runtime)
 
@@ -261,15 +276,27 @@ def registry():
     if not os.path.lexists(INDEX):
         return dict(format=1, config=str(CONFIG), releases={})
     result = read(INDEX)
-    check(result.get('format') == 1 and result.get('config') == str(CONFIG), 'Different desktop installation.')
+    check(isinstance(result, dict) and result.get('format') == 1 and result.get('config') == str(CONFIG)
+          and isinstance(result.get('releases'), dict), 'Different or invalid desktop installation.')
     return result
+
+
+def rename_file(src, dst, *, replace=False):
+    move = src.replace if replace else src.rename
+    for attempt in range(6):
+        try:
+            return move(dst)
+        except OSError as exc:
+            if not WINDOWS or getattr(exc, 'winerror', None) not in (5, 32, 33) or attempt == 5:
+                raise
+            time.sleep(0.01 * 2**attempt)
 
 
 def store(index):
     temp=BASE/('.index-'+uuid.uuid4().hex)
     try:
         save(temp,index)
-        temp.replace(INDEX)
+        rename_file(temp, INDEX, replace=True)
     finally:
         temp.unlink(missing_ok=True)
 
@@ -300,15 +327,15 @@ def select(old,new):
         if WINDOWS and old:
             # Windows cannot replace an existing directory junction with a rename.
             prior=LINK.with_name('.codex-swarm-'+uuid.uuid4().hex)
-            LINK.rename(prior)
+            rename_file(LINK, prior)
             try:
-                tmp.rename(LINK)
+                rename_file(tmp, LINK)
             except BaseException:
-                prior.rename(LINK)
+                rename_file(prior, LINK)
                 raise
             unlink_directory(prior)
         else:
-            tmp.rename(LINK)
+            rename_file(tmp, LINK)
     finally:
         if is_link(tmp) and tmp.resolve()==destination:
             unlink_directory(tmp)
@@ -319,7 +346,8 @@ def source():
     if item is None:
         return None
     check(item.get('source_type')=='local', 'Unexpected marketplace type.')
-    raw = item['source']
+    raw = item.get('source')
+    check(isinstance(raw, str) and raw, 'config.toml 中的本机市场路径必须是非空字符串')
     path = Path(raw)
     # Codex can store a local drive path with the Windows extended-length prefix.
     # Keep the exact expected path comparison and reject unrelated registrations.
@@ -437,6 +465,7 @@ def main():
     check(sys.platform in ('darwin', 'win32', 'linux'), standalone_hint())
     check(CONFIG.is_file() and not is_link(CONFIG),
           'Open Codex once to create a regular config.toml. ' + standalone_hint())
+    settings()  # Reject malformed tables before creating a lock or contacting the CLI.
     desktop_cli()
     readonly = action == 'check'
     if not readonly and not os.path.lexists(BASE):

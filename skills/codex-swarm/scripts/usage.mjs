@@ -34,6 +34,7 @@ export function observeUsage(row,e){
     row.model=e.model;
     row.rates=rates.get(e.model);
   }
+  if(next.totalTokens>row.totalTokens)for(const key of fields)delete row[key];
   Object.assign(row,next);
 }
 export function summarizeUsage(tasks){

@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import select
 import socket
 import stat
@@ -24,7 +25,7 @@ HANDLE = W.HANDLE
 DWORD_PTR = C.POINTER(DWORD)
 CASE_LIMIT = 16 * 1024
 CHECK_LIMIT = 1024 * 1024
-OUTPUT_LIMITS = (8192, 8192, 16384)
+OUTPUT_LIMITS = (64 * 1024, 64 * 1024, 256 * 1024)
 READY = b'restricted-worker-ready\n'
 REPARSE = 0x400
 
@@ -796,6 +797,8 @@ def run():
         runtime = copy_runtime(stage / 'runtime', deadline, base, pinned)
         worker = stage / 'worker.py'
         copy_file(Path(__file__).with_name('windows_guard_worker.py'), worker, 256 * 1024)
+        if mode == '--case':
+            copy_file(Path(__file__).with_name('case_worker.py'), stage / 'case_worker.py', 256 * 1024)
         case_file = stage / 'case.txt'
         if case is not None:
             case_file.write_bytes(case)
@@ -828,8 +831,15 @@ def run():
             raise RuntimeError('x64 emulation failed; use native ARM64 CPython')
         if not diagnostic.startswith(READY):
             raise RuntimeError(f'Windows isolation self-test failed (exit 0x{status:08x}): ' + err.decode('utf-8', 'replace')[-1300:])
-        meta = json.loads(diagnostic[len(READY):])
-        if not isinstance(meta.get('calls'), list) or not all(isinstance(x, str) for x in meta['calls']):
+        payload = diagnostic[len(READY):]
+        if mode == '--case':
+            # The receiver is never staged or imported in the AppContainer.
+            receiver = runpy.run_path(str(Path(__file__).with_name('case_monitor.py')))
+            meta = receiver['collect'](payload)
+        else:
+            meta = json.loads(payload)
+        if not isinstance(meta, dict) or not (mode == '--case' and meta.get('error') or
+                isinstance(meta.get('calls'), list) and all(isinstance(x, str) for x in meta['calls'])):
             raise RuntimeError('invalid isolated execution metadata')
         if mode == '--probe' and pinned and meta.get('runtime') != 'win-arm64':
             raise RuntimeError('expected an ARM64 CPython worker')

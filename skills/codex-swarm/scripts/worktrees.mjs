@@ -224,9 +224,16 @@ export function registryEvidence(s,t){
     throw Error('工作树登记未独立');
   return {owner:t.id,directoryId,sourceId,workspaceId:createHash('sha256').update(workspace).digest('hex')};
 }
-export function verifyParallelBase(state){
-  const expected=state.routing?.parallelBase;
+export function verifyParallelBase(state,existing){
+  const expected=state.routing?.parallelBase??existing?.worktree?.base;
   if(!expected)return;
+  if(existing){
+    const dir=verified(state,existing);
+    if(existing.worktree.base!==expected||value(dir,['rev-parse','HEAD'])!==expected||
+       value(state.cwd,['rev-parse','HEAD'])!==expected)
+      throw Error('并行基线已变化，请重新确认分工');
+    return;
+  }
   if(protectPortableWrites(state)){
     const root=rootOf(state.cwd);
     checkFilterAttributes(root,decodePaths(git(root,['ls-files','--cached','-z'])));
@@ -280,8 +287,76 @@ function scratchIndex(tmp,isolated){
   }
   return options;
 }
+function checkCheckout(state,t,dir,discard=false){
+  const registration=worktreeRecord(ownerRepository(state,t,dir),dir);
+  if(!registration?.includes('HEAD '+t.worktree.base)||!registration.includes('detached')||
+     registration.some(s=>s.startsWith('locked')))
+    throw Error('工作树基线、分支或锁已变化，请保留改动并核对原提交');
+  if(git(dir,['diff','--cached','--no-ext-diff','--no-textconv','--name-only','-z','--']).length)
+    throw Error(discard?'工作树有已暂存的改动，请另存需要的文件，取消暂存后重新预览丢弃':
+      '工作树存在已暂存的改动，请保留文件并取消暂存后再提交交付');
+}
+// Git can fail during add before a gitlink exists, even in a brand new nested
+// repository. Never descend into linked directories or nested metadata.
+function refuseNestedRepositories(root){
+  const todo=[root];
+  while(todo.length){
+    const dir=todo.pop();
+    for(const entry of fs.readdirSync(dir,{withFileTypes:true})){
+      if(entry.name.toLowerCase()==='.git'){
+        if(dir===root&&entry.name==='.git')continue;
+        throw Error('工作树内有嵌套 Git 仓库或子模块，请先移出并单独审阅，已保留文件');
+      }
+      if(entry.isDirectory()){
+        const child=path.join(dir,entry.name);
+        if(realDirectory(child))todo.push(child);
+      }
+    }
+  }
+}
+
+// A rejected reservation never grants deletion on its own. Bind the preview
+// to the managed checkout, its registration, index and *all* on-disk bytes,
+// including ignored files and entries outside a nested workspace.
+export function rejectedTree(state,t){
+  if(t.workspace!=='worktree'||t.status!=='queued'||t.round!==0||!t.worktree||!t.rejectedStart||
+     t.applied||t.worktree.appliedTree||t.lease||t.thread||t.submission||t.turns.length)
+    throw Error('仅允许丢弃首次派工已拒绝、未启动且未合回的工作树');
+  const dir=verified(state,t);
+  try{
+    verifyParallelBase(state,t);
+    checkCheckout(state,t,dir,true);
+  }catch(error){
+    throw Error('无法丢弃工作树。'+error.message,{cause:error});
+  }
+  refuseNestedRepositories(dir);
+  const admin=real(value(dir,['rev-parse','--absolute-git-dir']));
+  const pointer=path.join(dir,'.git');
+  if(!samePath(path.dirname(admin),path.join(common(dir),'worktrees'))||
+     !present(path.join(admin,'gitdir'))?.isFile()||
+     !samePath(real(path.resolve(admin,fs.readFileSync(path.join(admin,'gitdir'),'utf8').trimEnd())),pointer))
+    throw Error('工作树管理登记不匹配，未丢弃');
+  const entries=decodePaths(git(dir,['ls-files','-v','--stage','-z']));
+  if(entries.some(line=>!/^H (100644|100755|120000) [a-f0-9]+ 0\t/.test(line)))
+    throw Error('索引含特殊标记、冲突或子模块，请先单独核查');
+  const changes=decodePaths(git(dir,['status','--porcelain=v1','-z','--no-renames','--untracked-files=all','--ignored']));
+  if(!changes.length)throw Error('工作树没有待丢弃的改动，请直接 assign');
+  const identity=[dir,admin,pointer].map(p=>{
+    const st=fs.lstatSync(p,{bigint:true});
+    return [st.dev.toString(),st.ino.toString()];
+  });
+  let contents;
+  try{contents=snapshotDigest(dir,new Set())}
+  catch(error){throw Error('无法预览丢弃，工作树含越界或无效链接，或有文件无法核实。请先另存并检查。',{cause:error})}
+  const revision=createHash('sha256').update(JSON.stringify([state.runDir,t.id,t.rejectedStart,t.worktree,
+    identity,admin,fs.readFileSync(pointer,'utf8'),entries,changes,contents])).digest('hex');
+  return {remove:dir,files:changes.map(line=>line.slice(3)),changes,revision};
+}
+
 function review(state,t,filesOnly=false,preview=false,consume=null) {
   const dir=verified(state,t);
+  refuseNestedRepositories(dir);
+  checkCheckout(state,t,dir);
   const tmp=fs.mkdtempSync(path.join(preview?os.tmpdir():state.runDir,'review-'));
   try {
     const options=scratchIndex(tmp,preview||state.projectReview?.workflow);
@@ -302,6 +377,12 @@ function review(state,t,filesOnly=false,preview=false,consume=null) {
     const tree=git(dir,['write-tree'],options).toString().trim();
     const base=t.worktree.appliedTree || t.worktree.base;
     const args=['diff','--no-ext-diff','--no-textconv','--no-renames',base,tree];
+    if(process.platform==='linux'){
+      // Inspect both modes, including deletion and conversion to a regular file.
+      const rows=decodePaths(git(dir,[...args,'--raw','-z','--'],options));
+      if(rows.some((row,i)=>i%2===0&&/^:(?:120000 |[0-7]{6} 120000 )/.test(row)))
+        throw Error('Linux 工作树含符号链接改动，请单独审阅合并后再交付');
+    }
     const names=git(dir,[...args,'--name-only','-z','--'],options);
     const files=decodePaths(names);
     validateWorktreePaths(files);
@@ -510,6 +591,18 @@ function hashFile(digest,file,size){
     while((n=fs.readSync(fd,buffer,0,buffer.length,null)))digest.update(buffer.subarray(0,n));
   }finally{fs.closeSync(fd);}
 }
+function checkedLink(root,file){
+  const bytes=fs.readlinkSync(file,{encoding:'buffer'});
+  const link=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes);
+  const target=path.resolve(path.dirname(file),link);
+  const unsafe=p=>!within(root,p)||path.relative(root,p).split(path.sep).some(x=>x.toLowerCase()==='.git');
+  if(windows||path.isAbsolute(link)||link.split(path.sep).some(x=>x.toLowerCase()==='.git')||unsafe(target))
+    throw Error('快照链接超出验收目录');
+  let actual;
+  try{actual=real(file);}catch{throw Error('快照含无效链接');}
+  if(unsafe(actual))throw Error('快照链接超出验收目录');
+  return bytes;
+}
 function snapshotDigest(root,exclude=null) {
   const hash=createHash('sha256');
   function scan(dir) {
@@ -519,12 +612,7 @@ function snapshotDigest(root,exclude=null) {
       hash.update(JSON.stringify([path.relative(root,file),st.mode,st.isFile()?st.size:null]));
       if(st.isDirectory()&&realDirectory(file))scan(file);
       else if(st.isSymbolicLink()&&!windows){
-        const link=fs.readlinkSync(file);
-        let target;
-        try{target=fs.realpathSync(file);}catch{throw Error('快照含无效链接');}
-        if(path.isAbsolute(link)||!within(root,path.resolve(dir,link))||!within(root,target)||within(path.join(root,'.git'),target))
-          throw Error('快照链接超出验收目录');
-        hash.update(JSON.stringify(link));
+        hash.update(JSON.stringify(checkedLink(root,file).toString()));
       }else if(st.isFile()&&samePath(real(file),file))hashFile(hash,file,st.size);
       else throw Error('快照含不支持的文件');
     }
@@ -581,6 +669,14 @@ export function applyWorktree(state,t,revision) {
   const runIdentity=fs.statSync(run);
   for(const file of change.files){
     const leaf=path.join(root,file);
+    const candidate=path.join(t.worktree.path,file);
+    if(process.platform==='darwin'&&present(candidate)?.isSymbolicLink()){
+      const link=checkedLink(taskCwd(state,t),candidate).toString();
+      const destination=canonicalTarget(path.resolve(path.dirname(leaf),link));
+      if(!within(workspace,destination)||within(run,destination)||
+          path.relative(root,destination).split(path.sep).some(x=>x.toLowerCase()==='.git'))
+        throw Error('合回链接超出授权目录');
+    }
     const parent=path.dirname(leaf);
     const target=path.join(canonicalTarget(parent),path.basename(leaf));
     const resolved=canonicalTarget(leaf);
@@ -633,6 +729,12 @@ export function applyWorktree(state,t,revision) {
 function matchesBlob(file,entry,root,name){
   const s=fs.lstatSync(file,{throwIfNoEntry:false});
   if(!entry)return !s;
+  if(entry.mode==='120000'){
+    if(windows||!s?.isSymbolicLink()||s.nlink!==1||!realDirectory(path.dirname(file)))return false;
+    const bytes=checkedLink(root,file);
+    return createHash(entry.oid.length===64?'sha256':'sha1')
+      .update('blob '+bytes.length+'\0').update(bytes).digest('hex')===entry.oid;
+  }
   if(!s?.isFile()||s.nlink!==1||!samePath(real(file),file)||
      (!windows&&!!(s.mode&0o100)!==(entry.mode==='100755')))return false;
   const digest=createHash(entry.oid.length===64?'sha256':'sha1');
@@ -665,28 +767,33 @@ function matchesBlob(file,entry,root,name){
   run(chunk=>normalized.update(chunk,'latin1'));
   return normalized.digest('hex')===entry.oid;
 }
+export function verifyBaselineFile(cwd,name){
+  const entry=value(cwd,['ls-tree','HEAD','--',name]);
+  const match=/^(100644|100755) blob ([0-9a-f]{40}|[0-9a-f]{64})\t(.+)$/.exec(entry);
+  if(!match||match[3]!==name||!matchesBlob(path.join(cwd,name),{mode:match[1],oid:match[2]},cwd,name))
+    throw Error('检查脚本须由 Git HEAD 跟踪且与基线一致：'+name);
+}
 export function verifyStorageTree(state,t){
   const dir=verified(state,t),{base,appliedTree}=t.worktree;
   const check=ok=>{if(!ok)throw Error('工作树或已合回的内容已变化');};
   const oid=id=>typeof id==='string'&&/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(id);
   const decode=decodePaths;
-  const registration=worktreeRecord(ownerRepository(state,t,dir),dir);
-  check(oid(base)&&registration?.includes('HEAD '+base)&&registration.includes('detached')&&
-    !registration.some(s=>s.startsWith('locked'))&&!git(dir,['diff','--cached','--name-only','-z','--']).length);
+  check(oid(base));
+  checkCheckout(state,t,dir);
   if(appliedTree)check(oid(appliedTree)&&value(state.cwd,['rev-parse','--verify',baselineRef(state,t)])===appliedTree);
   const entries=new Map();
   for(const row of decode(git(dir,['ls-tree','-r','-z','--full-tree',appliedTree||base]))){
-    const m=/^(100644|100755) blob ([0-9a-f]+)\t(.+)$/s.exec(row);
+    const m=/^(100644|100755|120000) blob ([0-9a-f]+)\t(.+)$/s.exec(row);
     check(m&&oid(m[2])&&!path.isAbsolute(m[3])&&!m[3].split('/').includes('..'));
     entries.set(m[3],{mode:m[1],oid:m[2]});
   }
   if(appliedTree){
-    const root=rootOf(state.cwd);
+    const root=rootOf(state.cwd),workspace=real(state.cwd);
     const files=decode(git(dir,['diff','--no-ext-diff','--no-textconv','--no-renames',
       '--name-only','-z',base,appliedTree,'--']));
     for(const name of files){
       const file=path.join(root,name);
-      check(within(state.cwd,file)&&!within(path.join(state.cwd,'work','codex-swarm'),file)&&
+      check(within(workspace,file)&&!within(path.join(workspace,'work','codex-swarm'),file)&&
         samePath(canonicalTarget(path.dirname(file)),path.dirname(file))&&matchesBlob(file,entries.get(name),root,name));
     }
   }
@@ -715,7 +822,8 @@ export function requireClean(state,t) {
   const dir=verified(state,t);
   if(value(dir,['rev-parse','HEAD'])!==t.worktree.base ||
      git(dir,['--no-optional-locks','status','--porcelain','--untracked-files=all','--ignored']).length)
-    throw Error('@'+t.id+' 的工作树有改动或提交，请先审阅并显式丢弃工作树');
+    throw Error('@'+t.id+' 的工作树有改动或提交，请先审阅 diff 并另存改动。'+
+      (t.rejectedStart?'首次拒派可用 discard_worktree_preview 预览，再凭 ticket 和 confirmed=true 执行 discard_worktree':'请核对原基线并手动恢复工作树'));
 }
 export function discardWorktree(state,t,force=false) {
   const dir=verified(state,t);

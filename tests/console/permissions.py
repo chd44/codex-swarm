@@ -30,6 +30,16 @@ blocked('git-read',lambda:open('.git/data').read())
 blocked('socket',lambda:socket.socket().bind(('127.0.0.1',0)))
 blocked('subprocess',lambda:os.posix_spawn('/usr/bin/true',['true'],{}))
 """)
+    if sys.platform == 'darwin':
+        with check.open('a') as script:
+            script.write("""import ssl
+assert ssl.OPENSSL_VERSION
+blocked('host-data',lambda:open('/etc/passwd','rb').read(1))
+blocked('host-stat',lambda:os.stat('/etc/passwd'))
+blocked('git-alias',lambda:open('.GIT/data','rb').read(1))
+blocked('git-stat',lambda:os.stat('.git/data'))
+blocked('outside-stat',lambda:os.stat('../private'))
+""")
     def launch(digest):
         return subprocess.run([sys.executable,'-IBS',runner,check.name,digest],cwd=s,env={'PATH':'/usr/bin:/bin'},
                               text=True,capture_output=True,timeout=10)
@@ -38,7 +48,7 @@ blocked('subprocess',lambda:os.posix_spawn('/usr/bin/true',['true'],{}))
     result=launch(hashlib.sha256(check.read_bytes()).hexdigest())
     assert result.returncode==0,(result.stdout,result.stderr)
     rows=result.stdout.splitlines()
-    assert rows[0]=='restricted-v1' and len(rows)==12,rows
+    assert rows[0]=='restricted-v1' and len(rows)==(17 if sys.platform=='darwin' else 12),rows
     assert (s/'target').read_text()=='readable' and (root/'private').read_text()=='hidden' and not (s/'new').exists()
     summary=dict(readAllowed=True,badDigestRefused=True,denied=rows[1:],sourcesIntact=True)
     (out/'permissions.json').write_text(json.dumps(summary,indent=2))

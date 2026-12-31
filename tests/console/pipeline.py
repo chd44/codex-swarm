@@ -52,10 +52,11 @@ with tempfile.TemporaryDirectory(dir=D/'work',prefix='e2e ') as tmp:
     writer,dir=start('writer');(dir/'x.py').write_text('def twice(n):return n*2\n')
     op('deliver','writer',actor=writer[1],text='ready');event(writer,'task_complete')
     errors=[]
-    for variant in ['control','failure','wrong-directory','irrelevant','unrestricted','verified']:
+    for variant in ['control','failure','wrong-directory','irrelevant','unrestricted','spoof','verified']:
         w,review=start('qa','assign' if not errors else 'recheck')
         assert ' ' in str(review) and '%20' in review.as_uri() and (review/'x.py').exists()
-        item(w,cwd,['python3','swarm.py','--command','join'],0)
+        item(w,cwd,['python3','-IB',str(src/'swarm.py'),'--run',str(run),'--command',
+                    json.dumps(dict(op='join',id='qa'))],0)
         if variant!='control':
             where=cwd if variant=='wrong-directory' else review
             code='from x import twice;assert twice(3)=='+('7' if variant=='failure' else '0' if variant=='wrong-directory' else '6')
@@ -64,11 +65,14 @@ with tempfile.TemporaryDirectory(dir=D/'work',prefix='e2e ') as tmp:
             assert p.returncode==(1 if variant=='failure' else 0)
             item(w,where,cmd,p.returncode)
         good=variant=='verified'
-        if good:
+        if good or variant=='spoof':
             assert '蜂后' in op('guard','qa',actor=w[1],fail=True)
             validation=op('guard','qa')
             assert validation['ok'] and all(x['restricted'] for x in validation['results']),validation
             assert op('guard','qa',fail=True)
+        if variant=='spoof':
+            item(w,cwd,'false # --command swarm.py',1)
+            assert cli('--run',run)['tasks'][1]['invalidCheck']
         result=op('deliver','qa',actor=w[1],text='checked',verdict='pass',fail=not good)
         if not good:
             assert '检查' in result, (variant,result)
@@ -94,6 +98,18 @@ with tempfile.TemporaryDirectory(dir=D/'work',prefix='e2e ') as tmp:
                 r=conn.getresponse();return r.status,r.read()
             finally:conn.close()
         assert get('/state',token=False)[0]==403 and get('/action','POST')[0]==405 and get('/storage','POST')[0]==405
+        for invalid in ('/../state.json', '/%2e%2e/state.json', '/state?token=invalid', '/state/'):
+            assert get(invalid)[0]==403
+        for host,auth in [('localhost:'+str(url.port),'Bearer '+url.fragment),
+                          (url.netloc,'Bearer '+url.fragment+'0')]:
+            conn=http.client.HTTPConnection('127.0.0.1',url.port,timeout=5)
+            try:
+                conn.request('GET','/state',headers={'Host':host,'Authorization':auth,'Origin':'https://invalid.example'})
+                response=conn.getresponse()
+                assert response.status==403 and response.getheader('Access-Control-Allow-Origin') is None
+                assert url.fragment.encode() not in response.read()
+            finally:
+                conn.close()
         # Only the owning chat may discover an existing server. No watch secret is returned.
         server_state=cli('--run',run,'--panel-status')
         assert server_state['active'] and server_state['port']==url.port and server_state['rendered'] is None
@@ -116,9 +132,9 @@ with tempfile.TemporaryDirectory(dir=D/'work',prefix='e2e ') as tmp:
             conn.close()
         assert cli('--run',run,'--panel-status')['rendered']==v['version']
         assert not any(url.fragment.encode() in f.read_bytes() for f in run.iterdir() if f.is_file())
-        assert v['tasks'][0]['round']==1 and v['tasks'][1]['round']==6
+        assert v['tasks'][0]['round']==1 and v['tasks'][1]['round']==7
         (out/'test-panel.json').write_text(json.dumps(v,ensure_ascii=False,indent=2))
-        report=dict(transport='simulated event files',blocked=errors,writerRounds=1,reviewRounds=6,guarded=validation,approved=True,applied=True,
+        report=dict(transport='simulated event files',blocked=errors,writerRounds=1,reviewRounds=7,guarded=validation,approved=True,applied=True,
                     noToken=403,postAction=405,postStorage=405,viewOnly=True,events=len(v['timeline']))
         (out/'pipeline.json').write_text(json.dumps(report,indent=2))
         print(report)
@@ -126,3 +142,5 @@ with tempfile.TemporaryDirectory(dir=D/'work',prefix='e2e ') as tmp:
         if server.poll() is None:server.terminate()
         server.wait(timeout=6)
     assert cli('--run',run,'--panel-status')=={'active':False}
+    assert not (run/'.viewer.json').exists() and not server.stdout.read().strip()
+    assert server.returncode==0

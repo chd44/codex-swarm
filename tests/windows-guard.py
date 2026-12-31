@@ -179,9 +179,18 @@ def native(root):
     bad_fixture = b'raise ValueError("fixture")\n'
     row = result(invoke(project, '--case', digest(bad_fixture), input=bad_fixture))
     assert row['exit'] == 1 and row['meta']['fixture'] == {'type': 'ValueError', 'line': 1}, row
-    for check in (b'print("a" * 20000)\n', b'while True: pass\n'):
-        (project / 'check.py').write_bytes(check)
-        reject(invoke(project, 'check.py', digest(check)))
+    for stream in ('stdout', 'stderr'):
+        for size in (20001, 65536, 65537):
+            check = f'import sys\nsys.{stream}.write("a"*{size})\n'.encode()
+            (project / 'check.py').write_bytes(check)
+            r = invoke(project, 'check.py', digest(check))
+            if size <= 65536:
+                assert result(r)[stream] == 'a'*size
+            else:
+                reject(r)
+    check = b'while True: pass\n'
+    (project / 'check.py').write_bytes(check)
+    reject(invoke(project, 'check.py', digest(check)))
     assert all(digest(path.read_bytes()) == value for path, value in before.items())
     print('PASS installed CPython binaries unchanged', flush=True)
     assert sorted(item.name for item in project.iterdir()) == ['.git', 'check.py', 'example.py']
@@ -205,6 +214,7 @@ def worker_architecture(root):
 def main():
     with TemporaryDirectory(prefix='swarm-win-acceptance-') as directory:
         root = Path(directory).resolve(strict=True)
+        assert runpy.run_path(str(BROKER))['OUTPUT_LIMITS'] == (65536, 65536, 262144)
         check_metadata_denial(root)
         copy_boundary(root)
         changed_tree(root)

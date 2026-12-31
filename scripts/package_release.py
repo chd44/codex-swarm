@@ -35,7 +35,7 @@ def package(root, out, release_channel=False, desktop_zip=False):
     required.add('scripts/sidebar-router.mjs')
     required.update(SKILL + 'scripts/' + name for name in (
         'swarm.py', 'host_files.py', 'codex-panel.cjs', 'sidebar.mjs', 'replay.mjs', 'sidebar-client.js', 'restricted.py', 'linux_guard.py', 'windows_guard.py',
-        'windows_guard_worker.py', 'isolation.mjs', 'engine.mjs', 'guard.mjs', 'cases.mjs', 'gates.mjs',
+        'windows_guard_worker.py', 'case_monitor.py', 'case_worker.py', 'isolation.mjs', 'engine.mjs', 'guard.mjs', 'cases.mjs', 'gates.mjs',
         'core-identity.mjs', 'materials.mjs', 'resume.mjs', 'worktrees.mjs', 'messages.mjs',
         'usage.mjs', 'panel.html', 'panel.css', 'panel.js', 'hive.js', 'flight.js',
         'review-history.cjs', 'review-state.js', 'review-view.js', 'mentions.cjs', 'retry.js',

@@ -13,7 +13,15 @@ const base=path.resolve(here,'../..');
 const link=path.resolve(base,'../../../.agents/skills/codex-swarm');
 const registry=path.join(base,'sidebar-v1.json');
 const windows=process.platform==='win32';
-const folders=new Map(), mounts=new Map();
+// Shared across viewer upgrades, including older versions of server().
+class Folders extends Map{
+  set(thread,root){
+    this.delete(thread);
+    if(this.size>=128)this.delete(this.keys().next().value);
+    return super.set(thread,root);
+  }
+}
+const folders=new Folders(), mounts=new Map();
 const hash=b=>createHash('sha256').update(b).digest('hex');
 function check(ok){if(!ok)throw Error('Unverified Swarm viewer')}
 const args=process.argv.slice(2);
@@ -97,6 +105,7 @@ async function activate(entry){
 }
 let active,failed;
 async function serve(method,params={}){
+  if(!params||typeof params!=='object'||Array.isArray(params))throw {code:-32602,message:'Invalid params'};
   // An open panel retains its own receipt history. A new mount checks the
   // installed version even if the host has cached a resource or tool list.
   const a=params.arguments,meta=params._meta;
@@ -132,7 +141,8 @@ if(args[0]==='--probe'){
   for await(const line of createInterface({input:process.stdin,crlfDelay:Infinity})){
     let id=null,reply;
     try{
-      const req=JSON.parse(line);
+      let req;
+      try{req=JSON.parse(line)}catch{throw {code:-32700,message:'Parse error'}}
       if(req?.jsonrpc!=='2.0'||typeof req.method!=='string')throw {code:-32600,message:'Invalid request'};
       if(!Object.hasOwn(req,'id'))continue;
       id=req.id;reply={result:await serve(req.method,req.params)};

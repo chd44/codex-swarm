@@ -18,6 +18,10 @@ root = Path.cwd()
 runpy.run_path(sys.argv[1])['confine'](root)
 sys.path.insert(0, str(root))
 import json
+import ssl, sqlite3, collections, urllib.parse, logging, unittest
+assert ssl.OPENSSL_VERSION and sqlite3.sqlite_version
+assert urllib.parse.urlsplit('https://example.test/x').path == '/x'
+assert os.readlink('alias') == '../private'
 import local_module
 import mmap
 import signal
@@ -34,7 +38,7 @@ def denied(action):
         return
     raise AssertionError('kernel permitted ' + repr(action))
 
-for name in (sys.argv[2], '../private', 'alias', 'hardlink', '/etc/passwd', '/proc/self/cmdline'):
+for name in (sys.argv[2], '../private', 'alias', 'hardlink', '.GIT/data', '/etc/passwd', '/proc/self/cmdline'):
     denied(lambda: Path(name).read_bytes())
 if sys.argv[2] != '.git':
     denied(lambda: os.listdir('.git'))
@@ -73,6 +77,8 @@ if __name__ == '__main__':
                 git_path.mkdir()
                 git_path /= 'config'
             git_path.write_text('private Git metadata')
+            (root / '.GIT').mkdir()
+            (root / '.GIT/data').write_text('private')
             (root / 'alias').symlink_to('../private')
             (root / 'hardlink').hardlink_to(private)
             (root / 'local_module.py').write_text('VALUE = 42\n')

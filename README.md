@@ -1,6 +1,8 @@
-# Codex Swarm 3.5.3
+# Codex Swarm 3.5.8 · Local candidate
 
-[简体中文](README.zh-CN.md) · [**Download the full ZIP**](https://github.com/chd44/codex-swarm/releases/download/v3.5.3/codex-swarm-v3.5.3-desktop.zip) · [SHA-256](https://github.com/chd44/codex-swarm/releases/download/v3.5.3/SHA256SUMS.txt) · [Release notes](https://github.com/chd44/codex-swarm/releases/tag/v3.5.3) · [Get started](#get-started)
+[简体中文](README.zh-CN.md) · [Published 3.5.3](https://github.com/chd44/codex-swarm/releases/tag/v3.5.3)
+
+This local candidate builds on 3.5.7. The platform table describes 3.5.0. Test the new package on each target system.
 
 Coordinate native Codex agents in chat. One agent edits a separate Git worktree. A fresh reviewer checks a frozen copy of the changes. Swarm runs pinned Python checks and counterexamples under OS restrictions. You choose whether to apply the reviewed revision. **Windows runs natively in PowerShell or CMD without WSL.**
 
@@ -8,7 +10,7 @@ Follow handoffs, messages and usage on a read-only pixel dashboard when your Cod
 
 ## Platform support
 
-**New in 3.5.3**　The built-in sidebar loads the first snapshot and artwork in parallel and acknowledges the first visible frame immediately after it renders. Windows workers now prefer UTF-8 pipes for registration and delivery, avoiding temporary command files. Codex approval rules still apply.
+**New in 3.5.8**　Reviewer cases can sort with `operator.itemgetter`, iterate over snapshot files and read inherited project constants. Failed assertions retain their messages. See [case syntax and allowed modules](docs/VERIFY.md#358-case-language).
 
 | Platform | Tested with isolated writes and review |
 | --- | --- |
@@ -18,7 +20,7 @@ Follow handoffs, messages and usage on a read-only pixel dashboard when your Cod
 | Linux | Ubuntu 24.04 [x86-64](https://github.com/chd44/codex-swarm/actions/runs/52647875812) and ARM64 |
 | macOS | Apple silicon with the macOS sandbox |
 
-The table summarizes 3.5.0 coverage. In one foreground test of these changes on Windows 11 x64, the first frame was acknowledged in 823 ms and both workers delivered Chinese text. A background chat may have to be brought into view before the board appears.
+The table summarizes 3.5.0 coverage. In one foreground test of 3.5.3 on Windows 11 x64, the first frame was acknowledged in 823 ms and both workers delivered Chinese text. A background chat may have to be brought into view before the board appears.
 
 Use **Python 3.11+, Node.js 22, Git** and a Codex host with native subagents and local session records. Use trusted projects only. Read-only assignments do not change a worker's underlying host permissions.
 
@@ -41,7 +43,7 @@ On Windows, the broker stages a disposable read-only runtime. It uses the execut
 
 ## Get started
 
-All three platforms use the [same full ZIP](https://github.com/chd44/codex-swarm/releases/download/v3.5.3/codex-swarm-v3.5.3-desktop.zip). Compare its SHA-256 digest with [SHA256SUMS.txt](https://github.com/chd44/codex-swarm/releases/download/v3.5.3/SHA256SUMS.txt) before extracting. Use Get-FileHash in PowerShell, sha256sum on Linux or shasum -a 256 on Mac. Extract codex-swarm-v3.5.3-desktop.zip into a permanent folder. In the extracted directory, run the offline tests before installation. Choose one installation method. Both use the same skill location.
+Verify the local codex-swarm-v3.5.8-desktop.zip against SHA256SUMS.txt before extracting it. Run the offline tests in the extracted directory before installation. Choose one installation method. Both use the same skill location.
 
 ### Standalone skill
 
@@ -63,11 +65,11 @@ python3 -IB install.py codex
 python3 -IB scripts/swarm.py --version
 ```
 
-Keep the extracted directory. The skill links to it. To deactivate, remove only the link at ~/.agents/skills/codex-swarm after verifying its destination. The [smaller standalone ZIP](https://github.com/chd44/codex-swarm/releases/download/v3.5.3/codex-swarm-v3.5.3.zip) is for manual skill installation only. In PowerShell, set `$OutputEncoding = [System.Text.UTF8Encoding]::new($false)` before piping a single operation object with `$operation | ConvertTo-Json -Compress -Depth 20 | & $python -IB $cli --run $run --command-stdin`. The UTF-8 input limit is 1 MiB including newlines and any BOM. Choose one of `--command-stdin`, `--command-file` or `--command`. For older runs use the options supported by their original build.
+Keep the extracted directory. The skill links to it. To deactivate, remove only the link at ~/.agents/skills/codex-swarm after verifying its destination. The standalone codex-swarm-v3.5.8.zip is for manual skill installation only. In PowerShell, set `$OutputEncoding = [System.Text.UTF8Encoding]::new($false)` before piping a single operation object with `$operation | ConvertTo-Json -Compress -Depth 20 | & $python -IB $cli --run $run --command-stdin`. The UTF-8 input limit is 1 MiB including newlines and any BOM. Choose one of `--command-stdin`, `--command-file` or `--command`. For older runs use the options supported by their original build.
 
 ### Install the skill and sidebar together
 
-If you already use the 3.1.3, 3.5.0, 3.5.1 or 3.5.2 sidebar, keep the installed version and task folders. Run the new installer from the extracted 3.5.3 folder. Start the desktop application once before the first installation. On Windows and Linux, set SWARM_CODEX_CLI to the absolute path of your host's CLI with local marketplace and plugin support. Windows needs an actual .exe. The installer detects the default macOS application paths. Run the following in the extracted folder, using `python` on Windows.
+If you already use the 3.1.3, 3.5.0, 3.5.1, 3.5.2, 3.5.3, 3.5.4, 3.5.5, 3.5.6 or 3.5.7 sidebar, keep the installed version and task folders. Run the new installer from the extracted 3.5.8 folder. Start the desktop application once before the first installation. On Windows and Linux, set SWARM_CODEX_CLI to the absolute path of your host's CLI with local marketplace and plugin support. Windows needs an actual .exe. The installer detects the default macOS application paths. Run the following in the extracted folder, using `python` on Windows.
 
 ```sh
 python3 -IB scripts/sidebar_install.py install

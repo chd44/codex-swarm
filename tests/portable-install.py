@@ -40,7 +40,29 @@ class PortableInstall(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertEqual(notes.read_text(encoding='utf-8'), 'local skill')
 
+    def test_v355_sharing_violation_retries_same_file_only(self):
+        from unittest.mock import Mock
+        move = runpy.run_path(str(ROOT/'scripts/sidebar_install.py'))['rename_file']
+        move.__globals__['WINDOWS'] = True
+        source, target = Mock(), self.root/'index.json'
+        error = PermissionError('locked')
+        error.winerror = 32
+        with patch('time.sleep'):
+            source.replace.side_effect = [error, None]
+            move(source, target, replace=True)
+            self.assertEqual(source.replace.call_count, 2)
+            source.rename.side_effect = error
+            with self.assertRaises(PermissionError):
+                move(source, target)
+            self.assertEqual(source.rename.call_count, 6)
+            error.winerror = 2
+            with self.assertRaises(PermissionError):
+                move(source, target)
+            self.assertEqual(source.rename.call_count, 7)
+
     def test_sidebar_registration_failure_recovery_and_rollback(self):
+        if os.name == 'posix':
+            self.addCleanup(os.umask, os.umask(0o002))
         home = self.root / 'fake user'
         config = home / '.codex/config.toml'
         config.parent.mkdir(parents=True)
@@ -99,6 +121,30 @@ class PortableInstall(unittest.TestCase):
         frozen = run(installer, 'install')
         run(installer, 'check')
         installed = frozen['RELEASE']
+        runtime = json.loads((installed/'manifest.json').read_bytes())['runtime']
+        self.assertEqual(runtime, json.loads(frozen['INDEX'].read_bytes())['releases'][frozen['VERSION']]['runtime'])
+        if os.name == 'posix':
+            self.assertEqual(frozen['INDEX'].stat().st_mode & 0o777, 0o600)
+            for item in installed.rglob('*'):
+                self.assertFalse(item.stat().st_mode & 0o022, item)
+        saved = config.read_bytes()
+        registry_before = frozen['INDEX'].read_bytes()
+        try:
+            for name, key in [('marketplaces','swarm-local-31'), ('plugins','swarm-sidebar@swarm-local-31'),
+                              ('mcp_servers','swarm_sidebar')]:
+                for invalid in (f'{name}=42', f'{name}="oops"', f'[{name}]\n"{key}"=[]'):
+                    config.write_text(invalid+'\n', encoding='utf-8')
+                    result = subprocess.run([sys.executable, '-IB', installed/'switch.py', 'check'],
+                        cwd=self.root, env={**os.environ,**env,'SWARM_CODEX_CLI':sys.executable},
+                        capture_output=True, encoding='utf-8', timeout=20)
+                    self.assertEqual(result.returncode, 1, result)
+                    self.assertIn(name, result.stderr)
+                    self.assertIn('TOML 表', result.stderr)
+                    self.assertNotRegex(result.stderr, 'AttributeError|TypeError|Traceback')
+                    self.assertEqual(registry_before, frozen['INDEX'].read_bytes())
+                    self.assertEqual(frozen['LINK'].resolve(), installed/'entry/codex-swarm')
+        finally:
+            config.write_bytes(saved)
         if os.name == 'nt':
             saved = config.read_bytes()
             try:
@@ -126,6 +172,33 @@ class PortableInstall(unittest.TestCase):
             self.assertIn(f'data-swarm-release="{version}"', resource['text'])
 
         assert_route(frozen['VERSION'])
+
+        for command in ([route['command'], *route['args']],
+                        [route['command'], str(installed/'entry/codex-swarm/scripts/sidebar.mjs')]):
+            req = '{"jsonrpc":"2.0","id":9,"method":"tools/list","params":null}'
+            raw = subprocess.check_output(command, input='{\n'+req+'\n', cwd=self.root,
+                                          encoding='utf-8', timeout=30)
+            self.assertEqual([json.loads(line)['error']['code'] for line in raw.splitlines()],
+                             [-32700, -32602])
+        index = frozen['INDEX']
+        saved = index.read_bytes()
+        try:
+            index.write_bytes(b'[]')
+            with self.assertRaises(ValueError):
+                run(installer, 'check')
+        finally:
+            index.write_bytes(saved)
+        if os.name == 'posix':
+            link = frozen['LINK']
+            original_target = link.readlink()
+            link.unlink()
+            try:
+                link.symlink_to('/')
+                with self.assertRaises(ValueError):
+                    run(installer, 'check')
+            finally:
+                link.unlink()
+                link.symlink_to(original_target)
 
         source = self.root / 'updated release'
         shutil.copytree(ROOT / 'scripts', source / 'scripts')

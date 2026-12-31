@@ -5,10 +5,11 @@ const reviewer=t=>t.assignment==='verifier';
 export class Mailroom {
   constructor(host){this.host=host;this.mail=host.s.messages;}
   activeTurn(t){
-    if(t.verdict?.pendingAudit||t.status!=='running'||!t.thread||!t.turn)return null;
+    if(t.submission||t.status!=='running'||!t.thread||!t.turn)return null;
     return {thread:t.thread,turn:t.turn};
   }
   send(from,t,body){
+    if(from.submission)throw Error('本轮已交付，不能再发信');
     if(!this.activeTurn(t)||!t.path)throw Error('收件人没有正在执行的轮次，改用追加任务');
     if(reviewer(t)||reviewer(from))throw Error('隔离复核不接收任务外通信');
     if(typeof body!=='string'||!body.trim()||body.length>8000||from.id===t.id)throw Error('无效的收件人或正文');

@@ -27,3 +27,26 @@ test('reject drive aliases, reserved devices and alternate streams in cited mate
   }
   for(const s of ['项目/我的 清单.tsv','README.md','one/two/three.txt'])assert.equal(validMaterialPath(s),true,s);
 });
+
+import {sameMaterialPath} from '../skills/codex-swarm/scripts/materials.mjs';
+import {replaceReceipt} from '../skills/codex-swarm/scripts/sidebar.mjs';
+test('V355-X5 Windows material spelling checks the actual directory and filename',()=>{
+  const expected='C:/Work/报告/A.txt';
+  assert(sameMaterialPath(expected,'c:\\Work\\报告\\A.txt','win32'));
+  for(const actual of ['C:/work/报告/A.txt','C:/Work/报告/a.txt','D:/Work/报告/A.txt'])
+    assert(!sameMaterialPath(expected,actual,'win32'));
+});
+test('V355-X6 Windows receipt rename retries sharing conflicts only, bounded',()=>{
+  let attempts=0;
+  const move=(src,dst)=>{
+    assert.deepEqual([src,dst],['source','target']);
+    if(++attempts<3)throw Object.assign(Error('busy'),{code:'EBUSY'});
+  };
+  replaceReceipt('source','target',move,true);
+  assert.equal(attempts,3);
+  for(const [win,code,n] of [[false,'EBUSY',1],[true,'ENOENT',1],[true,'EACCES',6]]){
+    let tries=0;
+    assert.throws(()=>replaceReceipt('a','b',()=>{tries++;throw Object.assign(Error('failed'),{code})},win));
+    assert.equal(tries,n);
+  }
+});

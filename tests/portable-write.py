@@ -95,6 +95,23 @@ def main():
         ticket = op('assign','writer')
         work = Path(ticket['cwd'])
         assert work.is_relative_to(run) and work != project
+        # V354-M1. A rejected first lease has no implicit permission to delete files.
+        leftover = work/'accidental.txt'
+        leftover.write_bytes(b'one')
+        assert op('reject','writer',nonce=ticket['nonce'],confirmed=True)['status'] == 'queued'
+        assert 'discard_worktree_preview' in op('assign','writer',bad=True)
+        preview = op('discard_worktree_preview','writer')
+        assert preview['files'] == ['accidental.txt']
+        assert op('discard_worktree','writer',bad=True,ticket=preview['ticket'])
+        leftover.write_bytes(b'two')
+        assert op('discard_worktree','writer',bad=True,ticket=preview['ticket'],confirmed=True)
+        assert leftover.read_bytes() == b'two'
+        preview = op('discard_worktree_preview','writer')
+        assert op('discard_worktree','writer',ticket=preview['ticket'],confirmed=True)['removed']
+        assert not work.exists() and source.read_bytes() == original
+        ticket = op('assign','writer')
+        assert Path(ticket['cwd']) == work and not leftover.exists()
+        print('PASS V354-M1 rejected lease, stale ticket, confirmed discard and reassignment')
         writer = join('writer',ticket)
         (work/'subject.py').write_bytes(updated)
         op('deliver','writer',writer,text='已修复')
@@ -109,6 +126,24 @@ def main():
         assert guard['results'][0]['sha256']==hashlib.sha256(check).hexdigest()
         reviewer = join('qa',review)
         assert op('deliver','qa',reviewer,text='还缺反例',verdict='pass',bad=True)
+        # A paused poll must return the committed key without granting a result.
+        pending = dict(op='propose',id='qa',basis='零',expected=0,
+                       source='from subject import twice\nprint(twice(0))')
+        with subprocess.Popen([sys.executable,'-IB',str(ENTRY),'--run',str(run),'--command',json.dumps(pending)],
+                              env={**env,'CODEX_THREAD_ID':reviewer}, cwd=project, stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE,stderr=subprocess.PIPE,encoding='utf-8') as sender:
+            import time
+            for _ in range(300):
+                rows=json.loads((run/'state.json').read_bytes())['state']['tasks'][1]['probe'].get('cases',[])
+                if rows:
+                    break
+                time.sleep(.05)
+            assert rows
+            op('pause','qa',value=True)
+            out,err=sender.communicate(timeout=20)
+            assert sender.returncode==0 and json.loads(out)==dict(status='pending',key=rows[0]['key']),err
+            op('pause','qa',value=False)
+            assert op('run_case','qa',key=rows[0]['key'])['status']=='match'
         # Collect an actual independent case without a live agent or a background service.
         case = dict(op='propose',id='qa',basis='负数',expected=-8,
                     source='from subject import twice\nprint(twice(-4))')
@@ -121,13 +156,13 @@ def main():
                 while time.monotonic()<until:
                     record=json.loads((run/'state.json').read_bytes())
                     rows=record['state']['tasks'][1]['probe'].get('cases',[])
-                    if rows:
+                    if len(rows)==2:
                         break
                     if sender.poll() is not None:
                         raise AssertionError(sender.stderr.read()[:250])
                     time.sleep(.05)
-                assert rows
-                receipt=op('run_case','qa',key=rows[0]['key'])
+                assert len(rows)==2
+                receipt=op('run_case','qa',key=rows[1]['key'])
                 out,err=sender.communicate(timeout=60)
                 assert sender.returncode==0 and json.loads(out)==receipt,err
                 assert receipt['status']=='match' and receipt['restricted'] and receipt['backend']==status['backend'],receipt
@@ -136,7 +171,35 @@ def main():
                 if sender.poll() is None:
                     sender.kill()
                     sender.wait()
-        op('deliver','qa',reviewer,verdict='pass',text='检查与反例均符合预期')
+        if os.name == 'posix':
+            # Two independent owners of a watch request must observe one execution.
+            # Only the synthetic owner's processes receive this temporary run.
+            watchers = []
+            try:
+                for _ in range(2):
+                    watchers.append(subprocess.Popen(
+                        [sys.executable,'-IB',str(ENTRY),'--run',str(run),'--command',
+                         json.dumps(dict(op='watch_cases',id='qa'))],
+                        env={**env,'CODEX_THREAD_ID':owner},cwd=project,stdin=subprocess.DEVNULL,
+                        stdout=subprocess.PIPE,stderr=subprocess.PIPE,encoding='utf-8'))
+                extra = op('propose','qa',reviewer,basis='正数',expected=8,
+                           source='from subject import twice\nprint(twice(4))')
+                assert extra['status']=='match'
+                op('deliver','qa',reviewer,verdict='pass',text='检查与反例均符合预期')
+                counts=[]
+                for watcher in watchers:
+                    out,err=watcher.communicate(timeout=12)
+                    assert watcher.returncode==0,err
+                    counts.append(json.loads(out)['executed'])
+                assert sorted(counts)==[0,1],counts
+                print('PASS two competing watchers, one execution')
+            finally:
+                for watcher in watchers:
+                    if watcher.poll() is None:
+                        watcher.kill()
+                        watcher.wait()
+        else:
+            op('deliver','qa',reviewer,verdict='pass',text='检查与反例均符合预期')
         event(reviewer,'task_complete')
         accepted=op('accept','writer')
         assert accepted['stage']=='passed'
@@ -153,6 +216,9 @@ def main():
         assert op('apply','writer',revision=revision)['stage']=='applied'
         assert source.read_bytes()==updated and (project/'.git/index').read_bytes()==index
         assert op('apply','writer',revision=revision,bad=True)
+        ticket = op('prune_preview','writer')['ticket']
+        assert op('prune','writer',ticket=ticket,confirmed=True)['removed']
+        assert not work.exists() and source.read_bytes()==updated
         print('PASS write plan, fixed script, counterexample, independent approval, stale rejection, confirmed apply')
 
 

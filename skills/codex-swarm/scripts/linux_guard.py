@@ -44,7 +44,7 @@ def _allow_snapshot(syscall, ruleset, directory):
     # and allow listing only directories without Git metadata below them.
     can_list = True
     for name in os.listdir(directory):
-        if name == '.git':
+        if name.casefold() == '.git':
             can_list = False
             continue
         fd = os.open(name, os.O_PATH | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=directory)
@@ -78,12 +78,39 @@ def _allow_stdlib(syscall, ruleset, stdlib):
             fd = os.open(name, os.O_PATH | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=directory)
             try:
                 mode = os.fstat(fd).st_mode
-                if stat.S_ISDIR(mode) or stat.S_ISREG(mode):
+                if stat.S_ISDIR(mode):
+                    _allow_path(syscall, ruleset, fd, _READ_FILE | _READ_DIR)
+                elif stat.S_ISREG(mode):
                     _allow_path(syscall, ruleset, fd, _READ_FILE)
             finally:
                 os.close(fd)
     finally:
         os.close(directory)
+
+
+def _allow_libraries(syscall, ruleset, root):
+    # Landlock rules are additive. Grant individual regular shared objects,
+    # never a recursive read of /usr/lib or the whole interpreter prefix.
+    multiarch = getattr(sys.implementation, '_multiarch', '')
+    paths = {Path('/usr/lib'), Path('/lib'), Path('/lib64'), Path('/usr/lib64'),
+             Path(sys.base_prefix)/'lib'}
+    if multiarch and '/' not in multiarch:
+        paths.update(p/multiarch for p in tuple(paths))
+    for folder in {p.resolve() for p in paths if p.is_dir()}:
+        if folder.is_relative_to(root) or root.is_relative_to(folder):
+            continue
+        with os.scandir(folder) as entries:
+            for item in entries:
+                if (not item.name.startswith('lib') or
+                        not (item.name.endswith('.so') or '.so.' in item.name)
+                        or not item.is_file(follow_symlinks=False)):
+                    continue
+                fd = os.open(item.path, os.O_PATH | os.O_NOFOLLOW | os.O_CLOEXEC)
+                try:
+                    if stat.S_ISREG(os.fstat(fd).st_mode):
+                        _allow_path(syscall, ruleset, fd, _READ_FILE)
+                finally:
+                    os.close(fd)
 
 
 def _function(lib, name, result, *arguments):
@@ -117,7 +144,7 @@ def _restrict_syscalls(lib, machine):
     try:
         for name in (
             'read', 'pread64', 'readv', 'lseek', 'close', 'fstat', 'newfstatat', 'statx',
-            'getdents64', 'getcwd', 'faccessat', 'faccessat2',
+            'getdents64', 'getcwd', 'readlinkat', 'faccessat', 'faccessat2',
             'brk', 'mprotect', 'munmap', 'mremap', 'madvise',
             'futex', 'sched_yield', 'getrandom',
             'getpid', 'gettid', 'getuid', 'geteuid', 'getgid', 'getegid',
@@ -127,7 +154,7 @@ def _restrict_syscalls(lib, machine):
         ):
             allow(name)
         if machine == 'x86_64':
-            for name in ('stat', 'lstat', 'access', 'time'):
+            for name in ('stat', 'lstat', 'access', 'time', 'readlink'):
                 allow(name)
         # Linux MAP_TYPE is the low nibble. Private mappings give the loader
         # copy-on-write pages, and prevent a later mprotect from altering files.
@@ -197,6 +224,7 @@ def confine(root: Path):
                        'landlock_create_ruleset')
     try:
         _allow_stdlib(syscall, ruleset, stdlib)
+        _allow_libraries(syscall, ruleset, root)
         directory = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
         try:
             _allow_snapshot(syscall, ruleset, directory)

@@ -11,7 +11,7 @@ import {validateLimits,validateCoverage,requirementsFor,checkCoverage,validateRe
 import {dependencyOrder} from './retry.js';
 import {Mailroom} from './messages.mjs';
 import {summarizeUsage,observeUsage} from './usage.mjs';
-import {taskCwd,worktreeDiff,jointSnapshot,snapshotCwd,applyWorktree,verifyStorageTree,discardStorageTree} from './worktrees.mjs';
+import {taskCwd,worktreeDiff,jointSnapshot,snapshotCwd,applyWorktree,verifyStorageTree,discardStorageTree,verifyParallelBase,requireClean,rejectedTree,discardWorktree} from './worktrees.mjs';
 import {identity} from './core-identity.mjs';
 function validateMemberId(id){
   if(typeof id!=='string'||!/^[a-zA-Z0-9_-]+$/.test(id)||['all','coordinator'].includes(id))
@@ -33,6 +33,9 @@ const live=t=>['starting','running','stopping'].includes(t.status);
 const stamp=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const strictText=x=>typeof x==='string'&&x.trim().length>0&&x.length<=32000;
 const unique=t=>t.assignment==='verifier';
+const operations=new Set(['join','send','ack','propose','case_result','deliver','pause','add','review_log',
+  'list','resume_preview','resume_fresh','stop','reject','assign','recheck','prune_preview','prune',
+  'discard_worktree_preview','discard_worktree','review_replacement','confirm_replacement','run_case','guard','diff','accept','apply','continue','rework','followup']);
 function reviewView(t){
   if(!unique(t))return undefined;
   const stage=t.probe?.invalid&&t.status==='done'&&t.decision?.kind==='pass'?'blocked':
@@ -60,8 +63,22 @@ function normalize(t,write){
 }
 function validateRoster(tasks){
   validatePlan(tasks);
+  const byId=new Map(tasks.map(t=>[t.id,t]));
+  function needsAppliedWriter(t){
+    const pending=new Set(t.dependencies);
+    for(const id of pending){
+      const upstream=byId.get(id);
+      if(upstream.workspace==='worktree')return true;
+      // Reviewers see snapshots before application. Ordinary readers see applied files.
+      if(!unique(upstream))for(const dep of upstream.dependencies)pending.add(dep);
+    }
+    return false;
+  }
   for(const t of tasks){
     validateReview(t,tasks);
+    // All writers start from one clean commit. Applied files are not part of that commit.
+    if(t.workspace==='worktree'&&needsAppliedWriter(t))
+      throw Error('独立工作树不能依赖另一写入岗，请在合回并提交新基线后另建计划');
     if(unique(t)&&t.dependencies.some(id=>unique(tasks.find(x=>x.id===id))))throw Error('不允许复核岗互相背书');
     if(t.workspace==='worktree'&&!tasks.some(r=>unique(r)&&r.dependencies.includes(t.id)))
       throw Error('开发岗必须有独立复核');
@@ -118,9 +135,12 @@ export class Swarm {
   }
   deps(t){return t.dependencies.map(id=>this.task(id));}
   ready(t){
+    return t.status==='queued'&&this.upstreamReady(t);
+  }
+  upstreamReady(t){
     // A finished review can be a rejection. A writer's patch is only
     // visible to ordinary readers after it has been explicitly applied.
-    return t.status==='queued'&&this.deps(t).every(d=>{
+    return this.deps(t).every(d=>{
       if(d.status!=='done'||unique(d)&&!reviewView(d).ready)return false;
       if(unique(t))return !d.applied;
       if(d.workspace==='worktree')return !!d.applied&&t.workspace==='read-only';
@@ -134,6 +154,11 @@ export class Swarm {
     if(s.turnsUsed>=(s.turnBudget??Infinity))throw Error('已到轮数上限');
   }
   prepare(t){
+    if(!t.round&&t.worktree){
+      verifyParallelBase(this.s,t);
+      requireClean(this.s,t);
+      verifyStorageTree(this.s,t);
+    }
     const deps=this.deps(t),writers=deps.filter(d=>d.worktree);
     t.sources=Object.fromEntries(deps.map(d=>[d.id,this.revision(d)]));
     if(unique(t)&&writers.length){
@@ -145,6 +170,7 @@ export class Swarm {
     return cwd;
   }
   verify(t){
+    if(!unique(t)&&!this.upstreamReady(t))throw Error('上游尚未完成或复核未通过');
     excerpts(this.s,t,t.snapshot?snapshotCwd(this.s,t):undefined);
     if(t.snapshot){
       checkGuard(this.s,t);
@@ -164,14 +190,24 @@ export class Swarm {
     if(t.workspace==='worktree')needWriteSupport();
     const cwd=this.prepare(t);
     const inputs=excerpts(this.s,t,cwd);
-    const path=resume?t.path:'/root/'+t.id+(t.round?'_r'+(t.round+1):'');
-    if(this.all().some(d=>d!==t&&d.path===path))throw Error('原生成员重名');
+    let path=t.path;
+    if(!resume){
+      const reserved=new Set(this.all().flatMap(d=>[
+        d.id!==t.id?'/root/'+d.id:null,d.path,d.lease?.path,...d.turns.map(r=>r.path)]));
+      let suffix=t.round+1;
+      do{
+        path='/root/'+t.id+(suffix===1?'':'_r'+suffix);
+        suffix++;
+      }while(reserved.has(path));
+    }
     const nonce=randomUUID();
     const upstream=unique(t)?[]:this.deps(t).map(d=>({id:d.id,result:d.result}));
     const message=JSON.stringify({role:t.id,goal:this.s.goal,instruction:text||t.instruction,cwd,upstream,
       excerpts:inputs,returnTargets:unique(t)?t.dependencies:undefined,
       workspace:t.workspace,checks:t.checks,counterexamples:t.counterexamples,requirements:requirementsFor(t,this.s),join:{op:'join',id:t.id,nonce},run:this.s.runDir,
       delivery:unique(t)?'复核只读，提交 pass 或 return、依据及退回对象，不看作者说明':'仅限指定工作目录，结束前提交交付记录'});
+    delete t.discard;
+    delete t.rejectedStart;
     t.lease={nonce,path,op,requested:Date.now()};
     t.status='starting';
     this.s.turnsUsed++;
@@ -211,8 +247,14 @@ export class Swarm {
     if(!t||who.parent!==this.s.owner||t.status!=='running')throw Error('非当前工蜂轮次');
     return t;
   }
+  verifyReturn(t){
+    snapshotCwd(this.s,t);
+    for(const d of this.deps(t))
+      if(d.status!=='done'||this.revision(d)!==t.sources?.[d.id])throw Error('送审版本已变更');
+    if(checkGuard(this.s,t,{allowFailure:true}))verifyCases(t,'return');
+  }
   submit(t,c){
-    excerpts(this.s,t);
+    excerpts(this.s,t,t.worktree?taskCwd(this.s,t):undefined);
     if(t.submission||!strictText(c.text))throw Error('交付为空或已提交');
     if(unique(t)){
       if(!['pass','return','blocked'].includes(c.verdict))throw Error('复核缺少结论');
@@ -220,12 +262,7 @@ export class Swarm {
       if(t.snapshot&&c.revision!==undefined&&c.revision!==t.snapshot.revision)throw Error('送审版本不符');
       if(c.verdict==='pass'&&(Object.hasOwn(c,'product')&&c.product!=='passed'||c.target!=null))
         throw Error('复核结论与产品结果或退回对象冲突');
-      if(t.counterexamples&&c.verdict==='return'){
-        checkGuard(this.s,t);
-        snapshotCwd(this.s,t);
-        for(const d of this.deps(t))if(this.revision(d)!==t.sources?.[d.id])throw Error('送审版本已变更');
-        verifyCases(t,'return');
-      }
+      if(t.counterexamples&&c.verdict==='return')this.verifyReturn(t);
       if(c.verdict==='pass')this.verify(t);
     }
     if(!unique(t)||c.verdict==='pass')checkCoverage(this.s,t,c.covers);
@@ -233,6 +270,20 @@ export class Swarm {
     t.submission={findings:evidence,covers:c.covers,text:c.text,verdict:unique(t)?c.verdict:null,target:c.target,revision:t.worktree?this.revision(t):null};
     this.record(t,'activity','已收到交付，等待原生轮次结束');
     return {submitted:t.id};
+  }
+  updateDecision(gate){
+    // A second reviewer cannot clear a refusal. Only a new review of that
+    // revision can clear its own hold, including during a pending recheck.
+    for(const d of this.deps(gate)){
+      if(d.applied||gate.decision?.kind==='return'&&gate.decision.target!==d.id)continue;
+      const revision=gate.sources[d.id];
+      const reviews=this.all().filter(r=>unique(r)&&r.dependencies.includes(d.id)&&r.sources?.[d.id]===revision);
+      const returned=reviews.some(r=>r.decision?.kind==='return'&&r.decision.target===d.id);
+      const blocked=reviews.some(r=>['failed','stopped'].includes(r.status)||r.rechecking||
+        r.decision?.kind==='blocked'||r.decision?.kind==='pass'&&!reviewView(r).ready);
+      d.acceptance={stage:returned?'reworking':blocked?'blocked':'checking',revision};
+      this.record(d,'activity','独立复核 · '+(gate.decision?.kind||gate.status),gate.id);
+    }
   }
   settle(t,aborted){
     t.finishedAt=t.lastActivityAt;
@@ -245,25 +296,22 @@ export class Swarm {
       t.result=x.text;
       t.status='done';
       try{
-        excerpts(this.s,t);
+        excerpts(this.s,t,t.worktree?taskCwd(this.s,t):undefined);
         if(!unique(t)&&/^(?:\[|【)(环境受阻|部分完成|等待协助|执行失败|未完成)(?:\]|】)/u.test(x.text.trimStart()))
           throw Error('交付明确标为未完成，不能放行下游');
         if(!unique(t)&&t.dependencies.length)this.verify(t);
         if(x.revision&&this.revision(t)!==x.revision)throw Error('交付后文件已变化');
         if(x.verdict==='pass')this.verify(t);
-        if(t.counterexamples&&x.verdict==='return'){
-          snapshotCwd(this.s,t);
-          verifyCases(t,'return');
-        }
+        if(t.counterexamples&&x.verdict==='return')this.verifyReturn(t);
         if(x.verdict){
           t.decision={kind:x.verdict,reason:x.text,target:x.target};
           if(x.verdict==='blocked')t.status='failed';
-          for(const d of this.deps(t))if(!x.target||x.target===d.id){
-            d.acceptance={stage:x.verdict==='pass'?'checking':x.verdict==='return'?'reworking':'blocked',revision:t.sources[d.id]};
-            this.record(d,'activity','独立复核 · '+x.verdict,t.id);
-          }
         }
       }catch(e){t.status='failed';t.error=e.message;}
+    }
+    if(unique(t)){
+      delete t.rechecking;
+      this.updateDecision(t);
     }
     if(t.probe?.cases?.length)t.turns.at(-1).caseHistory=structuredClone({
       cases:t.probe.cases,replacements:t.probe.replacements||[],round:t.round,revision:t.snapshot.revision});
@@ -286,7 +334,10 @@ export class Swarm {
     if(t.turn!==e.turn||!['running','stopping'].includes(t.status)){
       // An old turn cannot supply or invalidate evidence for a fresh review.
       if(e.kind==='command'){
-        if(e.turn===t.turn&&t.probe&&e.check!==false)t.probe.invalid=true;
+        if(e.turn===t.turn&&t.probe&&e.check!==false){
+          t.probe.invalid=true;
+          if(t.decision?.kind==='pass')this.updateDecision(t);
+        }
         this.record(t,'activity','迟到的命令结果，不归入本轮');
       }
       return;
@@ -300,22 +351,29 @@ export class Swarm {
     if(e.kind==='command')this.record(t,'activity','本机命令结束 · 退出码 '+(e.exit??'未知'),null,{observedAt:e.at});
     if(e.kind==='interaction')this.record(t,'activity','原生互动 · 未据此确认送达',null,{observedAt:e.at});
   }
-  invalidate(t,op){
+  affected(t){
     const affected=new Set([t.id]);
     for(const id of affected)for(const d of this.all())if(d.dependencies.includes(id))affected.add(d.id);
+    return affected;
+  }
+  invalidate(t,op){
+    const affected=this.affected(t);
     for(const id of affected){
       const d=this.task(id);
       if(live(d)||d.applied||d!==t&&d.worktree)throw Error('下游仍在运行或已有独立写入，需先人工核实');
+      if(unique(d)&&this.deps(d).some(x=>x.applied))
+        throw Error('联合复核已有成员合回，不能使该复核失效。请按原版本完成验收或另建计划');
     }
     for(const id of affected){
       const d=this.task(id);
       delete d.acceptance;
       delete d.decision;
       if(d===t)continue;
-      delete d.submission;delete d.probe;
+      delete d.submission;delete d.probe;delete d.rechecking;
       d.status='queued';d.result='';
       this.record(d,'retry','上游变化，旧结果作废',t.id);
     }
+    if(op==='resume')this.mailroom.end(t);
     if(op!=='followup')this.mailroom.invalidate(affected);
   }
   accept(t,apply,confirmation){
@@ -338,6 +396,7 @@ export class Swarm {
     return t.acceptance;
   }
   run(c,who){
+    if(!operations.has(c?.op))throw Error('不支持的聊天指令');
     const {op,id,text}=c,s=this.s;
     if(['apply','guard','run_case'].includes(op)&&s.mode!=='workspace-write')throw Error('只读计划不能执行隔离验收和合回');
     const owner=who.thread===s.owner;
@@ -381,10 +440,17 @@ export class Swarm {
       t.status='stopping';this.record(t,'stopping','已请求中断，等待原生确认');
       return {tool:'interrupt_agent',args:{target:t.path}};
     }
-    if(op==='reject'&&t.lease&&c.nonce===t.lease.nonce&&c.confirmed===true){
+    if(op==='reject'){
+      if(!t.lease||t.status!=='starting'||!c.nonce||c.nonce!==t.lease.nonce||c.confirmed!==true)
+        throw Error('reject 需要待登记的派工、对应 nonce 和 confirmed=true');
       // Only explicit evidence of non-submission releases a pending reservation.
-      t.status='failed';delete t.lease;
-      this.record(t,'failed','蜂后确认派工未受理，不自动重发');
+      t.status=t.round===0?'queued':'failed';
+      if(!t.round){
+        s.turnsUsed--;
+        if(t.worktree)t.rejectedStart=t.lease.nonce;
+      }
+      delete t.lease;
+      this.record(t,t.round?'failed':'retry','蜂后确认派工未受理，不自动重发');
       return {status:t.status};
     }
     if(op==='assign')return this.next(t,op);
@@ -393,10 +459,31 @@ export class Swarm {
       this.checkCapacity();
       if(this.deps(t).some(d=>d.applied||d.status!=='done'||this.revision(d)!==t.sources?.[d.id]))
         throw Error('来源已变化，需重新确认交付');
-      const pending={...t,status:'queued'};
+      const pending={...t,status:'queued',rechecking:true};
       const request=this.next(pending,'assign');
       Object.assign(t,pending);
       return request;
+    }
+    if(op==='discard_worktree_preview'||op==='discard_worktree'){
+      const preview=op==='discard_worktree_preview';
+      const allowed=preview?['op','id']:['op','id','ticket','confirmed'];
+      if(Object.keys(c).some(k=>!allowed.includes(k)))throw Error('丢弃工作树参数无效');
+      const saved=t.discard;
+      if(!preview&&(!saved||!saved.ticket||c.ticket!==saved.ticket||c.confirmed!==true||
+         saved.version!==s.version||!Number.isSafeInteger(saved.until)||Date.now()>=saved.until))
+        throw Error('请先用 discard_worktree_preview 预览，再在有效期内明确确认');
+      const facts=rejectedTree(s,t);
+      if(preview){
+        t.discard={ticket:randomUUID(),version:s.version,revision:facts.revision,until:Date.now()+60000};
+        return {id,...facts,...t.discard,warning:'将删除整个工作树，含未跟踪及忽略文件。请先另存需要的内容'};
+      }
+      if(facts.revision!==saved.revision||Date.now()>=saved.until)
+        throw Error('文件、登记或预览已变化，请重新执行 discard_worktree_preview');
+      discardWorktree(s,t,true);
+      delete t.discard;
+      delete t.rejectedStart;
+      this.record(t,'workspace','蜂后确认丢弃未启动的工作树，等待重新派工');
+      return {id,removed:true,status:t.status};
     }
     if(op==='prune_preview'||op==='prune'){
       if(!t.applied||!t.worktree?.appliedTree||s.tasks.some(x=>live(x)||x.worktree&&!x.applied))
@@ -425,10 +512,13 @@ export class Swarm {
       this.checkCapacity();
       if(!strictText(text)||live(t)||unique(t)||t.applied||!t.path)throw Error('无法继续当前任务');
       if(op==='continue'){
-        if(!['stopped','failed'].includes(t.status)||!c.confirmed)throw Error('必须先核实残留命令和文件');
+        if(!['stopped','failed'].includes(t.status)||c.confirmed!==true)throw Error('必须先核实残留命令和文件');
         if(t.worktree&&c.revision!==this.revision(t))throw Error('需要当前工作树版本');
       }else if(t.status!=='done')throw Error('任务尚未完成');
       if(op==='followup'&&t.worktree)throw Error('已交付的工作树需走核对后的返工流程');
+      if(op==='followup'&&['blocked','reworking'].includes(t.acceptance?.stage))
+        throw Error('复核未通过，请使用受返工上限约束的 rework');
+      if(!this.upstreamReady(t))throw Error('上游尚未完成或复核未通过');
       if(op==='rework'){
         if((t.reworkCount||0)>=s.maxReworks)throw Error('已达返工上限');
       }

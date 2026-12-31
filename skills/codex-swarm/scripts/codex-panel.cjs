@@ -17,6 +17,7 @@ async function startSwarm(tools,{workspace,cli,plan,run,args=[],noPanel=false}) 
   const ui={status:'unavailable',stage:'host'};
   const out={...result,ui};
   if(typeof tools.mcp__codex_app__open_in_codex!=='function')return out;
+  let started=false,opened=false;
   try{
     const service=['--run',result.run,'--serve'];
     const options={yield_time_ms:650,tty:true};
@@ -41,9 +42,11 @@ async function startSwarm(tools,{workspace,cli,plan,run,args=[],noPanel=false}) 
     const match=typeof x.watch==='string'&&/^http:\/\/127\.0\.0\.1:([1-9][0-9]{0,4})\/#view-[0-9a-f]{64}$/.exec(x.watch);
     if(!match||Number(match[1])>65535||!ui.session)return out;
     ui.port=Number(match[1]);
+    started=true;
     ui.stage='browser';
     const response=await tools.mcp__codex_app__open_in_codex({target:{type:'browser',url:x.watch},placement:'right'});
     if(response?.isError)return out;
+    opened=true;
     ui.status='pending';
     ui.stage='render';
     for(let i=0;i<14;i++){
@@ -57,6 +60,13 @@ async function startSwarm(tools,{workspace,cli,plan,run,args=[],noPanel=false}) 
   }catch{
     // A panel failure must never repeat a plan or trigger an external browser.
     return out;
+  }finally{
+    if(started&&!opened&&tools.write_stdin){
+      try{
+        const stopped=await tools.write_stdin({session_id:ui.session,chars:'\x03',yield_time_ms:1000});
+        if(stopped?.exit_code!=null)delete ui.session;
+      }catch{} // The listener still has its own idle deadline.
+    }
   }
 }
 if(typeof module!=='undefined')module.exports=startSwarm;

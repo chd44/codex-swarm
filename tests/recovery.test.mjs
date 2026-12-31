@@ -29,6 +29,7 @@ function fixture(t){
     rec.view.secret='never-trust-cached-fields';
     s.version=22;
     Object.assign(s.tasks[0],{status:'done',result:'</script><script>window.injected=true</script> & <b>结果</b>',thread:other,nonce:'never-use-nonce'});
+    s.tasks[0].probe={seen:[],cases:[{key:'case12345678',receipt:{status:'error',detail:root+'/never-use-private-detail'}}]};
   });
   const links=(...args)=>invoke('--run',run,...(args.length?args:['--board-link']));
   const files=()=>fs.readdirSync(run).filter(f=>f.endsWith('.html'));

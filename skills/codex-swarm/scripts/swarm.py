@@ -6,9 +6,11 @@ import runpy
 import hashlib
 import http.server
 import json
+import ntpath
 import os
 import re
 import secrets
+import signal
 import shlex
 import subprocess
 import sys
@@ -153,25 +155,39 @@ def finished(state):
     return bool(state['tasks']) and all(t['status'] in ('done', 'failed', 'stopped') for t in state['tasks'])
 
 
+RENDER_FIELDS = ('at', 'rendered', 'first', 'updates', 'total', 'done', 'accepted')
+
+
+def read_render(file, state):
+    tasks = state['tasks']
+    try:
+        receipt = json.loads(private_bytes(file, 4095))
+    except (OSError, ValueError) as exc:
+        raise ValueError('侧栏回执不可读取或文件不安全') from exc
+    require(isinstance(receipt, dict) and type(receipt.get('expanded')) is bool
+            and all(type(receipt.get(k)) is int and 0 <= receipt[k] < 2**53 for k in RENDER_FIELDS)
+            and 0 < receipt['first'] <= receipt['rendered'] <= state['version']
+            and 0 < receipt['at'] <= time.time()*1000+1000 and receipt['updates'] > 0
+            and receipt['accepted'] <= receipt['done'] <= receipt['total'] == len(tasks), '侧栏进度无效')
+    # Earlier frames can legitimately lag behind a completed task.
+    if receipt['rendered'] == state['version']:
+        require(receipt['done'] == sum(t['status'] == 'done' for t in tasks)
+                and receipt['accepted'] == sum((t.get('acceptance') or {}).get('stage') in
+                       ('passed', 'applied') for t in tasks), '侧栏回执与当前任务数不符')
+    return receipt
+
+
 def render_status(run, state):
     """Return (final frame confirmed, recently expanded frame still behind)."""
-    tasks = state['tasks']
     pending = False
     now = time.time() * 1000
     for name in ('.board-link.json', '.sidebar.json'):
         try:
-            receipt = json.loads(private_bytes(run/name, 4095))
-            fields = ('at', 'rendered', 'first', 'updates', 'total', 'done', 'accepted')
-            if (all(type(receipt[k]) is int and receipt[k] >= 0 for k in fields)
-                    and receipt.get('expanded') is True and receipt['updates'] > 0
-                    and 0 < receipt['first'] <= receipt['rendered'] <= state['version']
-                    and receipt['total'] == len(tasks)
-                    and 0 < receipt['at'] <= now + 1000):
+            receipt = read_render(run/name, state)
+            if receipt['expanded']:
                 if receipt['rendered'] < state['version']:
                     pending |= now - receipt['at'] <= 90000
-                elif (receipt['done'] == sum(t['status'] == 'done' for t in tasks)
-                      and receipt['accepted'] == sum((t.get('acceptance') or {}).get('stage') in
-                                                     ('passed', 'applied') for t in tasks)):
+                else:
                     return True, False
         except (OSError, ValueError, KeyError, TypeError):
             continue
@@ -198,14 +214,15 @@ def final_render(run, state, *, wait=False):
     return current and checked(run)['state'] == state
 
 
-def publish_replay(run, state, create):
+def publish_replay(run, state, create, historical):
     version = state['version']
     prefix = f'Swarm-{run.name}-v{version}-'
     if not create and not any(run.glob(prefix+'*.html')):
         return None
     # Regenerate from the verified public view even on cache hits. Never
     # return a link to HTML solely because its filename looks legitimate.
-    data = subprocess.run([node(), str(SCRIPTS/'replay.mjs'), state['cwd'], run.name, str(version)],
+    binding = [historical['version'], historical['coreId']] if historical else []
+    data = subprocess.run([node(), str(SCRIPTS/'replay.mjs'), state['cwd'], run.name, str(version), *binding],
                           stdin=subprocess.DEVNULL, capture_output=True, check=True, timeout=30,
                           env={**os.environ, 'SWARM_HOST_PYTHON': sys.executable}).stdout
     require(data.startswith(b'<!doctype html>') and data.rstrip().endswith(b'</html>'), '回放内容无效')
@@ -237,7 +254,7 @@ def publish_replay(run, state, create):
     return dict(replay_path=str(dest), open_replay='[打开蜂巢离线回放]('+local_href(dest)+')')
 
 
-def delivery_links(run, state, *, create=False, force=False):
+def delivery_links(run, state, *, create=False, force=False, historical=None):
     links = board_link(run, state['owner'])
     if force:
         require(links['open_board'] and finished(state), '仅可导出本聊天已结束的侧栏任务')
@@ -247,7 +264,7 @@ def delivery_links(run, state, *, create=False, force=False):
     if not force and final_render(run, state, wait=create):
         return links
     try:
-        replay = publish_replay(run, state, create)
+        replay = publish_replay(run, state, create, historical)
         if replay:
             # Older chats may only understand open_board. Give those clients
             # the usable link too, with the native route available separately.
@@ -308,6 +325,9 @@ def select_route(args, workspace):
     # The current chat supplies project facts. Never parse the goal as flags,
     # infer authorization from prose, or call a model to classify a request.
     units = args.parallel_units or 1
+    for n in (args.max_parallel, args.turn_budget):
+        if n is not None:
+            require(type(n) is int and 0 < n < 2**53, '并发与轮次上限必须是正整数')
     review = args.needs_review or args.shared_core or bool(args.regression)
     choice = args.strategy or 'auto'
     base, fallback = None, None
@@ -407,17 +427,28 @@ def engine(**params):
     return json.loads(result.stdout)
 
 
+def rollout_record(line, offset):
+    # A complete bad line could hide a command. Never advance past it or
+    # include the worker's arguments in the error.
+    try:
+        return json.loads(line.decode('utf-8'))
+    except (ValueError, RecursionError):
+        raise ValueError(f'工蜂事件记录损坏（字节偏移 {offset}），无法解析完整 JSON 行。'
+                         '已暂停核对，请修复原始记录后重试，不能跳过该行') from None
+
+
 def source(thread, owner, role, day=None):
     # Only inspect the specified direct child's trace, never search other conversations.
     require(thread != owner and re.fullmatch('[a-f0-9-]{36}', thread or ''), '需要独立子线程')
     today = dt.date.today()
-    days = [dt.date.fromisoformat(day)] if day else [today, today-dt.timedelta(days=1)]
+    days = [dt.date.fromisoformat(day)] if day else [today+dt.timedelta(days=i) for i in (-1, 0, 1)]
     matches = [f for d in days for f in (CHAT_HOME/'sessions'/d.strftime('%Y/%m/%d')).glob('rollout-*-'+thread+'.jsonl')]
     require(len(matches) == 1 and matches[0].resolve() == matches[0], '未找到唯一的工蜂事件记录')
     path = matches[0]
     with path.open('rb') as f:
-        meta = json.loads(f.readline())['payload']
-        require(meta.get('id') == thread and meta.get('parent_thread_id') == owner
+        header = rollout_record(f.readline(), 0)
+        meta = header.get('payload') if isinstance(header, dict) else None
+        require(isinstance(meta, dict) and meta.get('id') == thread and meta.get('parent_thread_id') == owner
                 and meta.get('agent_path') == role, '工蜂不属于当前蜂后或岗位')
         offset = f.tell()
     return path, offset
@@ -434,6 +465,102 @@ def command_text(command):
     return shlex.join(command)
 
 
+def powershell_control(line):
+    """Read the documented literal JSON pipeline without evaluating shell code."""
+    # PowerShell also recognizes curly quotes as delimiters. Only the explicit
+    # ASCII quoting forms in the dispatch protocol can earn an exemption.
+    if any(c in line for c in '\0\r\n‘’“”'):
+        return [], None
+    line = line.strip()
+    payload = None
+    pipe = re.match(
+        r"(?i)(?:\$OutputEncoding\s*=\s*\[System\.Text\.UTF8Encoding\]::new\(\$false\)\s*;\s*)?"
+        r"'((?:[^']|'')*)'\s*\|\s*(?=&)", line)
+    if pipe:
+        payload = pipe[1].replace("''", "'")
+        line = line[pipe.end():]
+    line = re.sub(r'^&[ \t]+', '', line)
+    word = re.compile(r"""(?:'((?:[^']|'')*)'|"([^"$\x60]*)"|([\w.:/\\-]+))(?=[ \t]|\Z)""")
+    argv = []
+    while line:
+        match = word.match(line)
+        if not match or len(argv) >= 7:
+            return [], None
+        argv.append(match[1].replace("''", "'") if match[1] is not None else match[2] or match[3] or '')
+        line = line[match.end():].lstrip(' \t')
+    return argv, payload
+
+
+def control_call(command, run, member):
+    """Recognize only a single literal invocation of this run's dispatcher."""
+    line = command_text(command)
+    if not line or any(c in line for c in '\0\r\n'):
+        return False
+    payload = None
+    if WINDOWS:
+        # Native argv or PowerShell's literal call operator, never a script block.
+        if isinstance(command, list) and ntpath.basename(command[0]).lower() in (
+                'powershell', 'powershell.exe', 'pwsh', 'pwsh.exe'):
+            if (len(command) < 3 or command[-2].lower() not in ('-command', '-c')
+                    or any(x.lower() not in ('-noprofile','-nologo','-noninteractive') for x in command[1:-2])):
+                return False
+            line = command[-1]
+        elif isinstance(command, list):
+            line = None
+        if line is not None:
+            argv, payload = powershell_control(line)
+        else:
+            argv = command
+    else:
+        # Quoted JSON, spaces and escaped path characters are data, never shell syntax.
+        if not re.fullmatch(r"""(?:[ \t]|[\w./:+-]|'[^']*'|"(?:[^"\\$\x60]|\\.)*"|\\.)+""", line):
+            return False
+        try:
+            argv = shlex.split(line)
+        except ValueError:
+            return False
+    if not argv or argv[0] not in ('python3', sys.executable, *(['python'] if WINDOWS else [])):
+        return False
+    args = argv[2:] if argv[1:2] == ['-IB'] else argv[1:]
+    if args[:3] != [str(SCRIPTS/'swarm.py'), '--run', run]:
+        return False
+    if args[3:] == ['--command-stdin']:
+        if payload is None:
+            return True  # An argv-only event carries no pipe contents.
+    elif payload is not None or len(args) != 5:
+        return False
+    elif args[3] == '--command-file':
+        return bool(args[4]) and not args[4].startswith('-')  # Never open a path from an observation.
+    elif args[3] == '--command':
+        payload = args[4]
+    else:
+        return False
+    try:
+        action = unique_json(payload)
+    except (ValueError, RecursionError):
+        return False
+    return (isinstance(action, dict) and action.get('id') == member and
+            action.get('op') in ('join', 'ack', 'deliver', 'propose', 'case_result', 'send'))
+
+
+def same_command_directory(here, cwd):
+    if not isinstance(here, str):
+        return False
+    if not WINDOWS:
+        return here in (cwd, 'file://'+cwd, Path(cwd).as_uri())
+    # Normalize only drive case and slash spelling. Keep the rest exact,
+    # including directory case (NTFS may be case-sensitive) and URI authority.
+    expected = cwd.replace('\\', '/')
+    if not re.match(r'^[A-Za-z]:/', expected):
+        return False
+    raw = here.replace('\\', '/')
+    for drive in (expected[0].upper(), expected[0].lower()):
+        local = drive + expected[1:]
+        if raw in (local, 'file://'+local, 'file:///'+local, 'file:///'+local[:2]+quote(local[2:])):
+            return True
+    return False
+
+
 def scan(state, cursors, joining=None):
     packets, actor = [], {'thread': THREAD}
     for task in state['tasks']:
@@ -442,6 +569,8 @@ def scan(state, cursors, joining=None):
         thread = THREAD if new else task.get('thread')
         if not thread:
             continue
+        if new:
+            require(task.get('lease') and task['status'] == 'starting', '派工编号、父会话或轮次不符，岗位可能已经登记')
         role = task['lease']['path'] if new else task['path']
         cur = cursors.setdefault(thread, {})
         path, begin = source(thread, state['owner'], role, cur.get('day'))
@@ -456,11 +585,15 @@ def scan(state, cursors, joining=None):
                 line = stream.readline()
                 if not line.endswith(b'\n'):
                     break
-                row = json.loads(line)
-                if row['type'] not in ('event_msg', 'token_usage_record'):
+                row = rollout_record(line, start)
+                if not isinstance(row, dict) or row.get('type') not in ('event_msg', 'token_usage_record'):
                     continue
-                p = row['payload']
+                p = row.get('payload')
+                if not isinstance(p, dict):
+                    continue
                 kind = p.get('type')
+                if kind == 'item_completed' and not isinstance(p.get('item'), dict):
+                    continue
                 if kind == 'task_started':
                     cur['turn'] = p['turn_id']
                     cur['ended'] = False
@@ -468,10 +601,11 @@ def scan(state, cursors, joining=None):
                 turn = p.get('turn_id') or cur.get('turn')
                 if not turn:
                     continue
+                require(isinstance(row.get('timestamp'), str), '工蜂事件缺少有效时间')
                 at = int(dt.datetime.fromisoformat(row['timestamp'].replace('Z', '+00:00')).timestamp()*1000)
                 ev = dict(id=key, thread=thread, turn=turn, at=at, key=start)
                 if row['type'] == 'token_usage_record' and p.get('turn_token_usage'):
-                    ev.update(kind='usage', model=p.get('model') or p.get('model_id'), usage=p['turn_token_usage'], key=p.get('response_id', start))
+                    ev.update(kind='usage', model=p.get('model') or p.get('model_id'), usage=p['turn_token_usage'], key=p.get('response_id') or start)
                 elif kind in ('task_complete', 'turn_aborted', 'task_aborted', 'turn_cancelled'):
                     if turn == cur.get('turn'):
                         cur['ended'] = True
@@ -482,7 +616,7 @@ def scan(state, cursors, joining=None):
                     if task.get('snapshot'):
                         # Never persist arguments, output, or paths of unrelated commands.
                         command = command_text(item.get('command'))
-                        control = command is not None and ('--command' in command and 'swarm.py' in command)
+                        control = control_call(item.get('command'), state['runDir'], key)
                         expected = task.get('checks') or []
                         if command in expected:
                             ev['checkIndex'] = expected.index(command)
@@ -490,7 +624,7 @@ def scan(state, cursors, joining=None):
                         here = item.get('cwd')
                         # A native notification may contain a local file URI. Compare
                         # only the exact expected path and its URI, never a remote host.
-                        same = here in (cwd, 'file://'+cwd, Path(cwd).as_uri())
+                        same = same_command_directory(here, cwd)
                         ev.update(check=False if control else True if isinstance(command,str) and command.strip() else None,
                                   cwd=cwd if same else None)
                 elif kind == 'item_completed' and p['item'].get('type') == 'SubAgentActivity':
@@ -536,15 +670,15 @@ def watch_cases(run, command):
         if not state['paused'] and t['status']=='running':
             todo=next((c for c in t['probe'].get('cases',[]) if not c.get('receipt')),None)
             if todo:
-                transact(run,dict(op='run_case',id=t['id'],key=todo['key']))
-                count+=1
+                if transact(run,dict(op='run_case',id=t['id'],key=todo['key']),watch=bound):
+                    count+=1
                 continue
         time.sleep(.4)
     return {'executed':count,'timeout':True}
 
 
 
-def transact(run, command=None):
+def transact(run, command=None, *, watch=None):
     require(THREAD, '需要当前聊天')
     require(checked(run)['state'].get('swarmVersion') == ENGINE_VERSION,'原任务请用创建时的版本继续')
     with lock_file(run/'chat.lock'):
@@ -563,6 +697,15 @@ def transact(run, command=None):
             save(run/'state.json', record)
         if not command:
             return record['view']
+        if watch:
+            # Recheck under chat.lock after observation. A competing watcher
+            # may already have executed this exact proposal or ended the turn.
+            member = next(t for t in state['tasks'] if t['id'] == command['id'])
+            if (not owner or state['paused'] or member['status'] != 'running' or member.get('submission')
+                    or (member['snapshot']['revision'], member['round']) != watch
+                    or not any(c['key'] == command['key'] and not c.get('receipt')
+                               for c in member['probe'].get('cases', []))):
+                return None
         reply = engine(state=state, command=command, who=actor)
         record.update(state=reply['state'], view=reply['view'])
         save(run/'state.json', record)
@@ -588,7 +731,8 @@ def transact(run, command=None):
                                    '代码检查只由蜂后执行受限检查，不能自行执行或用普通命令代替。仅在本次任务范围内操作，禁止浏览器、网络、访问无关目录及再派工。')
             if payload.get('counterexamples'):
                 payload['protocol'] += ('先用 op=propose、id、basis=依据、expected=预期 JSON 值、source=仅输出一个 JSON 值的 Python 源码提出反例。'
-                    '蜂后受限执行，结果以回执为准。如 pending，用 op=case_result、id、key 查询。match 可放行，mismatch 退回，仅当 error 回执带 fixture 且确属测试构造错误，才可用原 expected 与 replaces=原 key 提交修正版。等待蜂后对比原件和修正版并明确确认，通过 case_result 查询 confirmed。真实不符不得替换，证据不足则 blocked。')
+                    '反例仅支持公开项目函数、普通数据、循环、推导式和限定标准库（如 json、math）。'
+                    '不支持栈帧、系统接口、动态执行或异常对象绑定。蜂后受限执行，结果以回执为准。如 pending，用 op=case_result、id、key 查询。match 可放行，mismatch 退回，仅当 error 回执带 fixture 且确属测试构造错误，才可用原 expected 与 replaces=原 key 提交修正版。等待蜂后对比原件和修正版并明确确认，通过 case_result 查询 confirmed。真实不符不得替换，证据不足则 blocked。')
             result['args']['message'] = json.dumps(payload, ensure_ascii=False)
         return result
 
@@ -602,6 +746,9 @@ def initialize(args, workspace):
     require(root.resolve() == root, '运行路径不可穿过链接')
     run = root / (time.strftime('%Y%m%d-%H%M%S') + '-' + uuid4().hex[:6])
     args.heavy_units = args.heavy_units or 0
+    for field in ('parallelLimit', 'turnBudget'):
+        if field in spec:
+            require(type(spec[field]) is int and 0 < spec[field] < 2**53, field+' 必须是正整数')
     if args.max_parallel is None:
         args.max_parallel = spec.get('parallelLimit')
     if args.turn_budget is None:
@@ -680,9 +827,15 @@ def panel(run, status_only=False):
         with lock_file(lock, blocking=False, create=not status_only):
             if status_only:
                 return {'active': False}
+            def stop_viewer(signum, frame):
+                raise SystemExit(0)
+            previous = signal.signal(signal.SIGTERM, stop_viewer)
             try:
                 return serve_panel(run, info)
+            except KeyboardInterrupt:
+                return None
             finally:
+                signal.signal(signal.SIGTERM, previous)
                 info.unlink(missing_ok=True)
     except BlockingIOError:
         # A second caller must never issue a second browser request.
@@ -804,13 +957,23 @@ def continue_original(run, *, display_only=False):
     registry = base/'sidebar-v1.json'
     if not registry.is_file() or registry.is_symlink():
         return
-    trusted = read(registry)['releases'].get(version)
-    if not trusted or state.get('runtime') != trusted['runtime']:
+    require_private(registry, writable_only=True)
+    index = read(registry)
+    require(isinstance(index, dict) and index.get('format') == 1 and isinstance(index.get('releases'), dict), '旧任务的安装登记无效')
+    trusted = index['releases'].get(version)
+    if trusted is None:
+        return
+    require(isinstance(trusted, dict) and isinstance(trusted.get('runtime'), dict),
+            '旧任务的运行版本登记无效')
+    if state.get('runtime') != trusted['runtime']:
         return
     # Historical display never runs an old command. Keep all work and
     # event collection pinned to the original verified execution version.
-    if display_only and finished(state) and version in ('3.1.3','3.2.0','3.2.1','3.3.0','3.4.0'):
-        return True
+    if display_only and finished(state) and version in ('3.1.3','3.2.0','3.2.1','3.3.0','3.4.0','3.5.0','3.5.1','3.5.2','3.5.3','3.5.4','3.5.5','3.5.6','3.5.7'):
+        runtime = trusted['runtime']
+        require(runtime.get('version') == version and re.fullmatch('[a-f0-9]{64}', runtime.get('coreId', '')),
+                '旧任务的运行版本登记无效')
+        return runtime
     # Never execute the path from a task, a marker, or the working directory.
     old = base/'releases'/('v'+version)/'entry/codex-swarm/scripts'
     require_private(old, directory=True, writable_only=True)
@@ -822,7 +985,17 @@ def continue_original(run, *, display_only=False):
         h.update(name.encode()+b'\0'+file.read_bytes()+b'\0')
     require(h.hexdigest() == trusted['runtime']['coreId'] and
             read(old.parent/'package.json')['version'] == version, '原执行版本已变化，未切换')
-    os.execv(sys.executable, [sys.executable, '-IB', str(old/'swarm.py'), *sys.argv[1:]])
+    argv = [sys.executable, '-IB', str(old/'swarm.py'), *sys.argv[1:]]
+    if WINDOWS:
+        # Keep the parent alive while the verified launcher owns stdio.
+        raise SystemExit(subprocess.call(argv))
+    os.execv(sys.executable, argv)
+
+
+def positive_limit(value):
+    if not re.fullmatch('[0-9]{1,16}', value) or not 0 < int(value) < 2**53:
+        raise argparse.ArgumentTypeError('并发与轮次上限必须是正整数')
+    return int(value)
 
 
 def main():
@@ -851,7 +1024,7 @@ def main():
     parser.add_argument('--serve',action='store_true',help='serve the local read-only panel without launching any browser')
     parser.add_argument('--strategy',choices=['auto','direct','independent','swarm'])
     for option in ['max-parallel','parallel-units','heavy-units','turn-budget']:
-        parser.add_argument('--'+option,type=int)
+        parser.add_argument('--'+option,type=positive_limit if option in ('max-parallel','turn-budget') else int)
     for option in ['write','needs-review','shared-core','lightweight']:
         parser.add_argument('--'+option,action='store_true')
     parser.add_argument('--regression',action='append')
@@ -867,6 +1040,7 @@ def main():
         parser.error('请提供一个 JSON 操作')
     has_command = a.command is not None or a.command_stdin
     workspace=a.workspace.resolve(strict=True)
+    require(workspace.is_dir(), '工作区路径必须是目录')
     if a.browser_panel and (a.no_panel or not a.plan):
         parser.error('--browser-panel 仅用于显式启用兼容看板')
     queries = (a.sidebar_status, a.link_status, a.board_link, a.replay)
@@ -917,15 +1091,12 @@ def main():
         saved = checked(run)['state']
         require(THREAD and saved['owner']==THREAD and (historical or saved.get('swarmVersion')==ENGINE_VERSION),'仅原任务蜂后可核对侧栏')
         if a.board_link or a.replay:
-            return delivery_links(run, saved, create=True, force=a.replay)
+            return delivery_links(run, saved, create=True, force=a.replay, historical=historical)
         file = run/('.board-link.json' if a.link_status else '.sidebar.json')
-        if not file.exists():
+        if not os.path.lexists(file):
             return {'rendered':None,'current':saved['version']}
-        require(file.is_file() and not file.is_symlink() and file.stat().st_size<4096,'侧栏回执无效')
-        receipt = json.loads(private_bytes(file, 4095))
-        fields = ('rendered','at','updates','first','total','done','accepted')
-        require(all(type(receipt.get(k)) is int and receipt[k]>=0 for k in fields) and receipt['rendered']<=saved['version'],'侧栏进度无效')
-        return dict({k:receipt[k] for k in fields},current=saved['version'],expanded=receipt.get('expanded') is True)
+        receipt = read_render(file, saved)
+        return dict({k:receipt[k] for k in RENDER_FIELDS},current=saved['version'],expanded=receipt['expanded'])
     if a.serve or a.panel_status:
         return panel(run,a.panel_status)
     if a.command_stdin:
@@ -946,14 +1117,18 @@ def main():
             until=time.monotonic()+(55 if WINDOWS else 20)
             while reply['status']=='pending' and time.monotonic()<until:
                 time.sleep(.45)
-                reply=transact(run,dict(op='case_result',id=command['id'],key=reply['key']))
+                try:
+                    reply=transact(run,dict(op='case_result',id=command['id'],key=reply['key']))
+                except (ValueError, OSError, subprocess.SubprocessError):
+                    # The proposal already committed. Keep its key on a paused or unavailable poll.
+                    break
         return reply
     record=checked(run)
     if a.diagnose:
         v=record['view']
         return dict(source='saved',run=run.name,paused=v['paused'],statuses={t['id']:t['status'] for t in v['tasks']})
     if a.chat_status and (historical or record['state'].get('swarmVersion') == ENGINE_VERSION) and THREAD == record['state']['owner']:
-        links = delivery_links(run, record['state'])
+        links = delivery_links(run, record['state'], historical=historical)
         if links['open_board']:
             return dict(record['view'], **{k:v for k,v in links.items() if not k.endswith('_path')})
     if a.status or a.chat_status:
@@ -972,6 +1147,8 @@ def main():
 
 if __name__=='__main__':
     try:
-        print(json.dumps(main(),ensure_ascii=False))
+        result = main()
+        if result is not None:
+            print(json.dumps(result,ensure_ascii=False))
     except (KeyError,TypeError,ValueError,OSError,subprocess.SubprocessError) as exc:
         sys.exit(str(exc))

@@ -6,6 +6,11 @@ import {isDeepStrictEqual} from 'node:util';
 import {snapshotCwd} from './worktrees.mjs';
 import {checkGuard} from './guard.mjs';
 const hash=x=>createHash('sha256').update(x).digest('hex');
+// Receipts and expectations must compare identically after a JSON state round trip.
+function jsonValue(_key,value){
+  if(typeof value==='number'&&!Number.isFinite(value))throw Error('反例数值超出范围');
+  return value===0?0:value;
+}
 const key=(t,c)=>hash(JSON.stringify([t.id,t.thread,t.turn,t.round,t.snapshot.revision,t.snapshot.digest,c.basis,c.expected,c.source,c.replaces??null]));
 const bounded=(s,n)=>typeof s==='string'&&s.trim()&&!s.includes('\0')&&Buffer.byteLength(s)<=n;
 function live(h,t){
@@ -23,13 +28,14 @@ export function propose(h,t,c){
   if(!bounded(c.basis,800)||!bounded(c.source,16384)||!bounded(JSON.stringify(c.expected),4096))
     throw Error('需先登记反例依据、预期 JSON 和限长 Python 源码');
   if(rows.length>=3||rows.some(a=>!a.receipt||a.source===c.source))throw Error('已有待执行、重复或超过三组反例');
+  const expected=JSON.parse(JSON.stringify(c.expected,jsonValue));
   if(Object.hasOwn(c,'replaces')){
     const old=rows.find(x=>x.key===c.replaces);
-    if(!eligible(t,old)||rows.some(x=>x.replaces===old.key)||!isDeepStrictEqual(old.expected,c.expected))
+    if(!eligible(t,old)||rows.some(x=>x.replaces===old.key)||!isDeepStrictEqual(old.expected,expected))
       throw Error('仅允许同预期、同轮次、未替换的测试构造异常');
     fresh(h,t);
   }
-  const row={...(c.replaces?{replaces:c.replaces}:{}),basis:c.basis,expected:structuredClone(c.expected),source:c.source,key:key(t,c)};
+  const row={...(c.replaces?{replaces:c.replaces}:{}),basis:c.basis,expected,source:c.source,key:key(t,c)};
   rows.push(row);
   h.record(t,'activity','盲审已登记反例 '+row.key.slice(0,10));
   return {status:'pending',key:row.key};
@@ -53,27 +59,24 @@ export function execute(h,t,c){
   const now=Date.now();
   const r=runRestricted(cwd,'--case',hash(row.source),row.source);
   snapshotCwd(h.s,t);
-  const {restricted}=r;
+  const {restricted,meta}=r;
+  const complete=restricted&&!r.error&&!r.signal&&!meta?.error&&typeof meta?.ok==='boolean'&&Array.isArray(meta.calls)&&
+    meta.calls.every(x=>typeof x==='string');
   const receipt={backend,key:row.key,round:t.round,revision:t.snapshot.revision,restricted,
     elapsedMs:Date.now()-now,status:'error',exit:r.status,signal:r.signal||null};
   const output=(r.stdout||'').trim();
-  if(restricted&&!r.error&&!r.signal&&r.status===0&&bounded(output,4096)){
+  if(complete&&r.status===0&&meta.ok===true&&bounded(output,4096)){
     try{
-      const actual=JSON.parse(output);
+      const actual=JSON.parse(output,jsonValue);
       if(JSON.stringify(actual).length>4096)throw Error();
       receipt.actual=actual;
       receipt.status=isDeepStrictEqual(actual,row.expected)?'match':'mismatch';
     }catch{}
   }
-  if(receipt.status==='error')receipt.detail=(r.error?.code||r.signal||r.stderr||'invalid output').slice(-400);
-  if(restricted&&!r.error&&!r.signal){
-    try{
-      const meta=r.meta;
-      if(Array.isArray(meta.calls)&&meta.calls.every(x=>typeof x==='string')){
-        receipt.calls=meta.calls;
-        if(r.status===1&&!output&&meta.fixture)receipt.fixture=meta.fixture;
-      }
-    }catch{} // No diagnostic means no authority to replace.
+  if(receipt.status==='error')receipt.detail=(r.error?.code||r.signal||meta?.error||r.stderr||'invalid output').slice(-400);
+  if(complete){
+    receipt.calls=meta.calls;
+    if(meta.ok===false&&r.status===1&&!output&&meta.fixture)receipt.fixture=meta.fixture;
   }
   receipt.digest=hash(JSON.stringify(receipt));
   row.receipt=receipt;
@@ -106,9 +109,10 @@ function resolved(t,row){
 function link(t,to){
   const rows=t.probe.cases,after=rows.find(x=>x.key===to);
   const before=rows.find(x=>x.key===after?.replaces);
+  const calls=new Set(after?.receipt?.calls);
   if(!eligible(t,before)||!resolved(t,after)||rows.indexOf(after)<=rows.indexOf(before)||
       !isDeepStrictEqual(before.expected,after.expected)||before.source===after.source||
-      !after.receipt.calls?.length||!before.receipt.calls.every(x=>after.receipt.calls.includes(x)))
+      !calls.size||!before.receipt.calls.every(x=>calls.has(x)))
     throw Error('反例替换不满足同轮、同预期和项目调用约束');
   return {before,after};
 }

@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import runpy
 import subprocess
 import sys
 import traceback
@@ -109,40 +110,6 @@ def prepare_execution(request, root):
     return data, str(path)
 
 
-def execute(mode, data, filename, root, summary):
-    method_calls = set()
-    prefix = str(root) + os.sep
-
-    def profile(frame, event, argument):
-        code = frame.f_code
-        if (event == 'call' and code.co_name != '<module>' and
-                code.co_filename.startswith(prefix) and len(method_calls) < 128):
-            name = code.co_filename[len(prefix):].replace(os.sep, '/') + ':' + code.co_qualname
-            if len(name.encode('utf-8')) <= 256:
-                method_calls.add(name)
-
-    os.chdir(root)
-    sys.path.insert(0, str(root))
-    sys.argv[:] = [filename]
-    module = {'__name__': '__main__'}
-    if mode != '--case':
-        module['__file__'] = filename
-    code = compile(data, filename, 'exec')
-    try:
-        if mode == '--case':
-            sys.setprofile(profile)
-        exec(code, module)
-    except (ValueError, KeyError, IndexError, TypeError, NameError) as exc:
-        caller = exc.__traceback__.tb_next
-        if (mode == '--case' and caller and caller.tb_next is None and
-                caller.tb_frame.f_code is code and exc.__cause__ is None and exc.__context__ is None):
-            summary['fixture'] = {'type': type(exc).__name__, 'line': caller.tb_lineno}
-        raise
-    finally:
-        sys.setprofile(None)
-        summary['calls'] = sorted(method_calls)
-
-
 def main():
     import msvcrt
     if not (sys.flags.isolated and sys.flags.no_site and sys.flags.dont_write_bytecode):
@@ -160,19 +127,28 @@ def main():
     diagnostic = os.fdopen(fd, 'wb', buffering=0)
     # The broker accepts this marker only on a dedicated inherited pipe.
     diagnostic.write(b'restricted-worker-ready\n')
+    mode = request['mode']
+    if mode == '--case':
+        observe = runpy.run_path(str(Path(__file__).with_name('case_worker.py')))['observe']
+        os.chdir(root)
+        sys.path.insert(0, str(root))
+        sys.argv[:] = [filename]
+        with diagnostic:
+            observe(data, root, diagnostic.write)
+        return
     summary = {'calls': [], 'network': network}
     try:
-        if request['mode'] == '--probe':
+        if mode == '--probe':
             import sysconfig
             summary['runtime'] = sysconfig.get_platform()
             print('ok')
         else:
-            execute(request['mode'], data, filename, root, summary)
+            os.chdir(root)
+            sys.path.insert(0, str(root))
+            sys.argv[:] = [filename]
+            exec(compile(data, filename, 'exec'), {'__name__': '__main__', '__file__': filename})
     finally:
-        encoded = json.dumps(summary, ensure_ascii=True).encode('ascii')
-        if len(encoded) > 16000:
-            encoded = b'{"calls":[]}'
-        diagnostic.write(encoded)
+        diagnostic.write(json.dumps(summary, ensure_ascii=True).encode('ascii'))
         diagnostic.close()
 
 
