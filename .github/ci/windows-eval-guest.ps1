@@ -102,7 +102,9 @@ function Invoke-GuestRound([string]$Version, [string]$Suffix) {
 
         New-Item -ItemType Directory -Path $work | Out-Null
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'source.zip') -Destination $work
-        Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'windows-tests.ps1') -Destination $work
+        foreach ($item in @('windows-tests.ps1','windows-gates.py','codex.exe','history')) {
+            Copy-Item -LiteralPath (Join-Path $PSScriptRoot $item) -Destination $work -Recurse
+        }
         & $icacls $work /grant ('*' + $account.SID.Value + ':(OI)(CI)M') | Out-Null
         if ($LASTEXITCODE -ne 0) { throw 'Cannot grant access to the test directory' }
 
@@ -186,7 +188,7 @@ Path(sys.argv[2]).write_text(' '.join(str(int(flag)) for flag in flags), encodin
             }
         }
         $allChecksStarted = $true
-        foreach ($check in @('unpack', 'fixture Git repository', 'index', 'Python identity', 'Node identity', 'probe', 'package', 'native')) {
+        foreach ($check in @('unpack', 'fixture Git repository', 'index', 'Python identity', 'Node identity', 'frozen', 'probe', 'package', 'native', 'permissions', 'upgrades')) {
             if ($lines -cnotcontains "Checking $check") { $allChecksStarted = $false }
         }
         $expectedRuntime = '^Runtime Python win-amd64 ' + [regex]::Escape($Version) + '\.[0-9]+\b.* build ' + $os.BuildNumber + ' type 1$'
@@ -206,6 +208,8 @@ Path(sys.argv[2]).write_text(' '.join(str(int(flag)) for flag in flags), encodin
                                 'PASS host loopback before Node startup',
                                 'PASS Windows guard runtime win-amd64 -> win-amd64',
                                 'PASS installed CPython binaries unchanged',
+                                'PASS Windows native permissions and source integrity',
+                                'PASS six previous desktop upgrades with real CLI',
                                 'Windows AppContainer native acceptance passed',
                                 'PASS rejected ordinary AppContainer before resume',
                                 'PASS write plan, fixed script, counterexample, independent approval, stale rejection, confirmed apply')) {
@@ -348,7 +352,7 @@ try {
     $stage = 'stage-tools'
     $toolRoot = 'C:\SwarmTools'
     if (Test-Path -LiteralPath $toolRoot) { throw 'The test root already exists' }
-    foreach ($file in @('source.zip', 'windows-tests.ps1', 'git\cmd\git.exe', 'node\node.exe', 'pwsh\pwsh.exe', 'py311.exe', 'py314.exe')) {
+    foreach ($file in @('source.zip', 'windows-tests.ps1', 'windows-gates.py', 'codex.exe', 'git\cmd\git.exe', 'node\node.exe', 'pwsh\pwsh.exe', 'py311.exe', 'py314.exe')) {
         if (-not (Test-Path -LiteralPath (Join-Path $PSScriptRoot $file) -PathType Leaf)) {
             throw 'Test media is incomplete'
         }

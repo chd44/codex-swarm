@@ -1,13 +1,12 @@
-name: Native write verification
+name: Swarm 3.5.8 frozen compatibility
 on:
   push:
     branches:
-      - 'ci/native-350-*'
-  workflow_dispatch:
+      - 'ci/native-358-20270101'
 permissions:
   contents: read
 concurrency:
-  group: native-350-${{ github.ref }}
+  group: native-358-${{ github.ref }}
   cancel-in-progress: false
 jobs:
   native:
@@ -23,11 +22,12 @@ jobs:
           - {os: windows-11-arm, python: '3.14', arch: x64}
     name: ${{ matrix.os }} / ${{ matrix.arch }} / Python ${{ matrix.python }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 18
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-node@v6
         with:
           node-version: '22'
@@ -57,13 +57,17 @@ jobs:
       - name: Linux x64 package and native policy
         if: runner.os == 'Linux'
         run: |
+          git worktree add --detach "$RUNNER_TEMP/frozen" 844684ddfdd73c47c261370e04ad76e1e8c9d6a4
+          cd "$RUNNER_TEMP/frozen"
           uname -sm
+          python -IB "$GITHUB_WORKSPACE/.github/ci/windows-gates.py" identity
           python -IB scripts/swarm.py --check-isolation
           python -IB tests/package-check.py
           python -IB tests/check.py --require-write
       - name: Linux x64 history, permissions, recovery and integration
         if: runner.os == 'Linux'
         run: |
+          cd "$RUNNER_TEMP/frozen"
           python -IB tests/console/cli.test.py
           python -IB tests/console/permissions.py
           python -IB tests/console/failures.py
@@ -73,16 +77,24 @@ jobs:
   # may install this time-limited edition. Never start a VM on a pull request.
   # A normal regression run does not create or activate a Windows guest.
   windows-evaluation:
-    name: ${{ contains(github.event.head_commit.message, '[win11-eval]') && 'Windows 11 Enterprise 26H2' || contains(github.event.head_commit.message, '[win10-eval]') && 'Windows 10 Enterprise 22H2' || 'Optional Windows evaluation' }} / x64 / Python 3.11 and 3.14
+    name: Windows ${{ matrix.client }} Enterprise x64 / Python 3.11 and 3.14
+    if: >-
+      github.actor == 'chd44' && github.repository == 'chd44/codex-swarm' &&
+      github.ref == 'refs/heads/ci/native-358-20270101' && github.event_name == 'push' &&
+      contains(github.event.head_commit.message, '[win-desktops-358]')
+    strategy:
+      fail-fast: false
+      matrix:
+        client: ['10', '11']
     env:
-      SWARM_EVAL_WINDOWS: ${{ contains(github.event.head_commit.message, '[win11-eval]') && '11' || '10' }}
-    if: github.actor == 'chd44' && github.repository == 'chd44/codex-swarm' && github.ref == 'refs/heads/ci/native-350-20261229' && github.event_name == 'push' && (contains(github.event.head_commit.message, '[win10-eval]') != contains(github.event.head_commit.message, '[win11-eval]'))
+      SWARM_EVAL_WINDOWS: ${{ matrix.client }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 65
+    timeout-minutes: 85
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+          fetch-depth: 0
       - name: Prepare the temporary hypervisor
         run: |
           test -c /dev/kvm

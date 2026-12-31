@@ -4,7 +4,7 @@
 set -euo pipefail
 [[ "$GITHUB_ACTIONS" == true && "$RUNNER_ENVIRONMENT" == github-hosted &&
    "$RUNNER_OS" == Linux && "$GITHUB_REPOSITORY" == chd44/codex-swarm &&
-   "$GITHUB_REF" == refs/heads/ci/native-350-20261229 && "$GITHUB_EVENT_NAME" == push ]]
+   "$GITHUB_REF" == refs/heads/ci/native-358-20270101 && "$GITHUB_EVENT_NAME" == push ]]
 [[ "$SWARM_EVAL_WINDOWS" == 10 || "$SWARM_EVAL_WINDOWS" == 11 ]]
 test "$(uname -m)" = x86_64
 test -c /dev/kvm
@@ -18,9 +18,8 @@ cleanup() {
 }
 trap cleanup EXIT
 mkdir "$temp/seed"
-git archive --format=zip -o "$temp/seed/source.zip" HEAD
-git rev-parse HEAD
-cp .github/ci/{windows-eval-guest,windows-tests}.ps1 "$temp/seed/"
+python3 -IB .github/ci/stage-358.py "$temp/seed" x64
+cp .github/ci/windows-eval-guest.ps1 "$temp/seed/"
 cd "$temp"
 download() {
     echo "Guest acquiring $1"

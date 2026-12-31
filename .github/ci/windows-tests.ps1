@@ -83,10 +83,14 @@ try {
     }
     $targetArgs = @('--require-write')
     if ($Target -ne 'Server') { $targetArgs += @('--windows-client', $Target) }
+    $gates = Join-Path $PSScriptRoot 'windows-gates.py'
+    Invoke-TestStep 'frozen' { & $Python -IBu $gates identity }
     $checks = [ordered]@{
         probe = { & $Python -IB scripts/swarm.py --check-isolation }
         package = { & $Python -IB tests/package-check.py }
         native = { & $Python -IB tests/check.py @targetArgs }
+        permissions = { & $Python -IBu $gates permissions }
+        upgrades = { & $Python -IBu $gates upgrades }
     }
     foreach ($key in $checks.Keys) {
         try { Invoke-TestStep $key $checks[$key] }

@@ -33,9 +33,8 @@ try {
     $created = $true
     & icacls.exe $dir /grant ('*' + $account.SID.Value + ':(OI)(CI)M') | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'Cannot grant access to the disposable test directory' }
-    & $git archive --format=zip --output="$dir\source.zip" HEAD
-    if ($LASTEXITCODE -ne 0) { throw 'Cannot prepare a clean worktree' }
-    Copy-Item -LiteralPath "$PSScriptRoot\windows-tests.ps1" -Destination $dir
+    & $python -IB "$PSScriptRoot\stage-358.py" $dir $Architecture
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot stage the frozen test materials' }
     $credential = [pscredential]::new("$env:COMPUTERNAME\$name", $secret)
     $pwsh = Join-Path $PSHOME 'pwsh.exe'
     $arguments = "-NoLogo -NoProfile -NonInteractive -File $dir\windows-tests.ps1 -Python ""$python"" -Node ""$node"" -Git ""$git"" -ExpectedUser $name -Architecture $Architecture -Target $Target"
@@ -46,7 +45,11 @@ try {
     }
     $process = Start-Process -FilePath $pwsh -WorkingDirectory $dir -Credential $credential -LoadUserProfile -UseNewEnvironment -ArgumentList $arguments -PassThru -Wait
     if (Test-Path -LiteralPath "$dir\results.txt") {
-        Get-Content -LiteralPath "$dir\results.txt" -Encoding utf8
+        Get-Content -LiteralPath "$dir\results.txt" -Encoding utf8 | ForEach-Object {
+            if ($_ -notmatch '(?i)secret|credential|token|password|private.key') {
+                ($_.Replace($name, 'fixture') -replace '[A-Za-z]:\\\S+', '[path]') -replace '::', ': :'
+            }
+        }
     } else {
         throw 'Standard-account test harness did not start'
     }

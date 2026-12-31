@@ -169,7 +169,7 @@ def run_guest(args, target):
             if connected is not None and elapsed - connected > 200:
                 network(False)
                 raise TimeoutError("Official activation exceeded its time window")
-            if elapsed > 3300 or (elapsed > 1800 and not pos) or (elapsed > 2100 and not verified):
+            if elapsed > 4200 or (elapsed > 1800 and not pos) or (elapsed > 2100 and not verified):
                 raise TimeoutError("Guest setup or test did not finish")
             if not login_seen and Path("serial.log").exists():
                 if not specialize and b"SWARM_SPECIALIZE" in Path("serial.log").read_bytes():
