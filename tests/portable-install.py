@@ -53,8 +53,10 @@ class PortableInstall(unittest.TestCase):
         def write_config():
             text = '[analytics]\nenabled=false\n'
             if anchor is not None:
+                # Exercise the extended paths written by Codex on Windows.
+                source = ('\\\\?\\' if os.name == 'nt' and not enabled else '') + str(anchor)
                 text += ('[marketplaces.swarm-local-31]\nsource_type="local"\n'
-                         f'source={json.dumps(str(anchor))}\n')
+                         f'source={json.dumps(source)}\n')
             if enabled:
                 text += '[plugins."swarm-sidebar@swarm-local-31"]\nenabled=true\n'
             config.write_text(text, encoding='utf-8')
@@ -97,6 +99,18 @@ class PortableInstall(unittest.TestCase):
         frozen = run(installer, 'install')
         run(installer, 'check')
         installed = frozen['RELEASE']
+        if os.name == 'nt':
+            saved = config.read_bytes()
+            try:
+                unrelated = self.root / 'other marketplace'
+                unrelated.mkdir()
+                config.write_text(config.read_text(encoding='utf-8').replace(
+                    json.dumps(str(anchor)), json.dumps('\\\\?\\' + str(unrelated))
+                ), encoding='utf-8')
+                with self.assertRaisesRegex(ValueError, 'Unexpected marketplace'):
+                    run(installer, 'check')
+            finally:
+                config.write_bytes(saved)
         route = json.loads((anchor / 'plugins/swarm-sidebar/.mcp.json').read_bytes())['mcpServers']['swarm_sidebar']
         if os.name == 'nt':
             self.assertEqual(route['args'][1:], ['--host-python', str(Path(sys.executable).resolve())])

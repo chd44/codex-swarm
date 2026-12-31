@@ -1,5 +1,14 @@
 # Changelog / 更新记录
 
+## [v3.5.1](https://github.com/chd44/codex-swarm/releases/tag/v3.5.1) · 2026-12-31
+
+- On Windows, recognize extended drive paths saved by the Codex CLI when the local marketplace matches the installed directory. Unrelated registrations are still rejected.
+- Print Windows package paths in UTF-8 so the archive check can read paths containing Chinese characters.
+- Publish offline HTML replays on Windows with a same-directory rename. The export no longer requires hard links and never overwrites an existing replay.
+- 修复 Windows 侧栏安装时误判本地插件市场路径的问题。安装器会核对目录是否相同，仍会拒绝其他目录。
+- 打包脚本在 Windows 上用 UTF-8 输出路径，修复中文路径导致的打包自测失败。
+- Windows 导出离线 HTML 回放时改用同目录重命名，在禁止创建硬链接的环境中也能保存，已有文件不会被覆盖。
+
 ## [v3.5.0](https://github.com/chd44/codex-swarm/releases/tag/v3.5.0) · 2026-12-30
 
 - Native Windows, Linux and macOS now share one [full ZIP](https://github.com/chd44/codex-swarm/releases/download/v3.5.0/codex-swarm-v3.5.0-desktop.zip). Git worktrees, isolated Python checks, independent review and confirmed application are available on supported hosts. If the isolation probe fails, write plans stay disabled.

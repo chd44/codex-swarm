@@ -1,4 +1,4 @@
-# Verifying 3.5.0
+# Verifying 3.5.1
 
 ## Native operating system checks
 
@@ -59,7 +59,7 @@ The integration test uses synthetic agent events with actual Git copies, a restr
 ```sh
 python3 -IB scripts/package_release.py dist --release-channel --desktop-zip
 cd dist
-shasum -a 256 codex-swarm-v3.5.0.tar.gz codex-swarm-v3.5.0.zip codex-swarm-v3.5.0-desktop.zip
+shasum -a 256 codex-swarm-v3.5.1.tar.gz codex-swarm-v3.5.1.zip codex-swarm-v3.5.1-desktop.zip
 ```
 
 Compare all three local archives with the source files. No publication is required.

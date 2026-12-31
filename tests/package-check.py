@@ -16,7 +16,7 @@ def run(*args):
     return subprocess.check_output([sys.executable, '-IB', *args], cwd=ROOT, encoding='utf-8').strip()
 
 
-with tempfile.TemporaryDirectory(prefix='swarm package ') as temp:
+with tempfile.TemporaryDirectory(prefix='swarm package 蜂巢 ') as temp:
     root = Path(temp).resolve()
     run('scripts/package_release.py', root, '--desktop-zip')
     with (tarfile.open(root / (prefix + '.tar.gz')) as source,

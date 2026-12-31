@@ -321,6 +321,13 @@ class PortableFlow(unittest.TestCase):
         self.assertEqual(self.cli('--run', run, '--replay')['replay_path'], str(replay))
         self.assertEqual(list(run.glob('*.html')), [replay])
         self.assertEqual(state_file.read_bytes(), saved)
+        self.assertFalse(list(run.glob('.replay-*')))
+        replay.write_bytes(b'changed by another process')
+        rejected = self.cli('--run', run, '--replay')
+        self.assertIn('replay_error', rejected)
+        self.assertNotIn('open_replay', rejected)
+        self.assertEqual(replay.read_bytes(), b'changed by another process')
+        self.assertEqual(state_file.read_bytes(), saved)
 
     def test_write_gate(self):
         status = self.cli('--check-isolation')

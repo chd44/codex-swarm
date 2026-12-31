@@ -17,7 +17,7 @@ if sys.version_info < (3, 11):
     raise SystemExit('The sidebar installer needs Python 3.11 or newer.')
 import tomllib
 
-VERSION = '3.5.0'
+VERSION = '3.5.1'
 WINDOWS = os.name == 'nt'
 HOME = Path.home().resolve()
 BASE = HOME / '.local/share/codex-swarm'
@@ -319,7 +319,16 @@ def source():
     if item is None:
         return None
     check(item.get('source_type')=='local', 'Unexpected marketplace type.')
-    return Path(item['source'])
+    raw = item['source']
+    path = Path(raw)
+    # Codex can store a local drive path with the Windows extended-length prefix.
+    # Keep the exact expected path comparison and reject unrelated registrations.
+    if WINDOWS and raw.startswith('\\\\?\\') and re.match(r'^[a-zA-Z]:\\', raw[4:]):
+        local = Path(raw[4:])
+        if (local.is_relative_to(BASE) and '..' not in local.parts
+                and local.is_dir() and local.samefile(path)):
+            return local
+    return path
 
 
 def market(anchor):

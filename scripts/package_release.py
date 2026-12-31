@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import stat
 import subprocess
+import sys
 import tarfile
 import zipfile
 
@@ -85,6 +86,9 @@ def package(root, out, release_channel=False, desktop_zip=False):
 
 
 if __name__ == '__main__':
+    if sys.platform == 'win32':
+        # Pipe readers expect UTF-8 even on Windows with a legacy code page.
+        sys.stdout.reconfigure(encoding='utf-8')
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('output', type=Path)
     parser.add_argument('--release-channel', action='store_true', help='Label both archives for the isolated release runtime')

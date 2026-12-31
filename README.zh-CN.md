@@ -1,12 +1,14 @@
-# Codex Swarm 3.5.0 · 蜂巢
+# Codex Swarm 3.5.1 · 蜂巢
 
-[English](README.md) · [**下载完整 ZIP**](https://github.com/chd44/codex-swarm/releases/download/v3.5.0/codex-swarm-v3.5.0-desktop.zip) · [SHA-256](https://github.com/chd44/codex-swarm/releases/download/v3.5.0/SHA256SUMS.txt) · [版本说明](https://github.com/chd44/codex-swarm/releases/tag/v3.5.0) · [安装步骤](#解压和准备)
+[English](README.md) · [**下载完整 ZIP**](https://github.com/chd44/codex-swarm/releases/download/v3.5.1/codex-swarm-v3.5.1-desktop.zip) · [SHA-256](https://github.com/chd44/codex-swarm/releases/download/v3.5.1/SHA256SUMS.txt) · [版本说明](https://github.com/chd44/codex-swarm/releases/tag/v3.5.1) · [安装步骤](#解压和准备)
 
 在 Codex 聊天中分工，让一名成员在独立 Git 工作树里修改代码，另一名成员检查同一份改动。蜂巢在系统隔离环境中运行指定脚本和反例。审核通过后，只有你确认的版本才能合回。**Windows 可直接在 PowerShell 或 CMD 中使用，无需 WSL。**
 
 宿主支持侧栏时，可以在右侧的像素看板查看进度、交接、留言和用量。没有侧栏也能在聊天里协作，任务结束后可以打开本机 HTML 回放。
 
 ## 代码写入与独立验收
+
+**3.5.1 修复**　Windows 侧栏安装器能识别 Codex 保存的扩展路径，中文目录下的打包命令统一输出 UTF-8，导出 HTML 回放也不再需要创建硬链接。
 
 | 系统 | 已通过离线写入和隔离验收的环境 |
 | --- | --- |
@@ -16,7 +18,7 @@
 | Linux | Ubuntu 24.04 [x86-64](https://github.com/chd44/codex-swarm/actions/runs/52647875812) 和 ARM64 |
 | macOS | Apple 芯片 Mac，本机系统沙箱 |
 
-Windows 和 Linux 已验证离线协作、代码写入、隔离检查和确认合回。真实 Codex 会话和可选侧栏仍待验证。Windows 10、11 的 x64 测试使用企业版虚拟机，未覆盖实体机、家庭版或专业版。
+上表列出 3.5.0 的测试环境。3.5.1 在 Windows 11 x64 和 Node 22 下复测了 Git 隔离写入和 Codex CLI 侧栏连接。测试使用临时会话，未调用真实模型，也未检查桌面窗口的显示效果。
 
 准备 **Python 3.11 以上版本、Node.js 22、Git** 和支持原生子代理及本机会话记录的 Codex。开始写入前还需满足以下条件。
 
@@ -51,9 +53,9 @@ Windows 会在临时副本中调整与 Python 主程序完全相同的重复应�
 
 ## 解压和准备
 
-三个系统共用 [codex-swarm-v3.5.0-desktop.zip](https://github.com/chd44/codex-swarm/releases/download/v3.5.0/codex-swarm-v3.5.0-desktop.zip)，下载后对照 [SHA256SUMS.txt](https://github.com/chd44/codex-swarm/releases/download/v3.5.0/SHA256SUMS.txt) 核对文件。PowerShell 可用 `Get-FileHash .\codex-swarm-v3.5.0-desktop.zip`，Linux 可用 `sha256sum codex-swarm-v3.5.0-desktop.zip`，Mac 可用 `shasum -a 256 codex-swarm-v3.5.0-desktop.zip`。
+三个系统共用 [codex-swarm-v3.5.1-desktop.zip](https://github.com/chd44/codex-swarm/releases/download/v3.5.1/codex-swarm-v3.5.1-desktop.zip)，下载后对照 [SHA256SUMS.txt](https://github.com/chd44/codex-swarm/releases/download/v3.5.1/SHA256SUMS.txt) 核对文件。PowerShell 可用 `Get-FileHash .\codex-swarm-v3.5.1-desktop.zip`，Linux 可用 `sha256sum codex-swarm-v3.5.1-desktop.zip`，Mac 可用 `shasum -a 256 codex-swarm-v3.5.1-desktop.zip`。
 
-先把 ZIP 解压到自己有权限、可以长期保留的目录。以下命令在解压出的 `codex-swarm-v3.5.0` 内运行。首次安装在下面两种方式中选一种，两者共用同一个技能位置。
+先把 ZIP 解压到自己有权限、可以长期保留的目录。以下命令在解压出的 `codex-swarm-v3.5.1` 内运行。首次安装在下面两种方式中选一种，两者共用同一个技能位置。
 
 ### 方式一 · 只装技能
 
@@ -83,11 +85,11 @@ python3 -IB install.py codex
 python3 -IB scripts/swarm.py --version
 ```
 
-离线测试使用临时目录和模拟记录，不会在真实聊天派工。确认测试成功后再安装。版本查询应显示 `codex-swarm 3.5.0`。另有只含技能的 [codex-swarm-v3.5.0.zip](https://github.com/chd44/codex-swarm/releases/download/v3.5.0/codex-swarm-v3.5.0.zip)，适合手动管理技能时使用。它不含侧栏安装器。
+离线测试使用临时目录和模拟记录，不会在真实聊天派工。确认测试成功后再安装。版本查询应显示 `codex-swarm 3.5.1`。另有只含技能的 [codex-swarm-v3.5.1.zip](https://github.com/chd44/codex-swarm/releases/download/v3.5.1/codex-swarm-v3.5.1.zip)，适合手动管理技能时使用。它不含侧栏安装器。
 
 ### 方式二 · 同时安装技能和侧栏
 
-从 3.1.3 侧栏版升级时，保留原安装和任务目录，在新解压的 3.5.0 目录运行下方安装器。首次安装前，先在支持本机插件与 MCP Apps 文件查看器的 Codex 里完成首次启动。Windows 和 Linux 需要把环境变量 `SWARM_CODEX_CLI` 指向配套的命令行程序绝对路径。必须支持本地插件登记，Windows 须为实际的 .exe 文件。下面的路径仅为示例，先换成本机路径。Mac 会自动查找默认位置。
+从 3.1.3 或 3.5.0 侧栏版升级时，保留原安装和任务目录，在新解压的 3.5.1 目录运行下方安装器。首次安装前，先在支持本机插件与 MCP Apps 文件查看器的 Codex 里完成首次启动。Windows 和 Linux 需要把环境变量 `SWARM_CODEX_CLI` 指向配套的命令行程序绝对路径。必须支持本地插件登记，Windows 须为实际的 .exe 文件。下面的路径仅为示例，先换成本机路径。Mac 会自动查找默认位置。
 
 ```powershell
 $env:SWARM_CODEX_CLI = 'C:\实际目录\codex.exe'
@@ -120,7 +122,7 @@ python3 -IB scripts/sidebar_install.py check
 ## 停用和回退
 
 - 只装技能时，先确认技能位置是指向本次解压目录的链接。停用时只移除这个目录链接，保留源目录和项目记录。遇到实体目录或指向其他版本的链接，停止操作。
-- 通过安装器装侧栏时，在当前发行目录 `~/.local/share/codex-swarm/releases/v3.5.0` 下运行 `python3 -IB switch.py rollback` 切回上一个已验证的版本。首次安装没有旧版时，用 `python3 -IB switch.py uninstall` 停用。Windows 把 python3 换成 python，继续保留原来的 SWARM_CODEX_CLI 设置。
+- 通过安装器装侧栏时，在当前发行目录 `~/.local/share/codex-swarm/releases/v3.5.1` 下运行 `python3 -IB switch.py rollback` 切回上一个已验证的版本。首次安装没有旧版时，用 `python3 -IB switch.py uninstall` 停用。Windows 把 python3 换成 python，继续保留原来的 SWARM_CODEX_CLI 设置。
 - 保留项目下 `work/codex-swarm` 及原版安装目录。旧任务用创建它的版本继续。隔离检查失败时不得改用普通命令放行。
 
 更多细节见[技能说明](skills/codex-swarm/SKILL.md)、[验证流程](docs/VERIFY.md)及[素材来源](docs/ASSETS.md)。

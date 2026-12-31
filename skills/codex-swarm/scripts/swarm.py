@@ -196,11 +196,18 @@ def publish_replay(run, state, create):
                 os.fsync(out.fileno())
             require(checked(run)['state'] == state, '状态已变化，请重新取得链接')
             try:
-                os.link(temp, dest)
+                if WINDOWS:
+                    # Same-directory rename on Windows never replaces an existing file.
+                    # Some desktop sandboxes do not permit creating hard links.
+                    os.rename(temp, dest)
+                    temp = None
+                else:
+                    os.link(temp, dest)
             except FileExistsError:
                 pass
         finally:
-            Path(temp).unlink(missing_ok=True)
+            if temp is not None:
+                Path(temp).unlink(missing_ok=True)
     require(private_bytes(dest, len(data)) == data, '回放副本已变化')
     return dict(replay_path=str(dest), open_replay='[打开蜂巢离线回放]('+local_href(dest)+')')
 
