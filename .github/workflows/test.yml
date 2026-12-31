@@ -61,11 +61,26 @@ jobs:
           Invoke-WebRequest -Uri 'https://www.python.org/ftp/python/3.14.11/python-3.14.11-amd64.exe' -OutFile $installer
           $expected = '6151191bc5710e215e92edd214056313415330105e563c8028b78054539dabae'
           if ((Get-FileHash -Algorithm SHA256 -LiteralPath $installer).Hash -ine $expected) { throw 'Invalid Python installer' }
-          $options = @('/quiet','/norestart','InstallAllUsers=1',"TargetDir=$dir",'Include_launcher=0','Include_pip=0',
-            'Include_test=0','Include_doc=0','Include_tcltk=0','Include_dev=0','Include_tools=0',
-            'AssociateFiles=0','Shortcuts=0','PrependPath=0','AppendPath=0')
-          $setup = Start-Process -FilePath $installer -Wait -PassThru -ArgumentList $options
-          if ($setup.ExitCode -ne 0) { throw "Installer returned $($setup.ExitCode)" }
+          # A pre-registered release can ignore TargetDir. Use an administrative
+          # image of the signed distribution without replacing any installed runtime.
+          $layout = Join-Path $env:RUNNER_TEMP 'python-layout'
+          $setup = Start-Process -FilePath $installer -Wait -PassThru -ArgumentList @('/quiet','/layout',$layout)
+          if ($setup.ExitCode -ne 0) { throw "Layout returned $($setup.ExitCode)" }
+          foreach ($part in 'core.msi','exe.msi','lib.msi') {
+            $packages = @(Get-ChildItem -LiteralPath $layout -Recurse -File -Filter $part)
+            if ($packages.Count -ne 1) { throw "Expected one copy of $part" }
+            $options = @('/a',$packages[0].FullName,'/qn','/norestart',"TARGETDIR=$dir")
+            $setup = Start-Process -FilePath msiexec.exe -Wait -PassThru -ArgumentList $options
+            if ($setup.ExitCode -ne 0) { throw "Extraction failed for $part, status $($setup.ExitCode)" }
+          }
+          $cached = Join-Path $env:RUNNER_TOOL_CACHE 'Python\3.14.11\x64'
+          foreach ($name in 'python.exe','python314.dll','python3.dll','Lib\os.py') {
+            $hash = (Get-FileHash -LiteralPath (Join-Path $dir $name)).Hash
+            if (Test-Path -LiteralPath (Join-Path $cached $name)) {
+              $same = $hash -eq (Get-FileHash -LiteralPath (Join-Path $cached $name)).Hash
+              Write-Output "Runtime distribution $name matches hosted cache=$same"
+            }
+          }
           $env:Path = "$dir;" + $env:Path
           if ((Get-Command python.exe -CommandType Application | Select-Object -First 1).Source -ne "$dir\python.exe") { throw 'Unexpected CPython' }
           python.exe -IB -c "import sys; assert sys.version_info[:3] == (3,14,11)"
