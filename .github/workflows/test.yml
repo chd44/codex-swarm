@@ -6,10 +6,39 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: native-358-${{ github.ref }}
+  group: native-358-${{ github.ref }}-${{ contains(github.event.head_commit.message, '[diagnostics-358]') && 'diagnostic' || 'suite' }}
   cancel-in-progress: false
 jobs:
+  output-diagnostic:
+    if: github.actor == 'chd44' && github.repository == 'chd44/codex-swarm' && contains(github.event.head_commit.message, '[diagnostics-358]')
+    name: Output diagnostic / ${{ matrix.os }} / ${{ matrix.arch }} / ${{ matrix.python }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: windows-2025, arch: x64, python: '3.14'}
+          - {os: windows-11-arm, arch: arm64, python: '3.14'}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          architecture: ${{ matrix.arch }}
+          package-manager-cache: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+          architecture: ${{ matrix.arch }}
+      - name: Standard account output checks and original standalone guards
+        shell: pwsh
+        run: ./.github/ci/windows-standard.ps1 -Diagnostic -Architecture ${{ matrix.arch }} -Target '${{ matrix.os == 'windows-11-arm' && '11' || 'Server' }}'
   native:
+    if: ${{ !contains(github.event.head_commit.message, '[diagnostics-358]') }}
     strategy:
       fail-fast: false
       matrix:

@@ -1,4 +1,5 @@
 param(
+    [switch]$Diagnostic,
     [Parameter(Mandatory)] [string]$Python,
     [Parameter(Mandatory)] [string]$Node,
     [Parameter(Mandatory)] [string]$Git,
@@ -91,6 +92,13 @@ try {
         native = { & $Python -IB tests/check.py @targetArgs }
         permissions = { & $Python -IBu $gates permissions }
         upgrades = { & $Python -IBu $gates upgrades }
+    }
+    if ($Diagnostic) {
+        $checks = [ordered]@{
+            measurements = { & $Python -IBu "$PSScriptRoot\windows-output-358.py" }
+            guard = { & $Python -IBu tests/windows-guard.py }
+            write = { & $Python -IBu tests/portable-write.py }
+        }
     }
     foreach ($key in $checks.Keys) {
         try { Invoke-TestStep $key $checks[$key] }

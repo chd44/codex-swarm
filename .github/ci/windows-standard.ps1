@@ -1,4 +1,5 @@
 param(
+    [switch]$Diagnostic,
     [ValidateSet('arm64','x64')] [string]$Architecture = 'x64',
     [ValidateSet('Server','11')] [string]$Target = 'Server'
 )
@@ -33,11 +34,20 @@ try {
     $created = $true
     & icacls.exe $dir /grant ('*' + $account.SID.Value + ':(OI)(CI)M') | Out-Null
     if ($LASTEXITCODE -ne 0) { throw 'Cannot grant access to the disposable test directory' }
-    & $python -IB "$PSScriptRoot\stage-358.py" $dir $Architecture
+    if ($Diagnostic) {
+        & $python -IB "$PSScriptRoot\stage-358.py" $dir source
+        if ($LASTEXITCODE -ne 0) { throw 'Cannot prepare diagnostic environment' }
+        foreach ($file in @('windows-tests.ps1','windows-gates.py','windows-output-358.py')) {
+            Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination $dir
+        }
+    } else {
+        & $python -IB "$PSScriptRoot\stage-358.py" $dir $Architecture
+    }
     if ($LASTEXITCODE -ne 0) { throw 'Cannot stage the frozen test materials' }
     $credential = [pscredential]::new("$env:COMPUTERNAME\$name", $secret)
     $pwsh = Join-Path $PSHOME 'pwsh.exe'
     $arguments = "-NoLogo -NoProfile -NonInteractive -File $dir\windows-tests.ps1 -Python ""$python"" -Node ""$node"" -Git ""$git"" -ExpectedUser $name -Architecture $Architecture -Target $Target"
+    if ($Diagnostic) { $arguments += ' -Diagnostic' }
     if ($Target -eq '11' -and $Architecture -eq 'x64') {
         $arm = $env:SWARM_ARM64_PYTHON
         if (-not $arm -or -not (Test-Path -LiteralPath $arm -PathType Leaf)) { throw 'ARM64 installation missing' }
