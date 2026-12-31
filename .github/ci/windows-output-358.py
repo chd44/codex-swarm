@@ -4,6 +4,7 @@ from pathlib import Path
 import re
 import runpy
 import sys
+import subprocess
 import tempfile
 
 guard = runpy.run_path('tests/windows-guard.py')
@@ -16,6 +17,29 @@ with tempfile.TemporaryDirectory(prefix='swarm-output-') as td:
     (project / '.git').mkdir()
     (project / '.git/config').write_bytes(b'private')
     (project / 'example.py').write_text('def twice(x): return x * 2\n', encoding='ascii')
+    # Inspect the running interpreter's own path only. No paths in CI logs.
+    body = b"""import sys, os, json
+try:
+    os.path.realpath(sys.executable, strict=True)
+except OSError as exc:
+    result = {'realpath': False, 'winerror': exc.winerror}
+else:
+    result = {'realpath': True}
+print(json.dumps(result))
+"""
+    (project / 'check.py').write_bytes(body)
+    p = invoke(project, 'check.py', digest(body))
+    assert p.returncode == 0 and p.stdout
+    r = json.loads(p.stdout)
+    assert r['restricted'] and r['exit'] == 0
+    info = json.loads(r['stdout'])
+    print('Runtime isolated executable resolution', info.get('realpath'), info.get('winerror'),
+          'startup warning', r['stderr'].startswith('Failed to find real location of '),
+          'stderr characters', len(r['stderr']), flush=True)
+    legacy = subprocess.run([sys.executable, '-IB', 'tests/console/permissions.py'],
+                            capture_output=True, timeout=100)
+    print('Runtime POSIX diagnostic exit', legacy.returncode, 'symlink step',
+          b'.symlink_to(' in legacy.stderr, 'WinError 1314', b'WinError 1314' in legacy.stderr, flush=True)
     for trial in (1, 2):
         for stream in ('stdout', 'stderr'):
             for size in (20001, 65536, 65537):

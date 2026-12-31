@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: native-358-${{ github.ref }}-${{ contains(github.event.head_commit.message, '[diagnostics-358]') && 'diagnostic' || 'suite' }}
+  group: native-358-${{ github.ref }}-${{ (contains(github.event.head_commit.message, '[diagnostics-358]') || contains(github.event.head_commit.message, '[pythonorg-358]')) && 'diagnostic' || 'suite' }}
   cancel-in-progress: false
 jobs:
   output-diagnostic:
@@ -37,8 +37,43 @@ jobs:
       - name: Standard account output checks and original standalone guards
         shell: pwsh
         run: ./.github/ci/windows-standard.ps1 -Diagnostic -Architecture ${{ matrix.arch }} -Target '${{ matrix.os == 'windows-11-arm' && '11' || 'Server' }}'
+  pythonorg:
+    if: github.actor == 'chd44' && github.repository == 'chd44/codex-swarm' && contains(github.event.head_commit.message, '[pythonorg-358]')
+    name: Windows Server 2025 / x64 / CPython 3.14.11 desktop installer
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          architecture: x64
+          package-manager-cache: false
+      - name: Match the verified CPython installer on the evaluation desktops
+        shell: pwsh
+        run: |
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Hosted VM required' }
+          $installer = Join-Path $env:RUNNER_TEMP 'py314.exe'
+          $dir = Join-Path $env:SystemDrive ('swarm-py-' + [guid]::NewGuid().ToString('N'))
+          Invoke-WebRequest -Uri 'https://www.python.org/ftp/python/3.14.11/python-3.14.11-amd64.exe' -OutFile $installer
+          $expected = '6151191bc5710e215e92edd214056313415330105e563c8028b78054539dabae'
+          if ((Get-FileHash -Algorithm SHA256 -LiteralPath $installer).Hash -ine $expected) { throw 'Invalid Python installer' }
+          $options = @('/quiet','/norestart','InstallAllUsers=1',"TargetDir=$dir",'Include_launcher=0','Include_pip=0',
+            'Include_test=0','Include_doc=0','Include_tcltk=0','Include_dev=0','Include_tools=0',
+            'AssociateFiles=0','Shortcuts=0','PrependPath=0','AppendPath=0')
+          $setup = Start-Process -FilePath $installer -Wait -PassThru -ArgumentList $options
+          if ($setup.ExitCode -ne 0) { throw "Installer returned $($setup.ExitCode)" }
+          $env:Path = "$dir;" + $env:Path
+          if ((Get-Command python.exe -CommandType Application | Select-Object -First 1).Source -ne "$dir\python.exe") { throw 'Unexpected CPython' }
+          python.exe -IB -c "import sys; assert sys.version_info[:3] == (3,14,11)"
+          if ($LASTEXITCODE -ne 0) { throw 'Wrong interpreter version' }
+          Write-Output "PASS CPython desktop installer $expected"
+          ./.github/ci/windows-standard.ps1 -Diagnostic -Architecture x64 -Target Server
   native:
-    if: ${{ !contains(github.event.head_commit.message, '[diagnostics-358]') }}
+    if: ${{ !contains(github.event.head_commit.message, '[diagnostics-358]') && !contains(github.event.head_commit.message, '[pythonorg-358]') }}
     strategy:
       fail-fast: false
       matrix:
