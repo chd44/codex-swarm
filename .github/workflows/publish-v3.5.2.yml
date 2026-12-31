@@ -1,0 +1,87 @@
+name: Publish Codex Swarm v3.5.2
+on:
+  push:
+    branches: ['ci/publish-v3.5.2']
+    paths: ['.github/workflows/publish-v3.5.2.yml']
+permissions: {}
+concurrency: publish-codex-swarm-352
+jobs:
+  release:
+    if: github.repository == 'chd44/codex-swarm' && github.event.before == '01b15d55976c45bbd7106af67ad2f9ef3d6f75a0'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    permissions:
+      contents: write
+    env:
+      TARGET: 01b15d55976c45bbd7106af67ad2f9ef3d6f75a0
+      GH_REPO: chd44/codex-swarm
+    steps:
+      - name: Fetch the exact Windows-tested source and verify its tree
+        run: |
+          set -euo pipefail
+          git init -q .
+          git remote add origin https://github.com/chd44/codex-swarm.git
+          git fetch -q --no-tags --depth=1 origin "$TARGET"
+          git checkout -q --detach "$TARGET"
+          test "$(git rev-parse HEAD^{tree})" = '604671d91dd3a48fdb99ae550cf997f1b3f3eb4e'
+          test -z "$(git ls-remote --tags origin 'refs/tags/v3.5.2')"
+          test "$(python3 -IB scripts/swarm.py --version)" = 'codex-swarm 3.5.2'
+      - name: Package and compare all archives with the tagged files
+        run: |
+          set -euo pipefail
+          python3 -IB scripts/package_release.py dist --release-channel --desktop-zip
+          python3 -IB - <<'PY'
+          import subprocess, tarfile, zipfile
+          from pathlib import Path
+          paths = set(subprocess.check_output(['git','ls-files','-z']).decode().strip('\0').split('\0'))
+          prefix = 'codex-swarm-v3.5.2'
+          base = 'dist/' + prefix
+          assert len(paths) == 101
+          with zipfile.ZipFile(base + '-desktop.zip') as full, zipfile.ZipFile(base + '.zip') as skill, tarfile.open(base + '.tar.gz') as source:
+              assert sorted(full.namelist()) == sorted(source.getnames()) == sorted(prefix+'/'+p for p in paths)
+              assert sorted(skill.namelist()) == sorted(p[7:] for p in paths if p.startswith('skills/'))
+              for p in paths:
+                  key = prefix + '/' + p
+                  data = Path(p).read_bytes()
+                  assert data == full.read(key) == source.extractfile(key).read()
+                  if p.startswith('skills/'):
+                      assert skill.read(p[7:]) == data
+          PY
+          cd dist
+          sha256sum codex-swarm-v3.5.2-desktop.zip codex-swarm-v3.5.2.tar.gz codex-swarm-v3.5.2.zip > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+      - name: Create the v3.5.2 release with all four attachments
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/notes.md" <<'NOTES'
+          [**下载完整 ZIP · Download the full ZIP**](https://github.com/chd44/codex-swarm/releases/download/v3.5.2/codex-swarm-v3.5.2-desktop.zip) · [中文安装](https://github.com/chd44/codex-swarm/blob/v3.5.2/README.zh-CN.md#解压和准备) · [English setup](https://github.com/chd44/codex-swarm/blob/v3.5.2/README.md#get-started) · [SHA-256](https://github.com/chd44/codex-swarm/releases/download/v3.5.2/SHA256SUMS.txt)
+
+          ## 内置侧栏修复
+
+          任务结束时，内置看板可能还在绘制最后一帧。3.5.2 会给近期已展开的看板最多 11 秒确认最终进度。收到确认后，首次收取结果就返回原生 `.swarmboard` 链接，避免提前生成 HTML。
+
+          - 没有收到最终确认时，仍可使用离线回放。只读状态查询和主动导出回放无需等待。
+          - 若任务在后台运行，切回原对话查看首帧。无需重建任务或重复派工。
+          - 在 Windows 11 x64 上用两名真实工蜂验证了这项修复。内置看板显示「2 / 2 已交付」，首次收取结果返回原生链接，未生成 HTML。
+
+          **升级**　保留旧版本和任务目录。使用 Node.js 22、Python 3.11+ 和 Git，解压完整 ZIP 后按照安装说明运行侧栏安装器。
+
+          ## Built-in sidebar fix
+
+          Swarm now gives a recently expanded sidebar up to 11 seconds to confirm the final frame. When it catches up, the first completed collection returns the native `.swarmboard` link without creating an HTML replay.
+
+          - Offline replay remains available if the final frame is unconfirmed. Read-only status queries and explicit replay exports skip the wait.
+          - Return to the coordinator chat to see the first frame if the task started in the background.
+          - Verified the fix with two live workers on Windows 11 x64. The board showed both deliveries and the run produced no HTML. The release also passed Windows packaging, delayed acknowledgement, isolation and write checks.
+
+          **Upgrade**　Keep existing versions and task folders. Use Node.js 22, Python 3.11+ and Git. Run the sidebar installer from the extracted full ZIP following the setup guide.
+
+          [纯技能包 · Skill ZIP](https://github.com/chd44/codex-swarm/releases/download/v3.5.2/codex-swarm-v3.5.2.zip) · [源码包 · Source tarball](https://github.com/chd44/codex-swarm/releases/download/v3.5.2/codex-swarm-v3.5.2.tar.gz) · [更新记录 · Changelog](https://github.com/chd44/codex-swarm/blob/v3.5.2/CHANGELOG.md) · [3.5.1 → 3.5.2](https://github.com/chd44/codex-swarm/compare/v3.5.1...v3.5.2)
+
+          `main` 保留 2.3.3 旧版命令行代码。Use the [v3.5.2 tag](https://github.com/chd44/codex-swarm/tree/v3.5.2) or the full ZIP for this release.
+          NOTES
+          gh release create v3.5.2 --repo "$GH_REPO" --target "$TARGET" --latest \
+            --title 'Codex Swarm v3.5.2 · 内置侧栏最终画面同步修复 / Built-in sidebar fix' --notes-file "$RUNNER_TEMP/notes.md" \
+            dist/codex-swarm-v3.5.2-desktop.zip dist/codex-swarm-v3.5.2.zip dist/codex-swarm-v3.5.2.tar.gz dist/SHA256SUMS.txt
