@@ -1,14 +1,14 @@
 # Codex Swarm
 
-[简体中文](README.zh-CN.md) · [3.5.1 setup](https://github.com/chd44/codex-swarm/blob/v3.5.1/README.md#get-started) · [2.3.3 demos](docs/DEMOS.md)
+[简体中文](README.zh-CN.md) · [3.5.2 setup](https://github.com/chd44/codex-swarm/blob/v3.5.2/README.md#get-started) · [2.3.3 demos](docs/DEMOS.md)
 
-## [3.5.1 · Windows fixes for sidebar setup, packaging and replay](https://github.com/chd44/codex-swarm/releases/tag/v3.5.1)
+## [3.5.2 · Keep the built-in board when tasks finish](https://github.com/chd44/codex-swarm/releases/tag/v3.5.2)
 
-[**Download the full ZIP**](https://github.com/chd44/codex-swarm/releases/download/v3.5.1/codex-swarm-v3.5.1-desktop.zip) · [Setup and upgrades](https://github.com/chd44/codex-swarm/blob/v3.5.1/README.md#get-started) · [SHA-256](https://github.com/chd44/codex-swarm/releases/download/v3.5.1/SHA256SUMS.txt) · [Release notes](https://github.com/chd44/codex-swarm/releases/tag/v3.5.1) · [Source](https://github.com/chd44/codex-swarm/tree/v3.5.1)
+[**Download the full ZIP**](https://github.com/chd44/codex-swarm/releases/download/v3.5.2/codex-swarm-v3.5.2-desktop.zip) · [Setup and upgrades](https://github.com/chd44/codex-swarm/blob/v3.5.2/README.md#get-started) · [SHA-256](https://github.com/chd44/codex-swarm/releases/download/v3.5.2/SHA256SUMS.txt) · [Release notes](https://github.com/chd44/codex-swarm/releases/tag/v3.5.2) · [Source](https://github.com/chd44/codex-swarm/tree/v3.5.2)
 
 Coordinate native Codex agents in chat. One agent edits a separate Git worktree. A fresh reviewer checks a frozen copy of the changes. Swarm runs pinned Python checks and counterexamples under OS restrictions. You choose whether to apply the reviewed revision. **Windows runs natively in PowerShell or CMD without WSL.**
 
-**3.5.1 fixes**　On Windows the sidebar installer recognizes extended paths saved by Codex, the packager prints paths in UTF-8, and HTML replay export works without hard links.
+**3.5.2 fix**　If a recently expanded sidebar is still catching up when a task ends, Swarm allows up to 11 seconds for the final frame. A confirmed frame keeps the native board link. Offline replay remains available.
 
 | Platform | Tested with isolated writes and review |
 | --- | --- |
@@ -18,19 +18,19 @@ Coordinate native Codex agents in chat. One agent edits a separate Git worktree.
 | Linux | Ubuntu 24.04 [x86-64](https://github.com/chd44/codex-swarm/actions/runs/52647875812) and ARM64 |
 | macOS | Apple silicon with the macOS sandbox |
 
-Use Python 3.11+, Node.js 22, Git and a Codex host with native subagents. On Windows, use an ordinary account, standard CPython and local NTFS. Linux needs Landlock ABI 3+, `libseccomp.so.2` and `/proc`. See the [platform checks](https://github.com/chd44/codex-swarm/blob/v3.5.1/README.md#platform-support) before enabling writes. When isolation is unavailable, you can still coordinate read-only tasks and replay finished work.
+Use Python 3.11+, Node.js 22, Git and a Codex host with native subagents. On Windows, use an ordinary account, standard CPython and local NTFS. Linux needs Landlock ABI 3+, `libseccomp.so.2` and `/proc`. See the [platform checks](https://github.com/chd44/codex-swarm/blob/v3.5.2/README.md#platform-support) before enabling writes. When isolation is unavailable, you can still coordinate read-only tasks and replay finished work.
 
-The read-only pixel dashboard shows assignments, messages, handoffs and usage in compatible hosts. The table summarizes 3.5.0 coverage. For 3.5.1, we tested Windows 11 x64 with Node 22, including isolated Git writes and the sidebar connection to the Codex CLI. The tests used temporary sessions without model calls. They did not verify the rendered desktop window.
+The read-only pixel dashboard shows assignments, messages, handoffs and usage in compatible hosts. The table summarizes 3.5.0 coverage. We verified this fix with two live workers on Windows 11 x64. The sidebar showed both deliveries and the first completed collection returned the native link without creating HTML.
 
 > Use `$codex-swarm` to assign one read-only worker to count the level-two headings in README.md. Verify the result without editing the project.
 
-**Choosing a version.** Download the full ZIP above or check out `v3.5.1`. The source on `main` and the [legacy CLI guide](#using-233) below remain on [2.3.3](https://github.com/chd44/codex-swarm/releases/tag/v2.3.3).
+**Choosing a version.** Download the full ZIP above or check out `v3.5.2`. The source on `main` and the [legacy CLI guide](#using-233) below remain on [2.3.3](https://github.com/chd44/codex-swarm/releases/tag/v2.3.3).
 
 ## Paired benchmark
 
 **In this three-task run, total task time fell 28.9% and estimated worker credits fell 9.4% with 3.3.0. Workers used 42.3% more tokens.** Review finished sooner on all three tasks. The cross-file reference task used 8.8% more worker credits.
 
-This run compared the 2.3.3 release with a local build of 3.3.0. The benchmark predates 3.5.1.
+This run compared the 2.3.3 release with a local build of 3.3.0. The benchmark predates 3.5.2.
 
 | Task | 2.3.3 time | 3.3.0 time | 2.3.3 credits | 3.3.0 credits |
 | --- | ---: | ---: | ---: | ---: |
@@ -114,7 +114,7 @@ Each worker gets its own instructions. Swarm condenses repeated text when it can
 
 ## Quick start
 
-These commands install the legacy 2.3.3 CLI. For [3.5.1 setup](https://github.com/chd44/codex-swarm/blob/v3.5.1/README.md#get-started), use the full ZIP above.
+These commands install the legacy 2.3.3 CLI. For [3.5.2 setup](https://github.com/chd44/codex-swarm/blob/v3.5.2/README.md#get-started), use the full ZIP above.
 
 You need macOS, Linux or WSL, Node.js 18+, Python 3.10+ and a signed-in Codex CLI on your PATH with `codex app-server` support. Snapshot review needs Git and at least one commit. No npm or pip dependencies are required.
 
@@ -157,7 +157,7 @@ python3 "${CODEX_HOME:-$HOME/.codex}/skills/codex-swarm/scripts/swarm.py" --vers
 python3 ~/.agents/skills/codex-swarm/scripts/swarm.py --version
 ```
 
-If you installed elsewhere, use that skill’s directory. Open a new chat. If the skill is missing, restart Codex and check for duplicate copies. Run `node --version`, `python3 --version`, `codex login status` and `codex app-server --help` in the same environment. The 2.3.3 CLI uses WSL on Windows. For native Windows, follow the [3.5.1 guide](https://github.com/chd44/codex-swarm/blob/v3.5.1/README.md#get-started).
+If you installed elsewhere, use that skill’s directory. Open a new chat. If the skill is missing, restart Codex and check for duplicate copies. Run `node --version`, `python3 --version`, `codex login status` and `codex app-server --help` in the same environment. The 2.3.3 CLI uses WSL on Windows. For native Windows, follow the [3.5.2 guide](https://github.com/chd44/codex-swarm/blob/v3.5.2/README.md#get-started).
 
 **Preview a plan without spending quota.** After installing the ZIP, run this from the project directory. Two independent, substantial tasks should select `swarm`. This command starts no workers.
 
