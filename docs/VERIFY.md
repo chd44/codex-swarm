@@ -1,4 +1,4 @@
-# Verifying 3.5.1
+# Verifying 3.5.2
 
 ## Native operating system checks
 
@@ -30,6 +30,8 @@ Close the automatic pane and click the generated Markdown link in the same coord
 
 ## Completed run recovery
 
+Keep the coordinator chat open while two workers run. Check that --sidebar-status advances from the first frame to the final saved version. If the panel was recently expanded but is still drawing, the first completed --run may wait up to 11 seconds from the last state write. A matching final frame should return the .swarmboard link with no automatic HTML export. Check that --chat-status remains immediate and --replay still exports on request. The late acknowledgement test in tests/portable-flow.py uses the local sidebar protocol. A live desktop check also requires reading the actual board in the coordinator chat.
+
 Test the original thread after a newer run. Use open_hive with the older run ID. Check that the old run receives a sidebar receipt and the current chat pointer is unchanged. On a completed run without a final receipt, --board-link must return open_replay plus native_board. Disconnect the network, reload the HTML, try member details and step through replay. A final acknowledgement from either viewer suppresses automatic export. --replay explicitly requests a copy. An unconnected host cannot load the plugin by clicking a file repeatedly.
 
 ## Additional macOS and Linux offline checks
@@ -59,7 +61,7 @@ The integration test uses synthetic agent events with actual Git copies, a restr
 ```sh
 python3 -IB scripts/package_release.py dist --release-channel --desktop-zip
 cd dist
-shasum -a 256 codex-swarm-v3.5.1.tar.gz codex-swarm-v3.5.1.zip codex-swarm-v3.5.1-desktop.zip
+shasum -a 256 codex-swarm-v3.5.2.tar.gz codex-swarm-v3.5.2.zip codex-swarm-v3.5.2-desktop.zip
 ```
 
 Compare all three local archives with the source files. No publication is required.

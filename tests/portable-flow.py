@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from urllib.parse import unquote
 from uuid import uuid4
@@ -196,7 +197,7 @@ class PortableFlow(unittest.TestCase):
         self.assertNotEqual(self.cli_process('--run', run, '--command-file', target, '--command', '{}').returncode, 0)
         self.assertEqual((run / 'state.json').read_bytes(), before)
 
-    def test_read_only_flow(self):
+    def prepare_read_only_flow(self):
         created = self.cli('--plan', self.plan)
         self.assertEqual(created['panel'], 'sidebar')
         run = Path(created['run'])
@@ -242,6 +243,38 @@ class PortableFlow(unittest.TestCase):
         self.append_event(trace, dict(type='task_complete', turn_id='synthetic-turn'))
         self.assertEqual(self.cli('--status', run)['tasks'][0]['status'], 'running')
         self.assertEqual(state_file.read_bytes(), before_end)
+        return run, board, lease
+
+    def test_late_panel_ack_preserves_native_link(self):
+        run, board, _ = self.prepare_read_only_flow()
+        with self.sidebar() as call, concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+            self.assertEqual(call('open_hive', {})['status'], 'requested')
+            args = dict(mount='e'*24, expanded=True, key='', seen=0)
+            first = call('read_hive', args)
+            args.update(key=first['key'], seen=first['view']['version'])
+            self.assertEqual(call('read_hive', args)['status'], 'same')
+            collected = pool.submit(self.cli, '--run', run)
+            for _ in range(100):
+                if self.cli('--status', run)['tasks'][0]['status'] == 'done':
+                    break
+                time.sleep(.05)
+            else:
+                self.fail('Final state was not saved while the panel was open')
+            final = call('read_hive', args)
+            self.assertEqual(final['view']['tasks'][0]['status'], 'done')
+            # Paint is only acknowledged by a later poll, after the CLI saved state.
+            time.sleep(.7)
+            self.assertFalse(collected.done())
+            args.update(seen=final['view']['version'])
+            self.assertEqual(call('read_hive', args)['status'], 'same')
+            result = collected.result(timeout=5)
+            self.check_link(result['open_board'], board)
+            self.assertNotIn('open_replay', result)
+            self.assertEqual(list(run.glob('*.html')), [])
+
+    def test_read_only_flow(self):
+        run, board, lease = self.prepare_read_only_flow()
+        state_file = run / 'state.json'
         finished = self.cli('--run', run)
         self.assertEqual(finished['tasks'][0]['status'], 'done')
         self.assertEqual(finished['tasks'][0]['result'], RESULT)

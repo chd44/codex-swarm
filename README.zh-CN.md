@@ -1,6 +1,6 @@
-# Codex Swarm 3.5.1 · 蜂巢
+# Codex Swarm 3.5.2 · 蜂巢
 
-[English](README.md) · [**下载完整 ZIP**](https://github.com/chd44/codex-swarm/releases/download/v3.5.1/codex-swarm-v3.5.1-desktop.zip) · [SHA-256](https://github.com/chd44/codex-swarm/releases/download/v3.5.1/SHA256SUMS.txt) · [版本说明](https://github.com/chd44/codex-swarm/releases/tag/v3.5.1) · [安装步骤](#解压和准备)
+[English](README.md) · [**下载完整 ZIP**](https://github.com/chd44/codex-swarm/releases/download/v3.5.2/codex-swarm-v3.5.2-desktop.zip) · [SHA-256](https://github.com/chd44/codex-swarm/releases/download/v3.5.2/SHA256SUMS.txt) · [版本说明](https://github.com/chd44/codex-swarm/releases/tag/v3.5.2) · [安装步骤](#解压和准备)
 
 在 Codex 聊天中分工，让一名成员在独立 Git 工作树里修改代码，另一名成员检查同一份改动。蜂巢在系统隔离环境中运行指定脚本和反例。审核通过后，只有你确认的版本才能合回。**Windows 可直接在 PowerShell 或 CMD 中使用，无需 WSL。**
 
@@ -8,7 +8,7 @@
 
 ## 代码写入与独立验收
 
-**3.5.1 修复**　Windows 侧栏安装器能识别 Codex 保存的扩展路径，中文目录下的打包命令统一输出 UTF-8，导出 HTML 回放也不再需要创建硬链接。
+**3.5.2 修复**　任务完成时，如果近期展开的内置看板仍在同步，Swarm 会给它最多 11 秒来确认最终画面。确认后保留原生看板链接。未收到确认时仍可使用离线回放。
 
 | 系统 | 已通过离线写入和隔离验收的环境 |
 | --- | --- |
@@ -18,7 +18,7 @@
 | Linux | Ubuntu 24.04 [x86-64](https://github.com/chd44/codex-swarm/actions/runs/52647875812) 和 ARM64 |
 | macOS | Apple 芯片 Mac，本机系统沙箱 |
 
-上表列出 3.5.0 的测试环境。3.5.1 在 Windows 11 x64 和 Node 22 下复测了 Git 隔离写入和 Codex CLI 侧栏连接。测试使用临时会话，未调用真实模型，也未检查桌面窗口的显示效果。
+上表列出 3.5.0 的测试环境。我们在 Windows 11 x64 上用两名真实工蜂验证了本次修复。内置看板显示两项已交付，首次收取完成结果时返回了原生链接，未生成 HTML。
 
 准备 **Python 3.11 以上版本、Node.js 22、Git** 和支持原生子代理及本机会话记录的 Codex。开始写入前还需满足以下条件。
 
@@ -53,9 +53,9 @@ Windows 会在临时副本中调整与 Python 主程序完全相同的重复应�
 
 ## 解压和准备
 
-三个系统共用 [codex-swarm-v3.5.1-desktop.zip](https://github.com/chd44/codex-swarm/releases/download/v3.5.1/codex-swarm-v3.5.1-desktop.zip)，下载后对照 [SHA256SUMS.txt](https://github.com/chd44/codex-swarm/releases/download/v3.5.1/SHA256SUMS.txt) 核对文件。PowerShell 可用 `Get-FileHash .\codex-swarm-v3.5.1-desktop.zip`，Linux 可用 `sha256sum codex-swarm-v3.5.1-desktop.zip`，Mac 可用 `shasum -a 256 codex-swarm-v3.5.1-desktop.zip`。
+三个系统共用 [codex-swarm-v3.5.2-desktop.zip](https://github.com/chd44/codex-swarm/releases/download/v3.5.2/codex-swarm-v3.5.2-desktop.zip)，下载后对照 [SHA256SUMS.txt](https://github.com/chd44/codex-swarm/releases/download/v3.5.2/SHA256SUMS.txt) 核对文件。PowerShell 可用 `Get-FileHash .\codex-swarm-v3.5.2-desktop.zip`，Linux 可用 `sha256sum codex-swarm-v3.5.2-desktop.zip`，Mac 可用 `shasum -a 256 codex-swarm-v3.5.2-desktop.zip`。
 
-先把 ZIP 解压到自己有权限、可以长期保留的目录。以下命令在解压出的 `codex-swarm-v3.5.1` 内运行。首次安装在下面两种方式中选一种，两者共用同一个技能位置。
+先把 ZIP 解压到自己有权限、可以长期保留的目录。以下命令在解压出的 `codex-swarm-v3.5.2` 内运行。首次安装在下面两种方式中选一种，两者共用同一个技能位置。
 
 ### 方式一 · 只装技能
 
@@ -85,11 +85,11 @@ python3 -IB install.py codex
 python3 -IB scripts/swarm.py --version
 ```
 
-离线测试使用临时目录和模拟记录，不会在真实聊天派工。确认测试成功后再安装。版本查询应显示 `codex-swarm 3.5.1`。另有只含技能的 [codex-swarm-v3.5.1.zip](https://github.com/chd44/codex-swarm/releases/download/v3.5.1/codex-swarm-v3.5.1.zip)，适合手动管理技能时使用。它不含侧栏安装器。
+离线测试使用临时目录和模拟记录，不会在真实聊天派工。确认测试成功后再安装。版本查询应显示 `codex-swarm 3.5.2`。另有只含技能的 [codex-swarm-v3.5.2.zip](https://github.com/chd44/codex-swarm/releases/download/v3.5.2/codex-swarm-v3.5.2.zip)，适合手动管理技能时使用。它不含侧栏安装器。
 
 ### 方式二 · 同时安装技能和侧栏
 
-从 3.1.3 或 3.5.0 侧栏版升级时，保留原安装和任务目录，在新解压的 3.5.1 目录运行下方安装器。首次安装前，先在支持本机插件与 MCP Apps 文件查看器的 Codex 里完成首次启动。Windows 和 Linux 需要把环境变量 `SWARM_CODEX_CLI` 指向配套的命令行程序绝对路径。必须支持本地插件登记，Windows 须为实际的 .exe 文件。下面的路径仅为示例，先换成本机路径。Mac 会自动查找默认位置。
+从 3.1.3、3.5.0 或 3.5.1 侧栏版升级时，保留原安装和任务目录，在新解压的 3.5.2 目录运行下方安装器。首次安装前，先在支持本机插件与 MCP Apps 文件查看器的 Codex 里完成首次启动。Windows 和 Linux 需要把环境变量 `SWARM_CODEX_CLI` 指向配套的命令行程序绝对路径。必须支持本地插件登记，Windows 须为实际的 .exe 文件。下面的路径仅为示例，先换成本机路径。Mac 会自动查找默认位置。
 
 ```powershell
 $env:SWARM_CODEX_CLI = 'C:\实际目录\codex.exe'
@@ -114,7 +114,7 @@ python3 -IB scripts/sidebar_install.py check
 
 > 用 $codex-swarm 派一名只读工蜂，统计 README.md 的二级标题，列出对应行号。不要修改项目文件。
 
-- 开始时如果宿主已接入，看板会在侧栏展开。关闭后可在原聊天说「重新打开这次蜂巢」。指定旧任务时带运行编号，打开旧任务不会改变最新任务指针。
+- 宿主接入后，看板会在当前聊天的侧栏展开。后台聊天可能要切回后才显示首帧。关闭后可在原聊天说「重新打开这次蜂巢」。指定旧任务时带运行编号，打开旧任务不会改变最新任务指针。
 - 没有侧栏时，待任务结束后在原聊天说「给我离线回放」。已结束且没有最终画面回执时，默认优先给离线链接。回放包含展示过的任务、评论、结果和用量，任何能读文件的人都能看到，请留在本地。
 - 只查状态可用 `--history`、`--status 运行目录` 或原聊天的 `--chat-status`。在原聊天用 `--run 运行目录 --board-link` 获取链接，`--run 运行目录 --replay` 明确导出。未结束、使用 `--no-panel` 或旧浏览器入口的任务不导出。
 - PowerShell 和 CMD 可用 `--command-file "指令.json"` 代替内联 `--command`。文件使用 UTF-8，只放一个 JSON 对象。旧浏览器控制脚本只适用于 Unix Shell。
@@ -122,7 +122,7 @@ python3 -IB scripts/sidebar_install.py check
 ## 停用和回退
 
 - 只装技能时，先确认技能位置是指向本次解压目录的链接。停用时只移除这个目录链接，保留源目录和项目记录。遇到实体目录或指向其他版本的链接，停止操作。
-- 通过安装器装侧栏时，在当前发行目录 `~/.local/share/codex-swarm/releases/v3.5.1` 下运行 `python3 -IB switch.py rollback` 切回上一个已验证的版本。首次安装没有旧版时，用 `python3 -IB switch.py uninstall` 停用。Windows 把 python3 换成 python，继续保留原来的 SWARM_CODEX_CLI 设置。
+- 通过安装器装侧栏时，在当前发行目录 `~/.local/share/codex-swarm/releases/v3.5.2` 下运行 `python3 -IB switch.py rollback` 切回上一个已验证的版本。首次安装没有旧版时，用 `python3 -IB switch.py uninstall` 停用。Windows 把 python3 换成 python，继续保留原来的 SWARM_CODEX_CLI 设置。
 - 保留项目下 `work/codex-swarm` 及原版安装目录。旧任务用创建它的版本继续。隔离检查失败时不得改用普通命令放行。
 
 更多细节见[技能说明](skills/codex-swarm/SKILL.md)、[验证流程](docs/VERIFY.md)及[素材来源](docs/ASSETS.md)。

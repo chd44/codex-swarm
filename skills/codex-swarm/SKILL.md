@@ -30,9 +30,9 @@ description: Codex Swarm 3.5。本机原生工蜂协作、独立验收、蜂后�
 仅原蜂后为已授权的新计划默认展示一次。查询、单人任务、工蜂和盲审员不自动展开，用户关掉就保持关闭。聊天正文只留链接。用户指定不开面板时创建计划加 --no-panel，不生成离线文件。兼容浏览器入口仅在明确要求时使用。
 
 1. 在本地项目使用本平台解释器执行一次 -IB 本技能的scripts/swarm.py --workspace 项目绝对路径 --plan 计划绝对路径。仅在已获得写入授权且本机隔离自检通过时才加 --write。保存 run。返回 panel 为 sidebar 时查找 swarm_sidebar.open_hive，若仅在 functions.exec 中可见，在 ALL_TOOLS 中找名称结尾为 __swarm_sidebar__open_hive 的工具，通过 tools[匹配名称]({}) 调用一次，保留原始返回。子目录才传 folder 为项目相对目录。不要把计划和展示合成第二次启动。
-2. 正常展开后把 open_board 作为独立一行 Markdown 链接交给用户。找不到工具、报告 unknown MCP server 或连接失败时，不反复发失效链接，说明本聊天的侧栏未连接，完成后提供离线回放。不要为此重载全部插件、归档、重启、改任务或重复派工。安装检查成功不能证明某条聊天连上了。
+2. requested 表示宿主已接收请求。对话在后台时，首次绘制可能要等切回本对话。可继续派工，不要重复打开。若用户正在验证实时画面，先在本对话核对 --run 运行目录 --sidebar-status，每 2 秒一次，最多 25 秒。没有首帧时说明尚未确认绘制。正常展开后把 open_board 作为独立一行 Markdown 链接交给用户。找不到工具、报告 unknown MCP server 或连接失败时，不反复发失效链接，说明本聊天的侧栏未连接，完成后提供离线回放。不要为此重载全部插件、归档、重启、改任务或重复派工。安装检查成功不能证明某条聊天连上了。
 3. 工蜂结束后一定执行 --run 运行目录 收取事件，再派下游。--status 仅读存档。只有用户要求重开时，再打开一次。最新任务用 {}。明确要回看指定任务且工具支持 run 字段时传 run 为该运行目录最后一段编号，可同时传 folder。不要传路径、线程编号、工蜂凭据或材料。工具不支持 run 时不能以最新任务代替历史任务。--run 运行目录 --sidebar-status 核对自动和指定打开，--link-status 核对文件点击。rendered 是已绘制版本，current 是已存版本，at 需晚于这次请求。缺失、过期或落后时不能宣称已显示。回执不代表用户验收。
-4. 收尾时用当前安装的 ~/.agents/skills/codex-swarm/scripts/swarm.py --run 运行目录 --board-link 取得本次链接，勿用其他运行的 --chat-status 代替。任务已结束但没有确认最终画面时，open_board 是离线回放，native_board 是原生入口。正常已显示时 open_board 仍是原生入口。将 open_board 原样作为最后独立一行，勿解码、改写、手造路径或加代码围栏。仅在侧栏可用时可另附 native_board。仅查状态的 --chat-status 不写文件，返回 replay_pending 时收尾需取 --board-link。
+4. 收尾时用当前安装的 ~/.agents/skills/codex-swarm/scripts/swarm.py --run 运行目录 --board-link 取得本次链接，勿用其他运行的 --chat-status 代替。收取事件后，近期已展开的看板最多有 11 秒同步最终帧。若本次 open_hive 已返回 requested 但从未收到首帧，在收尾时每 2 秒查一次 --sidebar-status，最多再等 25 秒，然后重新取 --board-link。任务已结束但没有确认最终画面时，open_board 是离线回放，native_board 是原生入口。用户指定只看内置侧栏时仅给 native_board 或已确认的原生入口，说明绘制状态，不自动打开回放。其余情况将 open_board 原样作为最后独立一行，勿解码、改写、手造路径或加代码围栏。仅查状态的 --chat-status 不写文件，返回 replay_pending 时收尾需取 --board-link。
 5. 用户反映打不开、明确要离线版或已知工具缺失时，已结束的侧栏任务用 --run 运行目录 --replay 取得 open_replay。用户要直接查看时用 open_in_codex 的 file 目标和 replay_path 在本聊天右侧展示，无需本地服务。未结束的任务继续按原版本工作。遇到 replay_error 如实说明保存失败，保留记录。回放含工作内容，只给本人本机查看，不发送到外部。
 6. 仅当用户明确要求旧内置浏览器看板时，审阅 [兼容入口](scripts/codex-panel.cjs)，在 functions.exec 中复用可信 startSwarm 声明，传 {workspace,cli,run}，不要传 plan。仅用 Codex 内置浏览器。链接含短期凭据，不写入对话或日志。仅停止本轮自己启动的服务。
 

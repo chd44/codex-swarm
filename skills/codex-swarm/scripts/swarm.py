@@ -153,24 +153,49 @@ def finished(state):
     return bool(state['tasks']) and all(t['status'] in ('done', 'failed', 'stopped') for t in state['tasks'])
 
 
-def final_render(run, state):
+def render_status(run, state):
+    """Return (final frame confirmed, recently expanded frame still behind)."""
     tasks = state['tasks']
+    pending = False
+    now = time.time() * 1000
     for name in ('.board-link.json', '.sidebar.json'):
         try:
             receipt = json.loads(private_bytes(run/name, 4095))
             fields = ('at', 'rendered', 'first', 'updates', 'total', 'done', 'accepted')
             if (all(type(receipt[k]) is int and receipt[k] >= 0 for k in fields)
                     and receipt.get('expanded') is True and receipt['updates'] > 0
-                    and 0 < receipt['first'] <= receipt['rendered'] == state['version']
+                    and 0 < receipt['first'] <= receipt['rendered'] <= state['version']
                     and receipt['total'] == len(tasks)
-                    and receipt['done'] == sum(t['status'] == 'done' for t in tasks)
-                    and receipt['accepted'] == sum((t.get('acceptance') or {}).get('stage') in
-                                                    ('passed', 'applied') for t in tasks)
-                    and 0 < receipt['at'] <= time.time()*1000+1000):
-                return True
+                    and 0 < receipt['at'] <= now + 1000):
+                if receipt['rendered'] < state['version']:
+                    pending |= now - receipt['at'] <= 90000
+                elif (receipt['done'] == sum(t['status'] == 'done' for t in tasks)
+                      and receipt['accepted'] == sum((t.get('acceptance') or {}).get('stage') in
+                                                     ('passed', 'applied') for t in tasks)):
+                    return True, False
         except (OSError, ValueError, KeyError, TypeError):
             continue
-    return False
+    return False, pending
+
+
+def final_render(run, state, *, wait=False):
+    current, pending = render_status(run, state)
+    if not wait or not pending:
+        return current
+    # The panel may be between polls (up to 8 s), then needs another poll
+    # to acknowledge the frame. Share one grace window across repeated calls.
+    try:
+        age = max(0, time.time() - (run/'state.json').stat().st_mtime)
+    except OSError:
+        return False
+    deadline = time.monotonic() + max(0, 11 - age)
+    while pending:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        time.sleep(min(.25, remaining))
+        current, pending = render_status(run, state)
+    return current and checked(run)['state'] == state
 
 
 def publish_replay(run, state, create):
@@ -219,7 +244,7 @@ def delivery_links(run, state, *, create=False, force=False):
     if not links['open_board'] or not finished(state):
         return links
     links['preferred_board'] = links['open_board']
-    if not force and final_render(run, state):
+    if not force and final_render(run, state, wait=create):
         return links
     try:
         replay = publish_replay(run, state, create)

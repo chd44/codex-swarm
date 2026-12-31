@@ -1,5 +1,12 @@
 # Changelog / 更新记录
 
+## [v3.5.2](https://github.com/chd44/codex-swarm/releases/tag/v3.5.2) · 2026-12-31
+
+- Keep the native board link when a recently expanded sidebar confirms its final frame within 11 seconds of the last state write. Read-only queries and explicit replay exports skip the wait.
+- Clarify how to check the first frame when a chat is in the background. Add a regression test for a delayed final acknowledgement.
+- 修复内置侧栏仍在同步时过早生成 HTML 回放的问题。任务结束后，近期已展开的看板最多有 11 秒确认最终画面。只读查询和主动导出回放无需等待。
+- 补充后台对话的首帧检查说明，新增最终画面延迟确认的回归测试。
+
 ## [v3.5.1](https://github.com/chd44/codex-swarm/releases/tag/v3.5.1) · 2026-12-31
 
 - On Windows, recognize extended drive paths saved by the Codex CLI when the local marketplace matches the installed directory. Unrelated registrations are still rejected.

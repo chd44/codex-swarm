@@ -17,7 +17,7 @@ if sys.version_info < (3, 11):
     raise SystemExit('The sidebar installer needs Python 3.11 or newer.')
 import tomllib
 
-VERSION = '3.5.1'
+VERSION = '3.5.2'
 WINDOWS = os.name == 'nt'
 HOME = Path.home().resolve()
 BASE = HOME / '.local/share/codex-swarm'
