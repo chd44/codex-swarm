@@ -13,7 +13,7 @@ description: Codex Swarm 3.5。本机原生工蜂协作、独立验收、蜂后�
 - 只在用户已经授权、工作区有干净 Git 基线时为新计划加 --write。一个作者和一个独立审查员可用 --strategy independent，多个作者用默认分工。文件路径使用正斜杠。checks 中的 python3 -IB checks/test.py 是固定检查的声明格式，Windows 也用此格式，由本机受限解释器执行。必须使用已提交的检查脚本。合回前要求用户确认过的原 revision，过期则停止并重新验收。
 - Linux 使用 Landlock 和 seccomp，支持已知路径和普通项目导入。含 .git 的目录不能整体枚举。Windows 使用无额外能力的受限应用容器与进程限制，运行在临时只读副本。准备副本可能需要数十秒。Windows 11 ARM64 优先使用原生 CPython。若 x64 启动进程需要原生验收，可由用户用 SWARM_ARM64_PYTHON 指定同版本可信 ARM64 python.exe 的绝对路径，不能自行选择项目内程序。离线验收不代表真实桌面已接入。仅在临时副本中处理与主程序一致的重复清单，策略禁止加载该副本时保留只读流程。Windows 与 Linux 的代码检查只保证运行时所支持的 Python 标准库范围，第三方库、任意 Shell、访问网络和子进程不在支持范围内。验收限制不代替宿主对各个聊天线程的权限管理。
 - macOS 与 Linux 以 python3 -IB 启动。Windows 用已核实的 Python 3.11+ 解释器，按安装情况用 python -IB 或 py -3 -IB。PowerShell 中用 & 加带引号的绝对路径启动解释器。工蜂优先沿用派工消息里 python 与 cli 两个绝对路径。不要用项目里的同名程序。
-- Windows 使用本地 NTFS 普通账户。路径加引号。向工作区内的子文件夹打开看板时使用正斜杠相对路径。PowerShell 和 CMD 可以用 --command-file 加 UTF-8 文件名传一个操作对象，和 --command 二选一。仅在本人的私有临时目录内保存，操作后删除该文件。计划可含 UTF-8 BOM。
+- Windows 使用本地 NTFS 普通账户。路径加引号。向工作区内的子文件夹打开看板时使用正斜杠相对路径。当前版本 PowerShell 优先用 UTF-8 管道和 --command-stdin 传一个操作，登记和交付无需创建或删除临时文件。每次先设置 `$OutputEncoding=[System.Text.UTF8Encoding]::new($false)`，再用 `$operation | ConvertTo-Json -Depth 20 -Compress | & $python -IB $cli --run $run --command-stdin`。$operation 是 PowerShell 对象，如已是单行 JSON 字符串则直接传入管道。把只读检查与派工命令分开执行。--command-stdin、--command-file 和 --command 三选一。旧任务沿用派工消息指明的版本和参数。计划可含 UTF-8 BOM。
 - 宿主缺少插件时继续使用聊天内状态和已结束任务的 --replay。不要把 panel 为 sidebar 当成已显示。旧式内置浏览器脚本使用 Unix Shell，Windows 无需调用它。
 
 ## 新旧任务的入口
@@ -40,7 +40,7 @@ description: Codex Swarm 3.5。本机原生工蜂协作、独立验收、蜂后�
 
 1. 先读用户的目标、范围与明确限制。简单任务直接做。单一写入配一名独立审查员。多份互相独立的交付可并行。先检查实际可用名额，优先满足用户对模型、强度和预算的要求。20 为单次计划容量，不代表 20 路并发。
 2. 计划使用 goal、tasks、requirements、parallelLimit、turnBudget、maxReworks。每个岗位声明 id、title、instruction、dependencies、assignment、workspace 和可选的 model、effort。要求清单的每项包含 id、owner、text。开发用 worker 和 worktree，审查用 verifier 和 read-only，填入作者依赖及用户认可的独立 checks 命令清单。审查不能依赖审查。只读任务可不带写入。缺少安全执行条件就停下说明，岗位声明不能替代系统权限。
-3. 按上节的默认侧栏流程创建计划并保存运行目录。所有操作使用 --run 运行目录 --command 一个JSON对象。用 list 检查就绪岗位。只给有名额的工蜂发 assign。脚本返回原生工具请求，由当前聊天在实际宿主执行。对有代码快照的复核岗，先用蜂后身份执行 guard 确认检查结果，再给原生审查员派工。不要把已签发误报为已起跑。只有核实未受理才使用 reject 释放待登记请求。
+3. 按上节的默认侧栏流程创建计划并保存运行目录。用 --run 运行目录 传入单个 JSON 操作，PowerShell 优先选 --command-stdin，其他环境可用 --command。用 list 检查就绪岗位。只给有名额的工蜂发 assign。脚本返回原生工具请求，由当前聊天在实际宿主执行。对有代码快照的复核岗，先用蜂后身份执行 guard 确认检查结果，再给原生审查员派工。不要把已签发误报为已起跑。只有核实未受理才使用 reject 释放待登记请求。
 4. 委派时完整传递岗位任务、工作目录、验收命令、原要求、运行路径和登记凭据。使用独立上下文。工蜂先在指定目录用同一入口提交 join，结束前提交 deliver、id、text 及实际完成的 covers。复核员独立检查原目标和冻结快照，审查员只读原件和代码，检查脚本只由蜂后通过受限进程执行。提交 verdict 为 pass、return 或 blocked，退回时 target 必须是责任岗的 id，如 builder，不能用 R1 等要求编号。禁止把作者自述、他人结论和之前的审查发给盲审员。
 5. 收到提交后仍须等待原生该轮结束。读取 --run 运行目录 并对照宿主结果。盲审通过且蜂后按下节核实证据完整后才能 accept，合回前用 diff 复核内容，再按已有授权用 apply 传入原 revision。代码改变必须重审。验收受阻只重派审查用 recheck，作者修改用 rework，保持其他人的结果。发信 send 仅生成请求，收件人核对消息原文后用 ack 显式确认。不要自动重发没回执的信。
 

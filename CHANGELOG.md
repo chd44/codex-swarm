@@ -1,5 +1,12 @@
 # Changelog / 更新记录
 
+## [v3.5.3](https://github.com/chd44/codex-swarm/releases/tag/v3.5.3) · 2026-12-31
+
+- Start the first sidebar read alongside artwork decoding once the host allows the panel to expand. Refresh stale snapshots on return and acknowledge only a visible, rendered frame.
+- Add `--command-stdin` for one UTF-8 JSON operation. Windows workers can register and deliver results without creating or removing temporary command files. Existing command inputs and host approval checks remain available.
+- 优化侧栏首帧加载。宿主允许展开后并行读取进度和加载图像，回到前台时重新读取过期快照，只在可见画面完成绘制后确认首帧。
+- 新增 `--command-stdin`，Windows 工蜂优先用 UTF-8 管道登记和交付，省去创建及删除临时操作文件的步骤。保留原有参数和宿主审批机制。
+
 ## [v3.5.2](https://github.com/chd44/codex-swarm/releases/tag/v3.5.2) · 2026-12-31
 
 - Keep the native board link when a recently expanded sidebar confirms its final frame within 11 seconds of the last state write. Read-only queries and explicit replay exports skip the wait.

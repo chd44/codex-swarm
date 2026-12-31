@@ -1,4 +1,4 @@
-# Verifying 3.5.2
+# Verifying 3.5.3
 
 ## Native operating system checks
 
@@ -27,6 +27,12 @@ Check initial fullscreen mode for automatic and file entrypoints. Close the tab 
 
 ## File entrypoint
 Close the automatic pane and click the generated Markdown link in the same coordinator chat. Select Swarm if prompted. Verify the run identity and use --run RUN --link-status to check a fresh render at the saved version. The separate --sidebar-status receipt cannot verify this click. Repeat after completion, and try replay. A new task must never replace the old link's target. Offline tests only simulate file input.
+
+## Sidebar startup and UTF-8 commands
+
+Run `node --test tests/sidebar-display.test.mjs tests/viewer.test.mjs tests/panel.test.mjs` and `python -IB tests/portable-flow.py`. Check that a hidden fullscreen document can prefetch once, that stale data is refreshed on return and that no paint acknowledgement precedes two animation frames. Inline or closed panels must stay silent.
+
+For a live test, measure the first receipt from open_hive to the first valid --sidebar-status timestamp in the same run. Record whether the coordinator chat was in the foreground. Check the version in the actual panel. Have two Windows workers register and deliver Chinese text over --command-stdin, then compare the final rendered and saved revisions. Check the host for pending approvals without changing the approval policy.
 
 ## Completed run recovery
 
@@ -61,7 +67,7 @@ The integration test uses synthetic agent events with actual Git copies, a restr
 ```sh
 python3 -IB scripts/package_release.py dist --release-channel --desktop-zip
 cd dist
-shasum -a 256 codex-swarm-v3.5.2.tar.gz codex-swarm-v3.5.2.zip codex-swarm-v3.5.2-desktop.zip
+shasum -a 256 codex-swarm-v3.5.3.tar.gz codex-swarm-v3.5.3.zip codex-swarm-v3.5.3-desktop.zip
 ```
 
 Compare all three local archives with the source files. No publication is required.

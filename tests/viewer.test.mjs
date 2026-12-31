@@ -40,19 +40,47 @@ function view(){
   h.observe('a',{thread:'th',turn:'r1',kind:'end',key:2,at:Date.now()});
   return h.view();
 }
-function load(state){
+function load(state,side){
   const elements=new Map([...script('panel.html').matchAll(/\bid="([^"]+)"/g)].map(m=>[m[1],new Element()]));
   const requests=[],drawn=[];
   const document={hidden:true,getElementById:id=>elements.get(id),createElement:t=>new Element(t),createTextNode:x=>x,
     createDocumentFragment:()=>new Element(),addEventListener(){},querySelectorAll:()=>[]};
-  const ctx=hive({document,window:{addEventListener(){}},matchMedia:()=>({matches:true}),Option:Element,
+  const ctx=hive({document,window:{addEventListener(){},swarmBridge:side},matchMedia:()=>({matches:true}),Option:Element,
     setTimeout(){},clearTimeout(){},requestAnimationFrame(){},cancelAnimationFrame(){},
     sessionStorage:{getItem:()=>''},location:{hash:''},CSS:{escape:x=>x},
     fetch:async (url,config)=>{drawn.push(config.headers['X-Swarm-Rendered']);requests.push([url,config.method||'GET']);return {ok:true,status:200,json:async()=>state}}});
+  if(side){
+    ctx.loadFlightArt=async()=>({});
+    ctx.requestAnimationFrame=f=>side.frames.push(f);
+    ctx.setTimeout=(fn,ms)=>side.timers.push({fn,ms});
+    document.removeEventListener=()=>{};
+  }
   vm.runInContext(script('panel.js'),ctx);
-  document.hidden=false;
+  if(!side)document.hidden=false;
   return {ctx,requests,drawn,el:id=>elements.get(id)};
 }
+test('one fullscreen startup read and immediate acknowledgement after two paint frames',async()=>{
+  const state=view(),seen=[];
+  let ready;
+  const side={delay:700,timers:[],frames:[],paintable:false,
+    read(v){seen.push(v);return new Promise(resolve=>{ready=resolve})}};
+  const {ctx}=load(state,side);
+  assert.deepEqual(seen,[null]);
+  ctx.document.hidden=false;
+  side.paintable=true;
+  ready({ok:true,status:200,json:async()=>state});
+  const tick=()=>new Promise(resolve=>setImmediate(resolve));
+  await tick();
+  assert.equal(side.timers.length,0);
+  side.frames.shift()();
+  await tick();
+  assert.equal(side.timers.length,0);
+  side.frames.shift()();
+  await tick();
+  assert.equal(side.timers[0].ms,0);
+  side.timers[0].fn();
+  assert.deepEqual(seen,[null,state.version]);
+});
 test('load the view from a single GET and inspect each read-only section',async()=>{
   const state=view(),{ctx,requests,el}=load(state);
   await ctx.refresh();

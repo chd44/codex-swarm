@@ -572,9 +572,12 @@ def transact(run, command=None):
             payload['cli'] = str(SCRIPTS/'swarm.py')
             payload['python'] = sys.executable
             if WINDOWS:
-                entry = ('请使用 python 字段的绝对路径调用解释器，PowerShell 用 & 调用。'
-                         '执行 -IB "<cli>" --run "<run>" --command-file "<join的UTF-8 JSON文件>" 登记。'
-                         '命令文件放在本人临时目录，使用后删除。也可用 --command 传单个 JSON 参数。')
+                entry = ('Windows PowerShell 用标准输入提交操作，不要创建、删除临时命令文件。'
+                         '每次先设置 $OutputEncoding=[System.Text.UTF8Encoding]::new($false)，然后执行 '
+                         """'<join的单行JSON>' | & "<python>" -IB "<cli>" --run "<run>" --command-stdin 登记。"""
+                         '替换为所给的绝对路径。JSON 内的单引号在 PowerShell 单引号字符串中写成两个单引号。'
+                         '交付时同样用 UTF-8 管道，操作和只读核对分开执行。'
+                         '兼容已有 --command-file 或 --command 调用。')
             else:
                 entry = '先执行 python3 -IB "<cli>" --run "<run>" --command <join的JSON> 登记。'
             payload['protocol'] = (entry +
@@ -837,6 +840,7 @@ def main():
     commands = parser.add_mutually_exclusive_group()
     commands.add_argument('--command', help='one JSON operation from the current chat')
     commands.add_argument('--command-file', type=Path, help='one UTF-8 JSON operation, without shell quoting')
+    commands.add_argument('--command-stdin', action='store_true', help='read one UTF-8 JSON operation from a pipe')
     parser.add_argument('--no-panel',action='store_true',help='create this plan without requesting a Codex panel')
     parser.add_argument('--browser-panel',action='store_true',help='request the compatibility viewer explicitly')
     parser.add_argument('--board-link',action='store_true',help='return native link and privately save a missing final replay')
@@ -861,15 +865,16 @@ def main():
         a.command = a.command_file.read_text(encoding='utf-8-sig')
     if a.command is not None and not a.command.strip():
         parser.error('请提供一个 JSON 操作')
+    has_command = a.command is not None or a.command_stdin
     workspace=a.workspace.resolve(strict=True)
     if a.browser_panel and (a.no_panel or not a.plan):
         parser.error('--browser-panel 仅用于显式启用兼容看板')
     queries = (a.sidebar_status, a.link_status, a.board_link, a.replay)
-    if any(queries) and (sum(queries)>1 or not a.run or a.serve or a.panel_status or a.command):
+    if any(queries) and (sum(queries)>1 or not a.run or a.serve or a.panel_status or has_command):
         parser.error('侧栏与链接查询仅用于单独查询运行')
     if a.no_panel and not a.plan:
         parser.error('--no-panel 仅用于创建计划')
-    if (a.command or a.serve or a.panel_status) and not a.run or sum(map(bool,(a.command,a.serve,a.panel_status)))>1:
+    if (has_command or a.serve or a.panel_status) and not a.run or sum(map(bool,(has_command,a.serve,a.panel_status)))>1:
         parser.error('请指定运行且不要混用派工和看板')
     if a.parallel_units is not None and a.parallel_units<1 or not 0<=(a.heavy_units or 0)<=(a.parallel_units or 1):
         parser.error('分组参数无效')
@@ -923,6 +928,13 @@ def main():
         return dict({k:receipt[k] for k in fields},current=saved['version'],expanded=receipt.get('expanded') is True)
     if a.serve or a.panel_status:
         return panel(run,a.panel_status)
+    if a.command_stdin:
+        if sys.stdin is None or sys.stdin.isatty():
+            parser.error('--command-stdin 需要通过管道传入一个 UTF-8 JSON 操作')
+        payload = sys.stdin.buffer.read(1048577)
+        require(len(payload) <= 1048576, '标准输入操作超过 1 MiB')
+        a.command = payload.decode('utf-8-sig')
+        require(a.command.strip(), '请提供一个 JSON 操作')
     if a.command:
         command=unique_json(a.command)
         require(isinstance(command,dict) and isinstance(command.get('op'),str),'须提供一个 JSON 操作')

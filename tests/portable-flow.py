@@ -62,11 +62,11 @@ class PortableFlow(unittest.TestCase):
             }],
         }, ensure_ascii=False), encoding='utf-8')
 
-    def cli_process(self, *args, thread=None):
+    def cli_process(self, *args, thread=None, pipe=None):
         env = dict(self.env, CODEX_THREAD_ID=thread or self.owner)
         return subprocess.run(
             [sys.executable, '-IB', str(CLI), '--workspace', str(self.workspace), *map(str, args)],
-            cwd=self.workspace, env=env, stdin=subprocess.DEVNULL,
+            cwd=self.workspace, env=env, input=pipe, stdin=subprocess.DEVNULL if pipe is None else None,
             capture_output=True, encoding='utf-8', timeout=60,
         )
 
@@ -197,6 +197,21 @@ class PortableFlow(unittest.TestCase):
         self.assertNotEqual(self.cli_process('--run', run, '--command-file', target, '--command', '{}').returncode, 0)
         self.assertEqual((run / 'state.json').read_bytes(), before)
 
+    def test_command_stdin_is_single_utf8_operation(self):
+        run = Path(self.cli('--plan', self.plan)['run'])
+        args = ('--run', run, '--command-stdin')
+        valid = '\ufeff{"op":"pause","value":true}\r\n'
+        result = self.cli_process(*args, pipe=valid)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(self.cli('--status', run)['paused'])
+        before = (run / 'state.json').read_bytes()
+        for data in ('', ' ', '[]', '{"op":"pause","op":"list"}', '{}\n{}', ' '*1048577):
+            self.assertNotEqual(self.cli_process(*args, pipe=data).returncode, 0)
+        for conflict in (('--command', '{}'), ('--command-file', self.plan), ('--sidebar-status',)):
+            self.assertNotEqual(self.cli_process(*args, *conflict, pipe=valid).returncode, 0)
+        self.assertNotEqual(self.cli_process(*args, thread=self.other, pipe=valid).returncode, 0)
+        self.assertEqual((run / 'state.json').read_bytes(), before)
+
     def prepare_read_only_flow(self):
         created = self.cli('--plan', self.plan)
         self.assertEqual(created['panel'], 'sidebar')
@@ -226,6 +241,7 @@ class PortableFlow(unittest.TestCase):
         self.assertTrue(Path(assignment['python']).samefile(sys.executable))
         if os.name == 'nt':
             self.assertIn('--command-file', assignment['protocol'])
+            self.assertIn('--command-stdin', assignment['protocol'])
         starting = self.cli('--status', run)
         self.assertEqual(starting['turnsUsed'], 1)
         self.assertEqual(starting['tasks'][0]['status'], 'starting')
@@ -236,9 +252,15 @@ class PortableFlow(unittest.TestCase):
         self.append_event(trace, dict(id=self.child, parent_thread_id=self.owner,
                                      agent_path='/root/' + lease['args']['task_name']), 'session_meta')
         self.append_event(trace, dict(type='task_started', turn_id='synthetic-turn'))
-        joined = self.cli(*self.command(run, 'join', nonce=lease['nonce']), thread=self.child)
+        def submit(operation):
+            result = self.cli_process('--run', run, '--command-stdin', thread=self.child,
+                                      pipe=json.dumps(operation, ensure_ascii=False) + '\n')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return json.loads(result.stdout)
+
+        joined = submit(assignment['join'])
         self.assertEqual(joined['joined'], 'reader')
-        self.cli(*self.command(run, 'deliver', text=RESULT), thread=self.child)
+        submit(dict(op='deliver', id='reader', text=RESULT))
         before_end = state_file.read_bytes()
         self.append_event(trace, dict(type='task_complete', turn_id='synthetic-turn'))
         self.assertEqual(self.cli('--status', run)['tasks'][0]['status'], 'running')

@@ -1,6 +1,6 @@
 {
   "name": "codex-swarm",
-  "version": "3.5.2",
+  "version": "3.5.3",
   "description": "Coordinate native Codex subagents in chat, check patches in Git worktrees and replay handoffs on a read-only pixel dashboard.",
   "license": "MIT",
   "engines": {

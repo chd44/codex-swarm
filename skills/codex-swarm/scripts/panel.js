@@ -49,12 +49,12 @@ async function refresh(){
     if(side){
       problem('');
       if(drawnVersion===null)await loadFlightArt();
-      if(closed||side.ended||id!==refreshId)return;
+      if(closed||!side.paintable||side.ended||id!==refreshId)return;
     }
     render();
     if(side){
       await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
-      if(closed||side.ended||id!==refreshId)return;
+      if(closed||!side.paintable||side.ended||id!==refreshId)return;
     }
     drawnVersion=state.version;
   }
@@ -176,12 +176,19 @@ if(typeof ResizeObserver==='function'){
     if(width&&width!==$('lines').clientWidth)placeBees();
   }).observe($('view'));
 }else window.addEventListener('resize',()=>requestAnimationFrame(placeBees));
+let coldStart=!!side;
 async function poll(){
   if(closed||side?.ended)return;
-  if(document.hidden){
+  if(document.hidden&&!coldStart){
     document.addEventListener('visibilitychange',poll,{once:true});
     return;
   }
+  if(coldStart){
+    coldStart=false;
+    // Decode bundled art while the host handshake and first read are in flight.
+    loadFlightArt().catch(()=>{});
+  }
+  const firstPaint=drawnVersion===null;
   try{await refresh();}
   catch(e){
     if(side&&e.clearBoard){
@@ -200,7 +207,8 @@ async function poll(){
     if(side&&!side.ended){
       // Resume immediately when a background tab becomes visible, with one polling chain.
       const wake=()=>{if(!document.hidden){clearTimeout(alarm);document.removeEventListener('visibilitychange',wake);poll()}};
-      const alarm=setTimeout(()=>{document.removeEventListener('visibilitychange',wake);poll()},side.delay);
+      const delay=firstPaint&&drawnVersion!==null?0:side.delay;
+      const alarm=setTimeout(()=>{document.removeEventListener('visibilitychange',wake);poll()},delay);
       document.addEventListener('visibilitychange',wake);
     }else if(!side)setTimeout(poll,850);
   }

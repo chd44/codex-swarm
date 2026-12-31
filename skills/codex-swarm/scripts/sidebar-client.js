@@ -1,7 +1,7 @@
 // This bridge is included only in the MCP App. It never reads a URL or local storage.
 window.swarmBridge=(()=>{
   document.documentElement.style.setProperty('--hive-meadow','url("'+window.swarmArt.meadow+'")');
-  const version=document.documentElement.dataset?.swarmRelease||'3.5.2';
+  const version=document.documentElement.dataset?.swarmRelease||'3.5.3';
   const mount=Array.from(crypto.getRandomValues(new Uint8Array(12)),n=>n.toString(16).padStart(2,'0')).join('');
   const pending=new Map();
   let board='',signal;
@@ -33,8 +33,9 @@ window.swarmBridge=(()=>{
     if(expanded)wake();
     else send({method:'ui/notifications/size-changed',params:{height:1}});
   }
-  async function waitForPanel(){
-    while(!expanded&&!stopped)await new Promise(resolve=>waiting.add(resolve));
+  document.addEventListener?.('visibilitychange',wake);
+  async function waitForPanel(visible=false){
+    while(!stopped&&(!expanded||(visible&&document.hidden)))await new Promise(resolve=>waiting.add(resolve));
     if(stopped)throw Error('侧栏已关闭');
   }
   window.addEventListener('message',({source,data})=>{
@@ -73,11 +74,22 @@ window.swarmBridge=(()=>{
     try{
       await (session??=init().catch(e=>{session=null;throw e}));
       if(window.swarmFile&&!board)await Promise.race([inputReady,new Promise(resolve=>setTimeout(resolve,900))]);
-      await waitForPanel();
+      // A fullscreen host can initialize its document before making it visible.
+      // Fetch at most one initial snapshot in that gap. Never send a paint
+      // acknowledgement until the panel is visible and has drawn the frame.
+      await waitForPanel(!!key);
       const args={mount,expanded,key,seen:seen??0};
       if(window.swarmFile)args.board=board;
-      const reply=await call('tools/call',{name:'read_hive',arguments:args});
-      if(!expanded)await waitForPanel();
+      const fetchView=()=>call('tools/call',{name:'read_hive',arguments:args});
+      let reply=await fetchView();
+      if(!expanded||document.hidden){
+        const received=Date.now();
+        await waitForPanel(true);
+        if(!key&&Date.now()-received>=2200){
+          reply=await fetchView();
+          await waitForPanel(true);
+        }
+      }
       const row=reply?.structuredContent;
       if(!row||reply.isError)throw Error('数据暂不可用');
       if(row.status==='same'&&key&&key===row.key&&seen===last){
@@ -105,5 +117,6 @@ window.swarmBridge=(()=>{
     const r=await call('ui/download-file',{contents:[{type:'resource',resource}]});
     if(r?.isError)throw Error('侧栏下载未完成，可用兼容看板导出。');
   }
-  return {read,download,version,get delay(){return delay},get ended(){return stopped||disabled}};
+  return {read,download,version,get delay(){return delay},get ended(){return stopped||disabled},
+    get paintable(){return expanded&&!document.hidden&&!stopped}};
 })();

@@ -24,12 +24,38 @@ function mount(mode,linked=false,failFirst=false){
     }}}));
   }};
   const window={parent:host,swarmFile:linked,swarmArt:{meadow:''},addEventListener:(type,f)=>listener=f};
-  const document={documentElement:{dataset:{swarmRelease:'3.75.0'},style:{setProperty(){}},toggleAttribute:(k,on)=>on?attributes.add(k):attributes.delete(k)}};
-  vm.runInNewContext(script,{window,document,crypto:webcrypto,setTimeout,clearTimeout});
+  let visibility,now=0;
+  const document={hidden:false,addEventListener(type,f){if(type==='visibilitychange')visibility=f},
+    documentElement:{dataset:{swarmRelease:'3.75.0'},style:{setProperty(){}},toggleAttribute:(k,on)=>on?attributes.add(k):attributes.delete(k)}};
+  vm.runInNewContext(script,{window,document,crypto:webcrypto,setTimeout,clearTimeout,Date:{now:()=>now}});
   return {packets,emit,bridge:window.swarmBridge,shown:()=>attributes.has('data-hive-open'),
+    hide:(hidden,elapsed=0)=>{now+=elapsed;document.hidden=hidden;visibility()},
     change:displayMode=>emit({method:'ui/notifications/host-context-changed',params:{displayMode}}),
     reads:()=>packets.filter(m=>m.method==='tools/call')};
 }
+
+for(const ms of [50,30000])test('fullscreen first snapshot waits for visibility '+ms,async()=>{
+  const w=mount('fullscreen');
+  w.hide(true);
+  let returned=false;
+  const result=w.bridge.read(null).then(r=>{returned=true;return r});
+  await tick();
+  assert.equal(w.reads().length,1);
+  assert.equal(w.bridge.paintable,false);
+  assert.equal(returned,false);
+  w.hide(false,ms);
+  assert.equal((await result).status,200);
+  assert.equal(w.reads().length,ms===50?1:2);
+  assert(w.reads().every(m=>m.params.arguments.seen===0));
+  assert.equal(w.bridge.paintable,true);
+  w.hide(true);
+  const count=w.reads().length;
+  const next=w.bridge.read(1);
+  await tick();
+  assert.equal(w.reads().length,count);
+  w.emit({method:'ui/resource-teardown',id:74,params:{}});
+  await assert.rejects(next,/关闭/);
+});
 
 test('automatic and file resources opt out of inline mode before the first paint',()=>{
   const handle=server();
