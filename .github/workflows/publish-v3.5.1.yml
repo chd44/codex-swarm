@@ -1,0 +1,85 @@
+name: Publish Codex Swarm v3.5.1
+on:
+  push:
+    branches: ['ci/publish-v3.5.1']
+    paths: ['.github/workflows/publish-v3.5.1.yml']
+permissions: {}
+concurrency: publish-codex-swarm-351
+jobs:
+  release:
+    if: github.repository == 'chd44/codex-swarm' && github.event.before == '6ddb37e0ddeffe22aea135f573987770596d7fc6'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    permissions:
+      contents: write
+    env:
+      TARGET: 6ddb37e0ddeffe22aea135f573987770596d7fc6
+      GH_REPO: chd44/codex-swarm
+    steps:
+      - name: Fetch the exact Windows-tested source and verify its tree
+        run: |
+          set -euo pipefail
+          git init -q .
+          git remote add origin https://github.com/chd44/codex-swarm.git
+          git fetch -q --no-tags --depth=1 origin "$TARGET"
+          git checkout -q --detach "$TARGET"
+          test "$(git rev-parse HEAD^{tree})" = '4b8f5bd3df170ecd63e716c84629e198bed3adbd'
+          test -z "$(git ls-remote --tags origin 'refs/tags/v3.5.1')"
+          test "$(python3 -IB scripts/swarm.py --version)" = 'codex-swarm 3.5.1'
+      - name: Package and compare all archives with the tagged files
+        run: |
+          set -euo pipefail
+          python3 -IB scripts/package_release.py dist --release-channel --desktop-zip
+          python3 -IB - <<'PY'
+          import subprocess, tarfile, zipfile
+          from pathlib import Path
+          paths = set(subprocess.check_output(['git','ls-files','-z']).decode().strip('\0').split('\0'))
+          prefix = 'codex-swarm-v3.5.1'
+          base = 'dist/' + prefix
+          assert len(paths) == 101
+          with zipfile.ZipFile(base + '-desktop.zip') as full, zipfile.ZipFile(base + '.zip') as skill, tarfile.open(base + '.tar.gz') as source:
+              assert sorted(full.namelist()) == sorted(source.getnames()) == sorted(prefix+'/'+p for p in paths)
+              assert sorted(skill.namelist()) == sorted(p[7:] for p in paths if p.startswith('skills/'))
+              for p in paths:
+                  key = prefix + '/' + p
+                  data = Path(p).read_bytes()
+                  assert data == full.read(key) == source.extractfile(key).read()
+                  if p.startswith('skills/'):
+                      assert skill.read(p[7:]) == data
+          PY
+          cd dist
+          sha256sum codex-swarm-v3.5.1-desktop.zip codex-swarm-v3.5.1.tar.gz codex-swarm-v3.5.1.zip > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+      - name: Create the v3.5.1 release with all four attachments
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/notes.md" <<'NOTES'
+          [**下载完整 ZIP · Download the full ZIP**](https://github.com/chd44/codex-swarm/releases/download/v3.5.1/codex-swarm-v3.5.1-desktop.zip) · [中文安装](https://github.com/chd44/codex-swarm/blob/v3.5.1/README.zh-CN.md#解压和准备) · [English setup](https://github.com/chd44/codex-swarm/blob/v3.5.1/README.md#get-started) · [SHA-256](https://github.com/chd44/codex-swarm/releases/download/v3.5.1/SHA256SUMS.txt)
+          
+          ## Windows 修复
+          
+          - **侧栏安装**　Codex 保存的本地插件市场路径带有 `\\?\` 前缀时，安装器会确认两种写法指向同一目录。其他目录仍会被拒绝。
+          - **中文路径**　打包脚本统一用 UTF-8 输出文件路径，修复中文用户目录下的打包自测错误。
+          - **离线回放**　导出 HTML 时不再依赖硬链接。在限制硬链接的环境里也能保存回放，已有文件不会被覆盖。
+          
+          **升级**　请使用 Node.js 22、Python 3.11 以上版本和 Git。保留原版本与任务目录，从新解压的 3.5.1 目录运行安装器。使用原生写入前，请在实际运行环境执行 `python -IB scripts/swarm.py --check-isolation`。若宿主限制了临时应用容器，写入仍会停用。
+          
+          ## Windows fixes
+          
+          - The sidebar installer accepts extended Windows drive paths when they point to the expected local marketplace. It still rejects unrelated registrations.
+          - The packager writes paths in UTF-8, fixing archive verification in directories with Chinese names.
+          - Offline HTML replay export works without hard links and preserves existing files.
+          
+          **Verification**　Tested on Windows 11 x64 with CPython 3.12 and Node.js 22. Coverage includes isolated Git writes and review, replay export, and registration and board reads through the Codex CLI in temporary sessions. No live model calls or visual desktop checks were part of these tests.
+          
+          **Upgrading**　Keep older releases and task folders. Run the installer from the new directory. Use Node.js 22, Python 3.11+ and Git. Run the isolation probe in the intended host before enabling writes.
+          
+          [纯技能包 · Skill ZIP](https://github.com/chd44/codex-swarm/releases/download/v3.5.1/codex-swarm-v3.5.1.zip) · [源码包 · Source tarball](https://github.com/chd44/codex-swarm/releases/download/v3.5.1/codex-swarm-v3.5.1.tar.gz) · [更新记录 · Changelog](https://github.com/chd44/codex-swarm/blob/v3.5.1/CHANGELOG.md) · [3.5.0 → 3.5.1](https://github.com/chd44/codex-swarm/compare/v3.5.0...v3.5.1)
+          
+          `main` 保留 2.3.3 旧版命令行代码。Use the [v3.5.1 tag](https://github.com/chd44/codex-swarm/tree/v3.5.1) or the full ZIP for this release.
+          NOTES
+          gh release create v3.5.1 --repo "$GH_REPO" --target "$TARGET" --latest \
+            --title 'Codex Swarm v3.5.1 · Windows 侧栏、打包与回放修复 / Windows compatibility fixes' --notes-file "$RUNNER_TEMP/notes.md" \
+            dist/codex-swarm-v3.5.1-desktop.zip dist/codex-swarm-v3.5.1.zip dist/codex-swarm-v3.5.1.tar.gz dist/SHA256SUMS.txt
