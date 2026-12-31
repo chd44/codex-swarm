@@ -39,7 +39,7 @@ jobs:
         run: ./.github/ci/windows-standard.ps1 -Diagnostic -Architecture ${{ matrix.arch }} -Target '${{ matrix.os == 'windows-11-arm' && '11' || 'Server' }}'
   pythonorg:
     if: github.actor == 'chd44' && github.repository == 'chd44/codex-swarm' && contains(github.event.head_commit.message, '[pythonorg-358]')
-    name: Windows Server 2025 / x64 / CPython 3.14.11 desktop installer
+    name: Windows Server 2025 / x64 / CPython 3.14.11 official components
     runs-on: windows-2025
     timeout-minutes: 25
     steps:
@@ -56,22 +56,22 @@ jobs:
         shell: pwsh
         run: |
           if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Hosted VM required' }
-          $installer = Join-Path $env:RUNNER_TEMP 'py314.exe'
+          # Stage the distribution's core, launcher and library directly.
+          # Do not use the runner's pre-existing installer registration.
           $dir = Join-Path $env:SystemDrive ('swarm-py-' + [guid]::NewGuid().ToString('N'))
-          Invoke-WebRequest -Uri 'https://www.python.org/ftp/python/3.14.11/python-3.14.11-amd64.exe' -OutFile $installer
-          $expected = '6151191bc5710e215e92edd214056313415330105e563c8028b78054539dabae'
-          if ((Get-FileHash -Algorithm SHA256 -LiteralPath $installer).Hash -ine $expected) { throw 'Invalid Python installer' }
-          # A pre-registered release can ignore TargetDir. Use an administrative
-          # image of the signed distribution without replacing any installed runtime.
-          $layout = Join-Path $env:RUNNER_TEMP 'python-layout'
-          $setup = Start-Process -FilePath $installer -Wait -PassThru -ArgumentList @('/quiet','/layout',$layout)
-          if ($setup.ExitCode -ne 0) { throw "Layout returned $($setup.ExitCode)" }
-          foreach ($part in 'core.msi','exe.msi','lib.msi') {
-            $packages = @(Get-ChildItem -LiteralPath $layout -Recurse -File -Filter $part)
-            if ($packages.Count -ne 1) { throw "Expected one copy of $part" }
-            $options = @('/a',$packages[0].FullName,'/qn','/norestart',"TARGETDIR=$dir")
+          $parts = [ordered]@{
+            core='05ff209bceef630ad8c2d2228af96bc05f4890ba71fc0d2fa96572cd902410f5'
+            exe='847464d900e1419439970dfe0a70f4dcd70f8afca40ff9a6e6db8d4207a39a6a'
+            lib='e29ed8f7c3b090fc8f59b7858ccc2e489693e52c286daf26552534ad57d71e75'
+          }
+          foreach ($part in $parts.Keys) {
+            $package = Join-Path $env:RUNNER_TEMP "$part.msi"
+            Invoke-WebRequest -Uri "https://www.python.org/ftp/python/3.14.11/amd64/$part.msi" -OutFile $package
+            if ((Get-FileHash -LiteralPath $package).Hash -ine $parts[$part]) { throw "Invalid $part package" }
+            $options = @('/a',$package,'/qn','/norestart',"TARGETDIR=$dir")
             $setup = Start-Process -FilePath msiexec.exe -Wait -PassThru -ArgumentList $options
             if ($setup.ExitCode -ne 0) { throw "Extraction failed for $part, status $($setup.ExitCode)" }
+            Write-Output "PASS verified CPython 3.14.11 $part.msi"
           }
           $cached = Join-Path $env:RUNNER_TOOL_CACHE 'Python\3.14.11\x64'
           foreach ($name in 'python.exe','python314.dll','python3.dll','Lib\os.py') {
@@ -85,7 +85,7 @@ jobs:
           if ((Get-Command python.exe -CommandType Application | Select-Object -First 1).Source -ne "$dir\python.exe") { throw 'Unexpected CPython' }
           python.exe -IB -c "import sys; assert sys.version_info[:3] == (3,14,11)"
           if ($LASTEXITCODE -ne 0) { throw 'Wrong interpreter version' }
-          Write-Output "PASS CPython desktop installer $expected"
+          Write-Output "PASS CPython 3.14.11 official x64 components"
           ./.github/ci/windows-standard.ps1 -Diagnostic -Architecture x64 -Target Server
   native:
     if: ${{ !contains(github.event.head_commit.message, '[diagnostics-358]') && !contains(github.event.head_commit.message, '[pythonorg-358]') }}
