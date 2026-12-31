@@ -643,7 +643,7 @@ function canonicalTarget(file){
 // Directory identity also covers case and normalization aliases on macOS filesystems.
 function hasAncestor(file,identity){
   for(let p=file;;p=path.dirname(p)){
-    const stat=fs.statSync(p,{throwIfNoEntry:false});
+    const stat=fs.statSync(p,{bigint:true,throwIfNoEntry:false});
     if(stat && stat.dev===identity.dev && stat.ino===identity.ino)return true;
     if(p===path.dirname(p))return false;
   }
@@ -666,7 +666,7 @@ export function applyWorktree(state,t,revision) {
   const root=rootOf(state.cwd);
   const run=fs.realpathSync.native(state.runDir);
   const workspace=fs.realpathSync.native(state.cwd);
-  const runIdentity=fs.statSync(run);
+  const runIdentity=fs.statSync(run,{bigint:true});
   for(const file of change.files){
     const leaf=path.join(root,file);
     const candidate=path.join(t.worktree.path,file);
@@ -684,7 +684,7 @@ export function applyWorktree(state,t,revision) {
        (windows&&gitRelative(root,resolved)!==file))
       throw Error('改动路径经过链接或重解析点');
     if(!within(workspace,target)||!within(workspace,resolved))throw Error('改动超出授权工作目录');
-    const targetIdentity=fs.statSync(resolved,{throwIfNoEntry:false});
+    const targetIdentity=fs.statSync(resolved,{bigint:true,throwIfNoEntry:false});
     if(within(target,run)||within(run,target)||hasAncestor(resolved,runIdentity)||
        (targetIdentity?.isDirectory() && hasAncestor(run,targetIdentity)))
       throw Error('改动涉及蜂群运行目录');

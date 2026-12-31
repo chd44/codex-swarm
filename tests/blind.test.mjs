@@ -133,6 +133,29 @@ test('V354-L3 deliver localizes unborn embedded repositories before temporary st
   assert.throws(()=>submit(h,'a',w),e=>/嵌套 Git 仓库|子模块/.test(e.message)&&!/fatal:|error:/.test(e.message));
   assert(!h.task('a').submission);assert(fs.existsSync(path.join(nested,'.git','HEAD')));
 });
+test('V359 distinct large directory IDs may apply while an alias of the run directory is denied',t=>{
+  const h=repo(t);
+  write(h);pass(h);
+  const root=fs.realpathSync.native(h.s.cwd),run=fs.realpathSync.native(h.s.runDir);
+  const id=1n<<55n;
+  assert.equal(Number(id),Number(id+1n));
+  const stat=fs.statSync;
+  let same=true;
+  t.mock.method(fs,'statSync',(file,options)=>{
+    const info=stat(file,options);
+    if(file===root||file===run){
+      const ino=file===run&&!same?id+1n:id;
+      info.ino=options?.bigint?ino:Number(ino);
+    }
+    return info;
+  });
+  assert.throws(()=>apply(h),/改动涉及蜂群运行目录/);
+  assert(!fs.existsSync(path.join(root,'a.bin')));
+  same=false;
+  apply(h);
+  assert.deepEqual(fs.readFileSync(path.join(root,'a.bin')),Buffer.from([0,255,33,0]));
+  prune(h);
+});
 test('H3 partial joint apply freezes rework while leaving acceptance and pruning available',t=>{
   const h=repo(t,[writer('a'),writer('b'),qa('v',['a','b'],true)]);
   write(h);write(h,'b');pass(h);apply(h);
