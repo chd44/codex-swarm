@@ -1,16 +1,37 @@
-name: Native write verification
+name: Swarm 3.5.9 native acceptance
 on:
   push:
-    branches:
-      - 'ci/native-350-*'
-  workflow_dispatch:
+    branches: ['ci/native-359-20270101']
 permissions:
   contents: read
 concurrency:
-  group: native-350-${{ github.ref }}
+  group: native-359-${{ github.ref }}
   cancel-in-progress: false
 jobs:
+  smoke:
+    if: github.actor == 'chd44' && github.repository == 'chd44/codex-swarm'
+    runs-on: windows-2025
+    name: Windows x64 / Python 3.14 / startup, output and permissions
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          architecture: x64
+          package-manager-cache: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.14'
+          architecture: x64
+      - name: Check native Windows fixes before provisioning the desktops
+        shell: pwsh
+        run: ./.github/ci/windows-standard.ps1 -Diagnostic -Architecture x64 -Target Server
   native:
+    if: github.actor == 'chd44' && github.repository == 'chd44/codex-swarm'
     strategy:
       fail-fast: false
       matrix:
@@ -23,11 +44,12 @@ jobs:
           - {os: windows-11-arm, python: '3.14', arch: x64}
     name: ${{ matrix.os }} / ${{ matrix.arch }} / Python ${{ matrix.python }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 18
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-node@v6
         with:
           node-version: '22'
@@ -57,32 +79,59 @@ jobs:
       - name: Linux x64 package and native policy
         if: runner.os == 'Linux'
         run: |
+          git worktree add --detach "$RUNNER_TEMP/frozen" 72d3cb0d0391570f0652b5b10c8a4ce411d0a15b
+          cd "$RUNNER_TEMP/frozen"
           uname -sm
+          python -IB "$GITHUB_WORKSPACE/.github/ci/windows-gates.py" identity
           python -IB scripts/swarm.py --check-isolation
           python -IB tests/package-check.py
           python -IB tests/check.py --require-write
       - name: Linux x64 history, permissions, recovery and integration
         if: runner.os == 'Linux'
         run: |
+          cd "$RUNNER_TEMP/frozen"
           python -IB tests/console/cli.test.py
           python -IB tests/console/permissions.py
           python -IB tests/console/failures.py
           python -IB tests/console/pipeline.py
 
-  # Only an expressly requested evaluation run on the designated test branch
-  # may install this time-limited edition. Never start a VM on a pull request.
-  # A normal regression run does not create or activate a Windows guest.
+      - name: Seven original archives with the Linux CLI
+        if: runner.os == 'Linux'
+        run: |
+          set -eu
+          cd "$RUNNER_TEMP/frozen"
+          pkg="$RUNNER_TEMP/cli.tgz"
+          curl -fsSL --proto '=https' --proto-redir '=https' --retry 3 --max-time 360 https://registry.npmjs.org/@openai/codex/-/codex-0.180.0-linux-x64.tgz -o "$pkg"
+          echo "237ce4730665925c4d49d870daf3a26605a24fdc60987abc939c47085ab44571  $pkg" | sha256sum -c -
+          export SWARM_CODEX_CLI="$RUNNER_TEMP/codex"
+          tar -xOf "$pkg" package/vendor/x86_64-unknown-linux-musl/bin/codex > "$SWARM_CODEX_CLI"
+          chmod 700 "$SWARM_CODEX_CLI"
+          "$SWARM_CODEX_CLI" --version
+          python -IBu tests/upgrade-completed.py "$GITHUB_WORKSPACE"/.github/ci/history/*.zip
   windows-evaluation:
-    name: ${{ contains(github.event.head_commit.message, '[win11-eval]') && 'Windows 11 Enterprise 26H2' || contains(github.event.head_commit.message, '[win10-eval]') && 'Windows 10 Enterprise 22H2' || 'Optional Windows evaluation' }} / x64 / Python 3.11 and 3.14
+    needs: smoke
+    name: Windows ${{ matrix.client }} Enterprise x64 / Python ${{ matrix.round }}
+    if: >-
+      github.actor == 'chd44' && github.repository == 'chd44/codex-swarm' &&
+      github.ref == 'refs/heads/ci/native-359-20270101' && github.event_name == 'push' &&
+      contains(github.event.head_commit.message, '[win-desktops-359]')
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {client: '10', round: 'full'}
+          - {client: '11', round: '311'}
+          - {client: '11', round: '314'}
     env:
-      SWARM_EVAL_WINDOWS: ${{ contains(github.event.head_commit.message, '[win11-eval]') && '11' || '10' }}
-    if: github.actor == 'chd44' && github.repository == 'chd44/codex-swarm' && github.ref == 'refs/heads/ci/native-350-20261229' && github.event_name == 'push' && (contains(github.event.head_commit.message, '[win10-eval]') != contains(github.event.head_commit.message, '[win11-eval]'))
+      SWARM_EVAL_WINDOWS: ${{ matrix.client }}
+      SWARM_GUEST_MODE: ${{ matrix.round }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 65
+    timeout-minutes: 140
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+          fetch-depth: 0
       - name: Prepare the temporary hypervisor
         run: |
           test -c /dev/kvm

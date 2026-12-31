@@ -4,6 +4,8 @@ $ErrorActionPreference = 'Stop'
 if ($env:USERNAME -ine 'SwarmSetup' -or $env:COMPUTERNAME -ine 'SWARMTEST') { exit 1 }
 $target = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'target.txt'))
 if ($target -notin @('10','11')) { throw 'Unexpected Windows target' }
+$mode = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'mode.txt'))
+if ($mode -cnotin @('full','diagnostic','311','314') -or ($mode -cin @('311','314') -and $target -ne '11')) { throw 'Unknown suite' }
 $expected = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'guest.id'))
 if ($expected -cnotmatch '^[a-f0-9]{32}$') { throw 'Invalid media identifier' }
 if ($target -eq '11') {
@@ -102,7 +104,9 @@ function Invoke-GuestRound([string]$Version, [string]$Suffix) {
 
         New-Item -ItemType Directory -Path $work | Out-Null
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'source.zip') -Destination $work
-        Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'windows-tests.ps1') -Destination $work
+        foreach ($item in @('windows-tests.ps1','windows-gates.py','codex.exe','history')) {
+            Copy-Item -LiteralPath (Join-Path $PSScriptRoot $item) -Destination $work -Recurse
+        }
         & $icacls $work /grant ('*' + $account.SID.Value + ':(OI)(CI)M') | Out-Null
         if ($LASTEXITCODE -ne 0) { throw 'Cannot grant access to the test directory' }
 
@@ -115,6 +119,12 @@ function Invoke-GuestRound([string]$Version, [string]$Suffix) {
             '-Node', $node, '-Git', $git, '-ExpectedUser', $user,
             '-Architecture', 'x64', '-Target', $target
         )
+        if ($mode -in @('full','311','314','diagnostic')) {
+            Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'windows-output-359.py') -Destination $work
+            if ($mode -eq 'diagnostic') { $arguments += '-Diagnostic' }
+            else { $arguments += '-Recheck' }
+        }
+        Write-GuestResult "Python $Version suite=$mode"
         $log = Join-Path $work 'results.txt'
         if ($target -eq '11') {
             # Let Windows construct the environment for this user's loaded
@@ -171,8 +181,17 @@ Path(sys.argv[2]).write_text(' '.join(str(int(flag)) for flag in flags), encodin
         }
         $lines = @(Get-Content -LiteralPath $log -Encoding UTF8)
         # The guest only has synthetic data. Avoid exposing account names and paths.
+        $failureContext = 0
         foreach ($line in $lines) {
-            if ($line -cmatch '^(Windows standard account, |Runtime |PASS |Checking |Desktop |.{0,6}assert |.+Error: |# (tests|pass|fail|skipped) |Windows AppContainer |OK$|Ran \d+ tests|not ok |[A-Za-z]+Error: |[A-Za-z]+Exception: |\{"platform"|READ-ONLY)') {
+            if ($line -cmatch '^not ok ') { $failureContext = 24 }
+            if ($failureContext -gt 0) {
+                $failureContext--
+                if ($line -notmatch '(?i)secret|credential|token|password|private.key|@') {
+                    $detail = ($line.Replace($user, 'fixture') -replace '[A-Za-z]:\\\S+', '[path]') -replace '[^\x20-\x7e]', '?'
+                    Write-GuestResult "Failure $Version TAP $($detail.Substring(0,[Math]::Min(240,$detail.Length)))"
+                }
+            }
+            if ($line -cmatch '^(Windows standard account, |Runtime |PASS |OUTPUT_DIAGNOSTIC |FAIL |Checking |ok .*v358 V357-2|[a-z]+ returned |Desktop |.{0,6}assert |.+Error: |# (tests|pass|fail|skipped) |Windows AppContainer |OK$|Ran \d+ tests|not ok |[A-Za-z]+Error: |[A-Za-z]+Exception: |\{"platform"|READ-ONLY)') {
                 $clean = ($line.Replace($user, 'fixture') -replace '[A-Za-z]:\\\S+', '[path]') -replace '[^\x20-\x7e]', '?'
                 Write-GuestResult "Python $Version $($clean.Substring(0,[Math]::Min(330,$clean.Length)))"
             }
@@ -186,7 +205,14 @@ Path(sys.argv[2]).write_text(' '.join(str(int(flag)) for flag in flags), encodin
             }
         }
         $allChecksStarted = $true
-        foreach ($check in @('unpack', 'fixture Git repository', 'index', 'Python identity', 'Node identity', 'probe', 'package', 'native')) {
+        $required = @('unpack', 'fixture Git repository', 'index', 'Python identity', 'Node identity', 'frozen')
+        if ($mode -eq 'diagnostic') {
+            $required += @('measurements','guard','write')
+        } else {
+            $required += @('probe','package','native','console','permissions','upgrades')
+        }
+        if ($mode -in @('full','311','314')) { $required += @('snapshot','measurements') }
+        foreach ($check in $required) {
             if ($lines -cnotcontains "Checking $check") { $allChecksStarted = $false }
         }
         $expectedRuntime = '^Runtime Python win-amd64 ' + [regex]::Escape($Version) + '\.[0-9]+\b.* build ' + $os.BuildNumber + ' type 1$'
@@ -202,13 +228,25 @@ Path(sys.argv[2]).write_text(' '.join(str(int(flag)) for flag in flags), encodin
             $lines -cnotcontains 'PASS standard Windows account') {
             throw 'Test evidence incomplete or failing'
         }
-        foreach ($marker in @('Runtime Windows native=x64 process=x64',
+        $markers = @('Runtime Windows native=x64 process=x64',
                                 'PASS host loopback before Node startup',
                                 'PASS Windows guard runtime win-amd64 -> win-amd64',
                                 'PASS installed CPython binaries unchanged',
                                 'Windows AppContainer native acceptance passed',
                                 'PASS rejected ordinary AppContainer before resume',
-                                'PASS write plan, fixed script, counterexample, independent approval, stale rejection, confirmed apply')) {
+                                'PASS write plan, fixed script, counterexample, independent approval, stale rejection, confirmed apply')
+        if ($mode -eq 'diagnostic') {
+            $markers += 'PASS 12 output limit checks'
+        } else {
+            $markers += @('PASS Windows permissions.py 11 denials',
+                          'PASS Windows native permissions and source integrity',
+                          'PASS seven previous desktop upgrades with real CLI')
+        }
+        if ($mode -in @('full','311','314')) {
+            $markers += 'PASS 12 output limit checks'
+            if (-not ($lines -cmatch '^ok .*v358 V357-2 snapshot iteration')) { throw 'Missing V357-2 success' }
+        }
+        foreach ($marker in $markers) {
             if ($lines -cnotcontains $marker) { throw 'Missing acceptance marker' }
         }
         $roundPassed = $true
@@ -348,7 +386,7 @@ try {
     $stage = 'stage-tools'
     $toolRoot = 'C:\SwarmTools'
     if (Test-Path -LiteralPath $toolRoot) { throw 'The test root already exists' }
-    foreach ($file in @('source.zip', 'windows-tests.ps1', 'git\cmd\git.exe', 'node\node.exe', 'pwsh\pwsh.exe', 'py311.exe', 'py314.exe')) {
+    foreach ($file in @('source.zip', 'windows-tests.ps1', 'windows-gates.py', 'codex.exe', 'git\cmd\git.exe', 'node\node.exe', 'pwsh\pwsh.exe', 'py311.exe', 'py314.exe')) {
         if (-not (Test-Path -LiteralPath (Join-Path $PSScriptRoot $file) -PathType Leaf)) {
             throw 'Test media is incomplete'
         }
@@ -375,9 +413,15 @@ try {
     }
     Write-GuestResult 'PASS Windows Node binary matches distribution'
     $stage = 'run-rounds'
-    $passed311 = Invoke-GuestRound '3.11' '311'
-    $passed314 = Invoke-GuestRound '3.14' '314'
-    $passed = $passed311 -and $passed314
+    if ($mode -eq '311') {
+        $passed = Invoke-GuestRound '3.11' '311'
+    } elseif ($mode -eq '314') {
+        $passed = Invoke-GuestRound '3.14' '314'
+    } else {
+        $passed311 = Invoke-GuestRound '3.11' '311'
+        $passed314 = Invoke-GuestRound '3.14' '314'
+        $passed = $passed311 -and $passed314
+    }
 } catch {
     Write-GuestResult "Win$target guest error=$stage line=$($_.InvocationInfo.ScriptLineNumber) type=$($_.Exception.GetType().Name)"
 } finally {
