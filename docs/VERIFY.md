@@ -17,7 +17,7 @@ In a disposable Windows or Linux account with a compatible desktop host, set SWA
 
 ## Windows output and permissions in 3.5.9
 
-Run `python -IB scripts/swarm.py --check-isolation` in a fresh standard account. Require `available=true`. The eight-second script clock starts at the trusted worker's first readiness signal. Processing stays within the combined 32-second budget. A failed probe must block writing. Neither probes nor scripts are retried automatically.
+Run `python -IB scripts/swarm.py --check-isolation` in a fresh standard account. Require `available=true`. The eight-second script clock starts at the trusted worker's first readiness signal. Pinned checks and cases stay within the combined 32-second budget. Only the built-in empty probe has a 90-second overall budget for cold startup. The 8-second execution and CPU limits still apply. A failed probe must block writing. Neither probes nor scripts are retried automatically.
 
 Run `python -IB tests/console/permissions.py` and `python -IB tests/windows-guard.py`. The first uses the Windows JSON receipt and tests a local NTFS junction without requiring symlink privileges. The second requires clean output at 20,001 and 65,536 bytes on each stream, refusal at 65,537 bytes, and preservation of warnings deliberately printed by a script. Test both Python 3.11 and 3.14.
 

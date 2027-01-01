@@ -313,7 +313,7 @@ def parallel_base(workspace):
 
 def isolation_status():
     result = subprocess.run([node(), str(SCRIPTS/'isolation.mjs'), '--probe'],
-                            capture_output=True, encoding='utf-8', timeout=60,
+                            capture_output=True, encoding='utf-8', timeout=120 if WINDOWS else 60,
                             env={**os.environ, 'SWARM_GUARD_PYTHON': sys.executable})
     require(result.returncode == 0, '隔离能力检测失败，请核对运行环境')
     status = json.loads(result.stdout)

@@ -21,7 +21,7 @@ def digest(data):
 def invoke(cwd, *args, input=None):
     return subprocess.run(
         [sys.executable, '-IBS', str(BROKER), *args], cwd=cwd,
-        input=input, capture_output=True, timeout=45,
+        input=input, capture_output=True, timeout=105 if args == ('--probe',) else 45,
     )
 
 
@@ -253,24 +253,29 @@ def cold_start():
             code._obj.value = 0
             return True
 
-    def simulate(*events):
+    def simulate(*events, mode='check.py'):
         pipes = TimedPipes(events)
         with patch.object(time, 'monotonic', lambda: pipes.now), patch.object(time, 'sleep', lambda _: None):
-            return broker['read_output'](pipes, None, ('out','err','receipt','startup'), 32)
+            return broker['read_output'](pipes, None, ('out','err','receipt','startup'),
+                                         broker['run_deadline'](0, mode))
 
     assert simulate((0,b''),(12,ready),(19,b'{}'))[3] == ready + b'{}'
-    for phase, events in (
-        ('startup', [(0,b''),(33,b'')]),
-        ('execution', [(0,ready),(7,ready),(9,b'')]),
-        ('execution', [(30,ready),(33,b'')]),
+    assert simulate((0,b''),(40,ready),(45,b'{}'),mode='--probe')[3] == ready + b'{}'
+    for phase, mode, events in (
+        ('startup', 'check.py', [(0,b''),(33,b'')]),
+        ('startup', '--case', [(0,b''),(33,b'')]),
+        ('startup', '--probe', [(0,b''),(91,b'')]),
+        ('execution', '--probe', [(40,ready),(49,b'')]),
+        ('execution', 'check.py', [(0,ready),(7,ready),(9,b'')]),
+        ('execution', 'check.py', [(30,ready),(33,b'')]),
     ):
         try:
-            simulate(*events)
+            simulate(*events,mode=mode)
         except broker['IsolationDeadline'] as exc:
             assert exc.args == (phase,)
         else:
             raise AssertionError('missing ' + phase + ' timeout')
-    print('PASS V358-2 slow startup, one execution clock and hard deadline', flush=True)
+    print('PASS V358-2 cold probe, one execution clock and hard deadlines', flush=True)
 
 
 def main():

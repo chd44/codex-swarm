@@ -69,7 +69,7 @@ class PortableFlow(unittest.TestCase):
         return subprocess.run(
             [sys.executable, '-IB', str(CLI), '--workspace', str(self.workspace), *map(str, args)],
             cwd=self.workspace, env=env, input=pipe, stdin=subprocess.DEVNULL if pipe is None else None,
-            capture_output=True, encoding='utf-8', timeout=60,
+            capture_output=True, encoding='utf-8', timeout=135 if sys.platform=='win32' and args==('--check-isolation',) else 60,
         )
 
     def cli(self, *args, thread=None):
