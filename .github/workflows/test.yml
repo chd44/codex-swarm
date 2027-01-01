@@ -31,7 +31,7 @@ jobs:
         shell: pwsh
         run: ./.github/ci/windows-standard.ps1 -Diagnostic -Architecture x64 -Target Server
   native:
-    if: github.actor == 'chd44' && github.repository == 'chd44/codex-swarm' && !contains(github.event.head_commit.message, '[desktop-only-359]')
+    if: github.actor == 'chd44' && github.repository == 'chd44/codex-swarm'
     strategy:
       fail-fast: false
       matrix:
@@ -79,7 +79,7 @@ jobs:
       - name: Linux x64 package and native policy
         if: runner.os == 'Linux'
         run: |
-          git worktree add --detach "$RUNNER_TEMP/frozen" 90c2fc22e867ee1a24f0339061dfcb407dd496d1
+          git worktree add --detach "$RUNNER_TEMP/frozen" a7154ed1fa4c063770afd661e5ed16100504b6af
           cd "$RUNNER_TEMP/frozen"
           uname -sm
           python -IB "$GITHUB_WORKSPACE/.github/ci/windows-gates.py" identity
@@ -109,7 +109,6 @@ jobs:
           "$SWARM_CODEX_CLI" --version
           python -IBu tests/upgrade-completed.py "$GITHUB_WORKSPACE"/.github/ci/history/*.zip
   windows-evaluation:
-    needs: smoke
     name: Windows ${{ matrix.client }} Enterprise x64 / Python ${{ matrix.round }}
     if: >-
       github.actor == 'chd44' && github.repository == 'chd44/codex-swarm' &&

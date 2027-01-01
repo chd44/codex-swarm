@@ -12,7 +12,7 @@ import time
 HERE = Path(__file__).resolve().parent
 APP = Path.cwd()
 PY = sys.executable
-EXPECTED = '4767b762b4768529fe5db450c96b25d2dd3560fbbb2dca265a6246d572233c82'
+EXPECTED = '14621226e5f34eca23801fa74ed7623533073758e8f70e1ad0cff21dce9723fc'
 SCRIPTS = APP / 'skills/codex-swarm/scripts'
 
 
@@ -35,7 +35,7 @@ def probe():
     # Require the first public probe itself to pass. Do not warm it up first.
     start = time.monotonic()
     r = subprocess.run([PY, '-IB', 'scripts/swarm.py', '--check-isolation'],
-                       capture_output=True, check=True, timeout=75)
+                       capture_output=True, check=True, timeout=135)
     status = json.loads(r.stdout)
     print('Runtime probe elapsed', round(time.monotonic()-start,2), 'seconds', flush=True)
     if not status.get('available'):

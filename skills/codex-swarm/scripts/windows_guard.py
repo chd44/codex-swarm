@@ -29,6 +29,7 @@ CHECK_LIMIT = 1024 * 1024
 OUTPUT_LIMITS = (64 * 1024, 64 * 1024, 256 * 1024, 8192)
 PREPARE_SECONDS = 24
 EXECUTE_SECONDS = 8
+EMPTY_PROBE_SECONDS = 90
 READY = b'restricted-worker-ready\n'
 REPARSE = 0x400
 
@@ -518,6 +519,12 @@ def pipe(api, stack, child_reads=False):
     return child, parent, close
 
 
+def run_deadline(start, mode):
+    # Only the built-in empty probe can spend longer starting up. It never
+    # copies a project, loads a pinned script or accepts a case.
+    return start + (EMPTY_PROBE_SECONDS if mode == '--probe' else PREPARE_SECONDS + EXECUTE_SECONDS)
+
+
 def read_output(api, process, streams, deadline):
     phase = 'startup'
     outputs = [bytearray() for _ in streams]
@@ -769,7 +776,8 @@ def run():
     original = Path.cwd().resolve(strict=True)
     api = Windows()
     api.ntfs(original)
-    deadline = time.monotonic() + PREPARE_SECONDS
+    start = time.monotonic()
+    deadline = start + PREPARE_SECONDS
     with ExitStack() as stack:
         host_token = api.token(api.current_process(), stack)
         info = api.token_data(host_token, 1)  # TokenUser.
@@ -842,10 +850,9 @@ def run():
         if time.monotonic() > deadline:
             raise IsolationDeadline('preparation')
 
-        # Bootstrap may use spare preparation time. Total wall time stays
-        # bounded by 24 + 8 seconds, including the real script or case.
+        # Scripts and cases share the same 24 + 8 second total as before.
         status, out, err, diagnostic, bootstrap = launch(
-            api, sid, runtime, worker, config, root, host, name, deadline + EXECUTE_SECONDS)
+            api, sid, runtime, worker, config, root, host, name, run_deadline(start, mode))
         if select.select([listener], [], [], 0)[0]:
             raise RuntimeError('isolated process reached the loopback listener')
         if not diagnostic.startswith(READY) and status == 0xc0000017 and emulated and not pinned:

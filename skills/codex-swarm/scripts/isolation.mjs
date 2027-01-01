@@ -43,7 +43,9 @@ function invoke(root,argv,input){
     cwd:root,env,encoding:'utf8',input,windowsHide:true,killSignal:'SIGKILL',
     stdio:windows?['pipe','pipe','pipe']:[input===undefined?'ignore':'pipe','pipe','pipe','pipe'],
     // The Windows JSON envelope escapes control and non-ASCII bytes.
-    maxBuffer:windows?2*1024*1024:input===undefined?65536:384*1024,timeout:windows?45000:12000
+    maxBuffer:windows?2*1024*1024:input===undefined?65536:384*1024,
+    // Leave time for the broker to clean up its container after a cold probe.
+    timeout:windows?(argv[0]==='--probe'?105000:45000):12000
   });
   const failed=code=>({restricted:false,status:null,signal:r.signal,error:{code},stdout:'',stderr:'',meta:null});
   if(r.error||r.signal)return failed(r.error?.code||r.signal);
