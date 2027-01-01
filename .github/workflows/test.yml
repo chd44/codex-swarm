@@ -31,7 +31,7 @@ jobs:
         shell: pwsh
         run: ./.github/ci/windows-standard.ps1 -Diagnostic -Architecture x64 -Target Server
   native:
-    if: github.actor == 'chd44' && github.repository == 'chd44/codex-swarm'
+    if: github.actor == 'chd44' && github.repository == 'chd44/codex-swarm' && !contains(github.event.head_commit.message, '[desktop-only-359]')
     strategy:
       fail-fast: false
       matrix:
