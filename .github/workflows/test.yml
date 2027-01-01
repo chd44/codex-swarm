@@ -9,7 +9,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   smoke:
-    if: github.actor == 'chd44' && github.repository == 'chd44/codex-swarm'
+    if: github.actor == 'chd44' && github.repository == 'chd44/codex-swarm' && !contains(github.event.head_commit.message, '[cold-359]')
     runs-on: windows-2025
     name: Windows x64 / Python 3.14 / startup, output and permissions
     timeout-minutes: 25
@@ -31,7 +31,7 @@ jobs:
         shell: pwsh
         run: ./.github/ci/windows-standard.ps1 -Diagnostic -Architecture x64 -Target Server
   native:
-    if: github.actor == 'chd44' && github.repository == 'chd44/codex-swarm'
+    if: github.actor == 'chd44' && github.repository == 'chd44/codex-swarm' && !contains(github.event.head_commit.message, '[cold-359]')
     strategy:
       fail-fast: false
       matrix:
@@ -112,16 +112,14 @@ jobs:
     needs: smoke
     name: Windows ${{ matrix.client }} Enterprise x64 / Python ${{ matrix.round }}
     if: >-
-      github.actor == 'chd44' && github.repository == 'chd44/codex-swarm' &&
+      always() && !cancelled() && github.actor == 'chd44' && github.repository == 'chd44/codex-swarm' &&
       github.ref == 'refs/heads/ci/native-359-20270101' && github.event_name == 'push' &&
-      contains(github.event.head_commit.message, '[win-desktops-359]')
+      ((needs.smoke.result == 'success' && contains(github.event.head_commit.message, '[win-desktops-359]')) ||
+       contains(github.event.head_commit.message, '[cold-359]'))
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - {client: '10', round: 'full'}
-          - {client: '11', round: '311'}
-          - {client: '11', round: '314'}
+        include: ${{ fromJSON(contains(github.event.head_commit.message, '[cold-359]') && '[{"client":"11","round":"diagnostic"}]' || '[{"client":"10","round":"full"},{"client":"11","round":"311"},{"client":"11","round":"314"}]') }}
     env:
       SWARM_EVAL_WINDOWS: ${{ matrix.client }}
       SWARM_GUEST_MODE: ${{ matrix.round }}
