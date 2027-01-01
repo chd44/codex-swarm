@@ -27,6 +27,8 @@ CASE_LIMIT = 16 * 1024
 CHECK_LIMIT = 1024 * 1024
 # Script stdout, script stderr, private receipt, interpreter bootstrap stderr.
 OUTPUT_LIMITS = (64 * 1024, 64 * 1024, 256 * 1024, 8192)
+PREPARE_SECONDS = 24
+EXECUTE_SECONDS = 8
 READY = b'restricted-worker-ready\n'
 REPARSE = 0x400
 
@@ -312,7 +314,7 @@ def inventory(folder, excluded):
 
 
 class IsolationDeadline(RuntimeError):
-    """Only an expired clock can justify another empty preflight."""
+    """Name the phase that exhausted the wall clock."""
 
 
 class CopyBudget:
@@ -516,17 +518,21 @@ def pipe(api, stack, child_reads=False):
     return child, parent, close
 
 
-def read_output(api, process, streams):
-    deadline = time.monotonic() + 8
+def read_output(api, process, streams, deadline):
+    phase = 'startup'
     outputs = [bytearray() for _ in streams]
     while True:
         state = api.wait(process, 0)
         if state not in (0, 258):
             raise OSError('wait for isolated process failed')
-        for handle, output, limit in zip(streams, outputs, OUTPUT_LIMITS):
+        # The trusted worker signals before running any project code.
+        # Drain its pipe first. A later marker cannot restart either clock.
+        for index in (2, 0, 1, 3):
+            handle, output, limit = streams[index], outputs[index], OUTPUT_LIMITS[index]
             while True:
-                if time.monotonic() > deadline:
-                    raise IsolationDeadline('execution')
+                now = time.monotonic()
+                if now > deadline:
+                    raise IsolationDeadline(phase)
                 available = DWORD()
                 if not api.peek(handle, None, 0, None, C.byref(available), None):
                     if C.get_last_error() in (109, 232):  # Closed pipe.
@@ -538,6 +544,9 @@ def read_output(api, process, streams):
                 block, count = C.create_string_buffer(size), DWORD()
                 require(api.read(handle, block, size, C.byref(count), None), 'ReadFile')
                 output.extend(block.raw[:count.value])
+                if index == 2 and phase == 'startup' and output.startswith(READY):
+                    phase = 'execution'
+                    deadline = min(deadline, now + EXECUTE_SECONDS)
                 if len(output) > limit:
                     raise RuntimeError('isolated process exceeded its output limit')
         if state == 0:
@@ -648,7 +657,7 @@ def verify_process(api, stack, process, sid, job):
         raise RuntimeError('child process creation is not disabled')
 
 
-def launch(api, sid, executable, worker, config, root, host, name):
+def launch(api, sid, executable, worker, config, root, host, name, deadline):
     with ExitStack() as stack:
         stdin, input_parent, close_input = pipe(api, stack, child_reads=True)
         stdout, output_parent, close_output = pipe(api, stack)
@@ -660,7 +669,7 @@ def launch(api, sid, executable, worker, config, root, host, name):
         job = require(api.create_job(None, None), 'CreateJobObjectW')
         stack.callback(api.close, job)
         limits = JobLimits()
-        limits.BasicLimitInformation.PerProcessUserTimeLimit = 8 * 10_000_000
+        limits.BasicLimitInformation.PerProcessUserTimeLimit = EXECUTE_SECONDS * 10_000_000
         # PROCESS_TIME | ACTIVE_PROCESS | PROCESS_MEMORY | KILL_ON_JOB_CLOSE.
         limits.BasicLimitInformation.LimitFlags = 2 | 8 | 0x100 | 0x2000
         limits.BasicLimitInformation.ActiveProcessLimit = 1
@@ -745,7 +754,8 @@ def launch(api, sid, executable, worker, config, root, host, name):
         config.write_text(json.dumps(request, ensure_ascii=True), encoding='ascii')
         if api.resume(process.hThread) != 1:
             raise RuntimeError('isolated process was not suspended as expected')
-        return read_output(api, process.hProcess, (output_parent, error_parent, diagnostic_parent, bootstrap_parent))
+        streams = (output_parent, error_parent, diagnostic_parent, bootstrap_parent)
+        return read_output(api, process.hProcess, streams, deadline)
 
 
 def run():
@@ -759,7 +769,7 @@ def run():
     original = Path.cwd().resolve(strict=True)
     api = Windows()
     api.ntfs(original)
-    deadline = time.monotonic() + 24
+    deadline = time.monotonic() + PREPARE_SECONDS
     with ExitStack() as stack:
         host_token = api.token(api.current_process(), stack)
         info = api.token_data(host_token, 1)  # TokenUser.
@@ -832,7 +842,10 @@ def run():
         if time.monotonic() > deadline:
             raise IsolationDeadline('preparation')
 
-        status, out, err, diagnostic, bootstrap = launch(api, sid, runtime, worker, config, root, host, name)
+        # Bootstrap may use spare preparation time. Total wall time stays
+        # bounded by 24 + 8 seconds, including the real script or case.
+        status, out, err, diagnostic, bootstrap = launch(
+            api, sid, runtime, worker, config, root, host, name, deadline + EXECUTE_SECONDS)
         if select.select([listener], [], [], 0)[0]:
             raise RuntimeError('isolated process reached the loopback listener')
         if not diagnostic.startswith(READY) and status == 0xc0000017 and emulated and not pinned:
@@ -861,21 +874,8 @@ def run():
         }
 
 
-def checked_run():
-    try:
-        return run()
-    except IsolationDeadline as exc:
-        if sys.argv[1:] != ['--probe']:
-            raise
-        # The old container has been destroyed. Recheck every restriction in
-        # a fresh one, once, under the launcher's existing overall timeout.
-        result = run()
-        result['meta']['probeRetry'] = exc.args[0]
-        return result
-
-
 def main():
-    result = checked_run()
+    result = run()
     sys.stdout.buffer.write(json.dumps(result, ensure_ascii=True).encode('ascii') + b'\n')
 
 

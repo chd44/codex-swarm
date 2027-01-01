@@ -12,7 +12,7 @@ import time
 HERE = Path(__file__).resolve().parent
 APP = Path.cwd()
 PY = sys.executable
-EXPECTED = '7f8d8e9a60b4def3eb33274c69d6589fbd12f01cf4b43317a00c06b6c3e2d764'
+EXPECTED = '4767b762b4768529fe5db450c96b25d2dd3560fbbb2dca265a6246d572233c82'
 SCRIPTS = APP / 'skills/codex-swarm/scripts'
 
 
@@ -35,24 +35,14 @@ def probe():
     # Require the first public probe itself to pass. Do not warm it up first.
     start = time.monotonic()
     r = subprocess.run([PY, '-IB', 'scripts/swarm.py', '--check-isolation'],
-                       capture_output=True, timeout=75)
-    print('Runtime probe elapsed', round(time.monotonic()-start, 2), 'exit', r.returncode, flush=True)
-    r.check_returncode()
+                       capture_output=True, check=True, timeout=75)
     status = json.loads(r.stdout)
-    # Report the short classification first, even over the bounded guest log.
-    reason = status.get('reason', '').rsplit('。',1)[-1][:36]
-    print('Runtime probe result', status['available'], status.get('probeRetry','no-retry-reported'),
-          'reason', json.dumps(reason, ensure_ascii=True), flush=True)
-    if not status['available']:
-        # Report a warm control separately. It cannot substitute for the first probe.
-        start = time.monotonic()
-        warm = subprocess.run([PY, '-IB', 'scripts/swarm.py', '--check-isolation'],
-                              capture_output=True, timeout=75)
-        print('Runtime second probe', round(time.monotonic()-start, 2), 'exit', warm.returncode,
-              'available', json.loads(warm.stdout)['available'] if warm.returncode == 0 else False, flush=True)
+    print('Runtime probe elapsed', round(time.monotonic()-start,2), 'seconds', flush=True)
+    if not status.get('available'):
+        print('Runtime probe failure', json.dumps(status.get('reason','').rsplit('。',1)[-1][:36]), flush=True)
     print('Runtime initial isolation', json.dumps(status, ensure_ascii=True), flush=True)
     assert status['backend'] == 'windows-lpac-job' and status['available'] is True
-    print('PASS initial Windows isolation', status.get('probeRetry', 'first-attempt'), flush=True)
+    print('PASS initial Windows isolation', 'single-run', flush=True)
 
 
 def console():

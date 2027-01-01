@@ -3,8 +3,8 @@
 ## 3.5.9 · 本地候选版
 
 - 分离 Windows 解释器启动消息和脚本标准错误，保留各 64 KiB 的输出限制。
-- 仅空白隔离自检遇到准备或执行超时后允许全新重试一次。普通账户权限测试改用原生 JSON 回执和 NTFS 目录联接。兼容 3.5.8 历史任务。
-- Separate Windows startup diagnostics from script stderr, retry a timed-out empty preflight once and test native permissions without symlink privileges.
+- 隔离进程就绪后开始计算脚本执行时间。工作树合回时精确比较大目录编号。普通账户权限测试改用原生 JSON 回执和 NTFS 目录联接。兼容 3.5.8 历史任务。
+- Separate Windows startup diagnostics from script stderr, time scripts from worker readiness, preserve large directory IDs and check permissions without symlink privileges.
 
 ## 3.5.8 · 本地候选版
 

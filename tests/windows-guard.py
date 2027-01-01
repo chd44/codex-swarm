@@ -224,46 +224,53 @@ def worker_architecture(root):
             raise AssertionError('Invalid worker image accepted')
 
 
-def cold_start(root):
-    # Exercise the real deadline and dispatcher without needing a slow VM.
+def cold_start():
+    # Simulate slow interpreter initialization and pipe reads without sleeping.
+    from unittest.mock import patch
     broker = runpy.run_path(str(BROKER))
-    try:
-        broker['CopyBudget'](128, 1, 0).copy(root, root / 'unused', set())
-    except RuntimeError as exc:
-        deadline = exc
-    else:
-        raise AssertionError('expired staging deadline accepted')
-    assert str(deadline) == 'preparation', 'time and size failures need distinct handling'
-    entry = broker['checked_run']
-    saved = sys.argv
-    try:
-        for args, error, retry, success in (
-            (['--probe'], deadline, True, True),
-            (['--probe'], broker['IsolationDeadline']('execution'), True, True),
-            (['--probe'], deadline, True, False),
-            (['--probe'], RuntimeError('isolated process exceeded its output limit'), False, False),
-            (['--probe'], RuntimeError('unverified isolation'), False, False),
-            (['check.py','0'*64], deadline, False, False),
-            (['--case','0'*64], deadline, False, False),
-        ):
-            attempts = []
-            def attempt():
-                attempts.append(1)
-                if len(attempts) == 1 or not success:
-                    raise error
-                return {'restricted': True, 'meta': {'calls': []}}
-            entry.__globals__['run'] = attempt
-            sys.argv = [str(BROKER), *args]
-            try:
-                reply = entry()
-            except RuntimeError as exc:
-                assert not success and exc is error
-            else:
-                assert success and reply['restricted'] and reply['meta']['probeRetry'] in ('execution', 'preparation')
-            assert len(attempts) == 1 + int(retry)
-    finally:
-        sys.argv = saved
-    print('PASS V358-2 retry only the empty probe once on deadline', flush=True)
+    ready = broker['READY']
+
+    class TimedPipes:
+        def __init__(self, events):
+            self.events = list(events)
+            self.now = 0
+
+        def wait(self, process, timeout):
+            self.now, self.data = self.events.pop(0)
+            return 258 if self.events else 0
+
+        def peek(self, handle, _buffer, _size, _read, available, _left):
+            available._obj.value = len(self.data) if handle == 'receipt' else 0
+            return True
+
+        def read(self, handle, block, size, count, unused):
+            block.raw = self.data
+            count._obj.value = len(self.data)
+            self.data = b''
+            return True
+
+        def exit_code(self, process, code):
+            code._obj.value = 0
+            return True
+
+    def simulate(*events):
+        pipes = TimedPipes(events)
+        with patch.object(time, 'monotonic', lambda: pipes.now), patch.object(time, 'sleep', lambda _: None):
+            return broker['read_output'](pipes, None, ('out','err','receipt','startup'), 32)
+
+    assert simulate((0,b''),(12,ready),(19,b'{}'))[3] == ready + b'{}'
+    for phase, events in (
+        ('startup', [(0,b''),(33,b'')]),
+        ('execution', [(0,ready),(7,ready),(9,b'')]),
+        ('execution', [(30,ready),(33,b'')]),
+    ):
+        try:
+            simulate(*events)
+        except broker['IsolationDeadline'] as exc:
+            assert exc.args == (phase,)
+        else:
+            raise AssertionError('missing ' + phase + ' timeout')
+    print('PASS V358-2 slow startup, one execution clock and hard deadline', flush=True)
 
 
 def main():
@@ -274,7 +281,7 @@ def main():
         copy_boundary(root)
         changed_tree(root)
         worker_architecture(root)
-        cold_start(root)
+        cold_start()
         if sys.platform == 'win32':
             native(root)
             print('Windows AppContainer native acceptance passed')
