@@ -10,7 +10,7 @@ Follow handoffs, messages and usage on a read-only pixel dashboard when your Cod
 
 ## Platform support
 
-**New in 3.5.9**　Windows keeps interpreter startup messages separate from script output. Only an empty isolation probe can retry once after a timeout. The permissions test now works with ordinary Windows accounts.
+**New in 3.5.9**　Windows keeps interpreter startup messages separate from script output. The eight-second execution timer starts when the isolated worker is ready. The permissions test now works with ordinary Windows accounts.
 
 **New in 3.5.8**　Reviewer cases can sort with `operator.itemgetter`, iterate over snapshot files and read inherited project constants. Failed assertions retain their messages. See [case syntax and allowed modules](docs/VERIFY.md#358-case-language).
 
